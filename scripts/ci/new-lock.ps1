@@ -23,14 +23,6 @@ Set-StrictMode -Version Latest
 # Gives Select-UnityDownload. The install body runs only on a direct run.
 . (Join-Path $PSScriptRoot 'install-unity.ps1')
 
-# Some listings start with a byte order mark. Invoke-RestMethod would then
-# return a string, so the raw body is decoded first.
-function Get-Json([string]$uri) {
-    $body = (Invoke-WebRequest -Uri $uri).Content
-    if ($body -is [byte[]]) { $body = [Text.Encoding]::UTF8.GetString($body) }
-    return ([string]$body).TrimStart([char]0xFEFF) | ConvertFrom-Json
-}
-
 function Get-UnityVersion {
     $line = Select-String -Path (Join-Path $root 'ProjectSettings/ProjectVersion.txt') -Pattern '^m_EditorVersion: (.+)$'
     if (-not $line -or $line.Matches.Count -lt 1) {
@@ -69,17 +61,6 @@ function New-UnityLock {
         installerSha256 = $actualSha256
         signerSubject = $signature.SignerCertificate.Subject
     }
-}
-
-# Finds the listing entry for one package version. Fails closed when the
-# source key, the listing or the version is missing.
-function Get-ListingEntry([string]$name, [string]$version, [string]$sourceKey, $listings) {
-    $property = $listings[$sourceKey].packages.PSObject.Properties[$name]
-    if ($property) {
-        $versionProperty = $property.Value.versions.PSObject.Properties[$version]
-        if ($versionProperty) { return $versionProperty.Value }
-    }
-    throw "$name $version is not in its listing $sourceKey."
 }
 
 # Picks the publisher hash for one entry. Returns the expected hash and the
@@ -122,7 +103,7 @@ function New-PackageLock {
         $version = [string]$entry.Value.version
         $sourceProperty = $sources.packages.PSObject.Properties[$name]
         if (-not $sourceProperty) { throw "no source key is named for the package: $name" }
-        $listingEntry = Get-ListingEntry $name $version $sourceProperty.Value $listings
+        $listingEntry = Get-ListingEntryOrThrow $listings[[string]$sourceProperty.Value] $name $version
         $route = Get-PublisherHash $listingEntry $name
 
         $zip = Join-Path $work "$name.zip"

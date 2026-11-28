@@ -197,8 +197,27 @@ Describe 'Canary resolver' {
   "packages": {}
 }
 '@ | ConvertFrom-Json)
-        { Get-VersionEntryOrThrow $emptyListing 'com::evil.pkg' '1.0.0' } |
+        { Get-ListingEntryOrThrow $emptyListing 'com::evil.pkg' '1.0.0' } |
             Should -Throw '*com: :evil.pkg*'
+    }
+
+    It 'ListingDownloadRetriesATransientFault' {
+        # A transient 503 from a listing host must not turn the canary red.
+        # The first call fails with 503. The second call answers.
+        Mock Start-Sleep { }
+        Mock Say { }
+        $state = @{ Calls = 0 }
+        Mock Invoke-WebRequest {
+            $state.Calls++
+            if ($state.Calls -eq 1) {
+                $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]503)
+                throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('unavailable', $response)
+            }
+            return [pscustomobject]@{ Content = '{"packages":{}}' }
+        }
+        $listing = Get-Json 'https://vendor.example/index.json'
+        $state.Calls | Should -Be 2
+        $listing.PSObject.Properties['packages'] | Should -Not -BeNullOrEmpty
     }
 
     It 'FailedDateLookupPrintsAWarningAndNamesThePackage' {

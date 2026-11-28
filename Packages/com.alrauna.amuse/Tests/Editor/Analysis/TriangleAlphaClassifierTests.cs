@@ -1711,16 +1711,18 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 new ExactRational(2147483647, 4),
                 new ExactRational(BigInteger.Zero));
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessBilinearRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    new TextureSampling(TextureFilterMode.Bilinear, TextureWrapMode.Repeat),
                     bilinearEnvelope),
                 Is.True);
 
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessPointRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    new TextureSampling(TextureFilterMode.Point, TextureWrapMode.Repeat),
                     pointEnvelope),
                 Is.True);
         }
@@ -1760,9 +1762,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(TriangleAlphaOutcome.Unknown));
 
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessPointRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    pointSampling,
                     pointXEnvelope),
                 Is.True);
 
@@ -1776,9 +1779,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(TriangleAlphaOutcome.Unknown));
 
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessPointRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    pointSampling,
                     pointYEnvelope),
                 Is.True);
 
@@ -1798,9 +1802,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(TriangleAlphaOutcome.Unknown));
 
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessBilinearRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    bilinearSampling,
                     bilinearXEnvelope),
                 Is.True);
 
@@ -1814,9 +1819,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(TriangleAlphaOutcome.Unknown));
 
             Assert.That(
-                TriangleAlphaClassifier.HasMappedWitnessBilinearRepeat(
+                TriangleAlphaClassifier.HasMappedWitness(
                     triangle,
                     texture,
+                    bilinearSampling,
                     bilinearYEnvelope),
                 Is.True);
         }

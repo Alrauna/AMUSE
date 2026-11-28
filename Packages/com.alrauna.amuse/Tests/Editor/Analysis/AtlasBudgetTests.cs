@@ -248,5 +248,41 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 AtlasBudget.PredictPeakBytes(plan, uses, 1),
                 Is.EqualTo(1792));
         }
+
+        /// <summary>
+        /// The pass keeps a source between pages when a later page of
+        /// the group reuses it, so it reads the source once. A page that
+        /// does not hold the carried source still pays for it: each page
+        /// alone predicts 1792 bytes, and the middle page also carries
+        /// the 8 by 8 source of the first and last page, 256 raw bytes
+        /// and a 256 byte Color32 array. The group predicts 2304.
+        /// </summary>
+        [Test]
+        public void PredictPeakBytesChargesASourceCarriedPastAPage()
+        {
+            var format = GraphicsFormat.R8G8B8A8_SRGB;
+            var uses = new[]
+            {
+                Use(41, format, 8, 8, 1, 0),
+                Use(42, format, 8, 8, 1, 1),
+                Use(41, format, 8, 8, 1, 2),
+            };
+            var plan = Group(
+                "material",
+                format,
+                new[]
+                {
+                    Page(format, 8, 8, 1, PlacementOf(41, 0, 0)),
+                    Page(format, 8, 8, 1, PlacementOf(42, 1, 1)),
+                    Page(format, 8, 8, 1, PlacementOf(41, 2, 2)),
+                },
+                0,
+                1,
+                2);
+
+            Assert.That(
+                AtlasBudget.PredictPeakBytes(plan, uses, 1),
+                Is.EqualTo(2304));
+        }
     }
 }

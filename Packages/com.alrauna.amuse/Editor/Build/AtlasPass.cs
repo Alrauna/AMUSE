@@ -364,6 +364,12 @@ namespace Alrauna.Amuse.Editor.Build
 
             var built = new List<UnityEngine.Object>();
             var pagesBuilt = 0;
+            // A source that a later page of the group reuses stays held
+            // between pages, so the pass reads it once. The budget
+            // charges the carried bytes on every page they pass.
+            var order = AtlasBudget.BuildOrder(plan);
+            var orderIndex = 0;
+            var carried = new Dictionary<int, AtlasSourceImage>();
             try
             {
                 var firstIndex = plan.AdmittedUseIndices[0];
@@ -388,6 +394,9 @@ namespace Alrauna.Amuse.Editor.Build
                             mainSourceById,
                             uses,
                             protectedMipLevelCount,
+                            order,
+                            orderIndex++,
+                            carried,
                             pageName,
                             built,
                             out var texture,
@@ -426,6 +435,9 @@ namespace Alrauna.Amuse.Editor.Build
                                 companionSourceById,
                                 uses,
                                 protectedMipLevelCount,
+                                order,
+                                orderIndex++,
+                                carried,
                                 pageName + " " + companionPage.Property,
                                 built,
                                 out var routeTexture,
@@ -496,7 +508,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// names it, and checks it. The texture joins the built list
         /// at once, so a check or ledger failure cannot leak it. It
         /// returns false on an acquisition failure, with the same
-        /// out values as <see cref="TryAcquirePageSources"/>.
+        /// out values as <see cref="TryAcquirePageSources"/>. On
+        /// success, <paramref name="carried"/> keeps exactly the source
+        /// images that a later page of <paramref name="order"/> reuses.
         /// </summary>
         private static bool TryBuildPage(
             AmusePlatformFinishState state,
@@ -506,16 +520,25 @@ namespace Alrauna.Amuse.Editor.Build
                 sourceById,
             IReadOnlyList<CapturedAtlasUse> uses,
             int protectedMipLevelCount,
+            IReadOnlyList<AtlasPagePlanEntry> order,
+            int orderIndex,
+            Dictionary<int, AtlasSourceImage> carried,
             string name,
             List<UnityEngine.Object> built,
             out Texture2D texture,
             out Texture2D failedTexture,
             out bool changed)
         {
+            if (!ReferenceEquals(order[orderIndex], page))
+            {
+                throw new InvalidOperationException(
+                    "The atlas pass built a page out of its budget order.");
+            }
+
             texture = null;
             var ledger = new AtlasByteLedger(
-                AtlasBudget.PredictPagePeakBytes(
-                    page, uses, protectedMipLevelCount));
+                AtlasBudget.PredictOrderedPagePeakBytes(
+                    order, orderIndex, uses, protectedMipLevelCount));
             var sources = new Dictionary<int, AtlasSourceImage>();
             try
             {
@@ -523,11 +546,22 @@ namespace Alrauna.Amuse.Editor.Build
                         page,
                         sourceById,
                         protectedMipLevelCount,
+                        carried,
                         sources,
                         out failedTexture,
                         out changed))
                 {
                     return false;
+                }
+
+                // A carried source that this page does not hold still
+                // occupies memory while this page builds.
+                foreach (var pair in carried)
+                {
+                    if (!sources.ContainsKey(pair.Key))
+                    {
+                        ledger.Add(pair.Value.HeldBytes);
+                    }
                 }
 
                 texture = AtlasPageBuilder.Build(
@@ -543,6 +577,28 @@ namespace Alrauna.Amuse.Editor.Build
                     texture, page, sources,
                     protectedMipLevelCount, ledger);
                 texture.Apply(false, true);
+
+                var later = AtlasBudget.SourceIdsOf(
+                    order, orderIndex + 1, order.Count);
+                foreach (var pair in sources)
+                {
+                    carried[pair.Key] = pair.Value;
+                }
+
+                var released = new List<int>();
+                foreach (var id in carried.Keys)
+                {
+                    if (!later.Contains(id))
+                    {
+                        released.Add(id);
+                    }
+                }
+
+                foreach (var id in released)
+                {
+                    carried.Remove(id);
+                }
+
                 return true;
             }
             finally
@@ -652,6 +708,7 @@ namespace Alrauna.Amuse.Editor.Build
             Dictionary<int, (AtlasUseOutcome Outcome, string Property)>
                 sourceById,
             int protectedMipLevelCount,
+            Dictionary<int, AtlasSourceImage> carried,
             Dictionary<int, AtlasSourceImage> sources,
             out Texture2D failedTexture,
             out bool changed)
@@ -666,6 +723,8 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
+                // The live identity check runs on every page, also for a
+                // carried image, so a replaced texture still refuses.
                 var (outcome, property) = sourceById[id];
                 var material =
                     outcome.Renderer.sharedMaterials[outcome.SlotIndex];
@@ -676,6 +735,12 @@ namespace Alrauna.Amuse.Editor.Build
                 {
                     changed = true;
                     return false;
+                }
+
+                if (carried.TryGetValue(id, out var held))
+                {
+                    sources.Add(id, held);
+                    continue;
                 }
 
                 if (!AcquireSource(

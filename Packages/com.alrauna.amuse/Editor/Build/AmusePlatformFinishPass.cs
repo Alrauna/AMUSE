@@ -880,7 +880,10 @@ namespace Alrauna.Amuse.Editor.Build
                                 RecordPlayModeSlots(
                                     state, renderer, rendererPath, rendererTypeName,
                                     prepared.Plan, resolved.SlotResults,
-                                    extraction.Snapshot);
+                                    extraction.Snapshot,
+                                    coverageVectors.CoveragePercentsBySlot,
+                                    coverageVectors.PreservePercentsBySlot,
+                                    separatorOffBySlot);
                             }
                         }
                     }
@@ -1301,7 +1304,10 @@ namespace Alrauna.Amuse.Editor.Build
             string rendererTypeName,
             MeshSeparationPlan plan,
             IReadOnlyList<SlotResolutionResult> slotResults,
-            UnityRendererAlphaSnapshot snapshot)
+            UnityRendererAlphaSnapshot snapshot,
+            IReadOnlyList<int> coveragePercentsBySlot,
+            IReadOnlyList<int> preservePercentsBySlot,
+            IReadOnlyList<bool> separatorOffBySlot)
         {
             var scenePath = renderer != null
                 ? (ObjectRegistry.ActiveRegistry as IObjectRegistry)?
@@ -1310,15 +1316,19 @@ namespace Alrauna.Amuse.Editor.Build
             var effectivePath = scenePath != null ? scenePath : rendererPath;
 
             var materials = renderer != null ? renderer.sharedMaterials : null;
-            var submeshesByBinding = new Dictionary<int, List<SubmeshSeparationPlan>>();
+            // The preview reads the same ladder, so a play record can never
+            // show a verdict the preview does not show for the same plan.
+            var verdicts = SlotTransformDecision.Decide(
+                plan,
+                slotResults,
+                null,
+                coveragePercentsBySlot,
+                preservePercentsBySlot,
+                separatorOffBySlot);
+            var slotsWithEntries = new HashSet<int>();
             foreach (var submesh in plan.Submeshes)
             {
-                if (!submeshesByBinding.TryGetValue(submesh.SourceMaterialBindingIndex, out var list))
-                {
-                    list = new List<SubmeshSeparationPlan>();
-                    submeshesByBinding.Add(submesh.SourceMaterialBindingIndex, list);
-                }
-                list.Add(submesh);
+                slotsWithEntries.Add(submesh.SourceMaterialBindingIndex);
             }
 
             var slotCount = materials != null ? materials.Length : (slotResults != null ? slotResults.Count : 0);
@@ -1356,43 +1366,9 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                if (submeshesByBinding.TryGetValue(slotIndex, out var submeshes))
+                if (slotsWithEntries.Contains(slotIndex))
                 {
-                    var proven = 0;
-                    var total = 0;
-                    var isCandidate = false;
-                    foreach (var s in submeshes)
-                    {
-                        proven += s.OpaqueTriangleOrdinals.Count;
-                        total += s.OpaqueTriangleOrdinals.Count + s.TransparentTriangleOrdinals.Count;
-                        if (s.Disposition == SubmeshSeparationDisposition.WhollyOpaqueCandidate ||
-                            s.Disposition == SubmeshSeparationDisposition.Split)
-                        {
-                            isCandidate = true;
-                        }
-                    }
-
-                    string sentence;
-                    if (isCandidate)
-                    {
-                        if (total > 0 && proven == total)
-                        {
-                            sentence = DryRun.RowText.ConvertableSlotSentence(total);
-                        }
-                        else if (proven > 0)
-                        {
-                            sentence = DryRun.RowText.SplittableSlotSentence(proven, total);
-                        }
-                        else
-                        {
-                            sentence = DryRun.RowText.UntouchableSlotSentence(total);
-                        }
-                    }
-                    else
-                    {
-                        sentence = DryRun.RowText.UntouchableSlotSentence(total);
-                    }
-
+                    var verdict = verdicts[slotIndex];
                     state.PlayModeRendererRows.Add(new SerializedTransformationRow
                     {
                         kind = MaterialTransformationRowKind.Slot,
@@ -1401,9 +1377,9 @@ namespace Alrauna.Amuse.Editor.Build
                         sourceMaterialPath = sourcePath,
                         slotIndex = slotIndex,
                         movedTriangles = 0,
-                        provenTriangles = proven,
-                        totalTriangles = total,
-                        sentence = sentence
+                        provenTriangles = verdict.ProvenTriangles,
+                        totalTriangles = verdict.TotalTriangles,
+                        sentence = DryRun.DryRunRowBuilder.SlotSentence(verdict)
                     });
                 }
             }

@@ -132,6 +132,55 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(chain, Is.Null);
         }
 
+        /// <summary>
+        /// An R8 or RGB24 import stores no alpha. The shader samples alpha
+        /// as exactly one (observed on Direct3D11 on 2026-11-28). The
+        /// authoring PNG still holds alpha 51, so a route that reads the
+        /// PNG alpha refuses texels that the shader shows as opaque.
+        /// </summary>
+        [TestCase(TextureImporterFormat.RGB24, TextureFormat.RGB24)]
+        [TestCase(TextureImporterFormat.R8, TextureFormat.R8)]
+        public void ImportWithoutStoredAlpha_ReadsAlphaAsExactlyOne(
+            TextureImporterFormat importFormat, TextureFormat expected)
+        {
+            var pixels = new Color32[16];
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = new Color32(255, 255, 255, 51);
+            }
+            var imported = TestTextureImport.WritePng(
+                Path.Combine(TestFolder, $"no_stored_alpha_{expected}.png"),
+                4, 4, pixels,
+                importer => OverrideStandaloneFormat(importer, importFormat));
+            Assert.That(imported.format, Is.EqualTo(expected),
+                "fixture precondition: the import format");
+
+            Assert.That(
+                SourceImageAlphaReader.TryReadSourceAlphaChain(
+                    imported, TextureChannel.Alpha, 0.5f,
+                    AlphaPolicyBounds.Inert, out var chain),
+                Is.True);
+            var mip0 = chain[0];
+            for (var y = 0; y < 4; y++)
+            {
+                for (var x = 0; x < 4; x++)
+                {
+                    Assert.That(mip0.GetAlpha(x, y), Is.EqualTo(255));
+                }
+            }
+        }
+
+        internal static void OverrideStandaloneFormat(
+            TextureImporter importer, TextureImporterFormat format)
+        {
+            importer.textureCompression =
+                TextureImporterCompression.Uncompressed;
+            var settings = importer.GetPlatformTextureSettings("Standalone");
+            settings.overridden = true;
+            settings.format = format;
+            importer.SetPlatformTextureSettings(settings);
+        }
+
         [Test]
         public void MaskedRouteCoarseLevelsAverageEveryTexelUnderActivePolicy()
         {

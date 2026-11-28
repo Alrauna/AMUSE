@@ -24,7 +24,7 @@ namespace Alrauna.Amuse.Editor.Host
         private static readonly Dictionary<
             (int instanceId, TextureChannel channel, float cutoff,
              AlphaPolicyBounds bounds, int activeMipmapLimit,
-             uint updateCount, Hash128 contentsHash),
+             uint updateCount, Hash128 contentsHash, int rawMipCap),
             AlphaMipChain> SessionCache = new();
 
         /// <summary>
@@ -46,7 +46,8 @@ namespace Alrauna.Amuse.Editor.Host
             TextureChannel channel,
             float cutoffThreshold,
             AlphaPolicyBounds bounds,
-            out AlphaMipChain chain)
+            out AlphaMipChain chain,
+            int rawMipCap = int.MaxValue)
         {
             // Argument evaluation runs before the full overload's own null
             // guard, so the limit is read only for a live texture. TryCapture
@@ -59,7 +60,8 @@ namespace Alrauna.Amuse.Editor.Host
                 IsStreamingMipmapResident,
                 bounds,
                 activeMipmapLimit,
-                out chain);
+                out chain,
+                rawMipCap);
         }
 
         /// <summary>
@@ -77,7 +79,8 @@ namespace Alrauna.Amuse.Editor.Host
             Func<Texture2D, bool> residencyPredicate,
             AlphaPolicyBounds bounds,
             int activeMipmapLimit,
-            out AlphaMipChain chain)
+            out AlphaMipChain chain,
+            int rawMipCap = int.MaxValue)
         {
             chain = null;
             if (texture == null)
@@ -102,8 +105,11 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             var threshold = Mathf.Clamp01(cutoffThreshold);
+            // The cap rides in the key, so a capped prefix never serves
+            // an uncapped capture.
             var key = (texture.GetInstanceID(), channel, threshold, bounds,
-                activeMipmapLimit, texture.updateCount, texture.imageContentsHash);
+                activeMipmapLimit, texture.updateCount, texture.imageContentsHash,
+                rawMipCap);
             if (SessionCache.TryGetValue(key, out chain))
             {
                 return true;
@@ -151,8 +157,12 @@ namespace Alrauna.Amuse.Editor.Host
                 material.SetFloat(
                     "_NoiseBound", effectiveBounds.NoiseBound / 255f);
 
-                var levels = new AlphaTextureData[mipCount];
-                var withoutEvidence = new bool[mipCount];
+                // Levels above the raw cap leave the proof's scope, so
+                // they are never read back.
+                var levelCount = UnityAlphaFieldEvidence.CapturedLevelCount(
+                    mipCount, rawMipCap);
+                var levels = new AlphaTextureData[levelCount];
+                var withoutEvidence = new bool[levelCount];
 
                 // Loop-invariant decode and validate delegates: the
                 // closure captures only the clamped threshold, so one
@@ -213,7 +223,7 @@ namespace Alrauna.Amuse.Editor.Host
 
                 try
                 {
-                    for (var m = 0; m < mipCount; m++)
+                    for (var m = 0; m < levelCount; m++)
                     {
                         if (!UnityAlphaFieldEvidence.IsLevelResident(
                                 m, activeMipmapLimit))

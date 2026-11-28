@@ -245,7 +245,7 @@ namespace Alrauna.Amuse.Editor.Host
                 {
                     if (!UnityGeneratedTextureEvidence.TryCapture(
                             texture2D, channel, cutoffThreshold, bounds,
-                            out chain))
+                            out chain, rawMipCap))
                     {
                         refusal = TextureCaptureRefusalReason.UnavailableCapture;
                         source = default;
@@ -269,7 +269,7 @@ namespace Alrauna.Amuse.Editor.Host
                     if (!UnityStreamingTextureEvidence.TryCapture(
                             texture2D, channel, cutoffThreshold, bounds,
                             out chain, allowDiskFallback,
-                            out var streamingRefusal))
+                            out var streamingRefusal, rawMipCap))
                     {
                         refusal = streamingRefusal;
                         source = default;
@@ -410,9 +410,8 @@ namespace Alrauna.Amuse.Editor.Host
             out AlphaMipChain chain)
         {
             chain = null;
-            var capturedLevels = rawMipCap >= texture.mipmapCount - 1
-                ? texture.mipmapCount
-                : rawMipCap + 1;
+            var capturedLevels = CapturedLevelCount(
+                texture.mipmapCount, rawMipCap);
             var levels = new AlphaTextureData[capturedLevels];
             var withoutEvidence = new bool[levels.Length];
 
@@ -445,6 +444,18 @@ namespace Alrauna.Amuse.Editor.Host
 
             chain = new AlphaMipChain(levels, withoutEvidence);
             return true;
+        }
+
+        /// <summary>
+        /// The number of levels a capture reads under a raw mip cap: the
+        /// prefix through the cap, or the whole chain when the cap is at or
+        /// past the last level. Every capture route reads this one rule.
+        /// </summary>
+        internal static int CapturedLevelCount(int mipmapCount, int rawMipCap)
+        {
+            return rawMipCap >= mipmapCount - 1
+                ? mipmapCount
+                : rawMipCap + 1;
         }
 
         /// <summary>

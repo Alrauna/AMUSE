@@ -118,7 +118,8 @@ namespace Alrauna.Amuse.Editor.Host
         private static readonly
             Dictionary<(string guid, long sourceTicks, long metaTicks,
                     TextureChannel channel, float cutoff,
-                    AlphaPolicyBounds bounds, bool diskFallbackAllowed),
+                    AlphaPolicyBounds bounds, bool diskFallbackAllowed,
+                    int rawMipCap),
                 AlphaMipChain> Cache = new();
 
         /// <summary>
@@ -166,7 +167,8 @@ namespace Alrauna.Amuse.Editor.Host
             AlphaPolicyBounds bounds,
             out AlphaMipChain chain,
             bool allowDiskFallback,
-            out TextureCaptureRefusalReason refusal)
+            out TextureCaptureRefusalReason refusal,
+            int rawMipCap = int.MaxValue)
         {
             if (source == null)
             {
@@ -175,6 +177,17 @@ namespace Alrauna.Amuse.Editor.Host
 
             chain = null;
             refusal = TextureCaptureRefusalReason.UnavailableCapture;
+
+            // An Alpha8 import stores only alpha, and the shader samples its
+            // red as 0. Both CPU arms below see red 1: the disk arm reads the
+            // authoring PNG red, and GetPixels answers red 1 for Alpha8. So
+            // a red capture here would prove a value the shader never sees.
+            if (channel == TextureChannel.Red &&
+                source.format == TextureFormat.Alpha8)
+            {
+                refusal = TextureCaptureRefusalReason.UnsupportedFormat;
+                return false;
+            }
 
             var path = AssetDatabase.GetAssetPath(source);
             if (string.IsNullOrEmpty(path))
@@ -198,7 +211,8 @@ namespace Alrauna.Amuse.Editor.Host
                 channel,
                 cutoff,
                 bounds,
-                allowDiskFallback);
+                allowDiskFallback,
+                rawMipCap);
             if (Cache.TryGetValue(key, out chain))
             {
                 return true;
@@ -213,7 +227,8 @@ namespace Alrauna.Amuse.Editor.Host
             // skip this arm and ride the clone route below.
             if (SourceImageAlphaReader.AdmitsImportedFormat(source.format) &&
                 SourceImageAlphaReader.TryReadSourceAlphaChain(
-                    source, channel, cutoffThreshold, bounds, out chain))
+                    source, channel, cutoffThreshold, bounds, out chain,
+                    rawMipCap))
             {
                 // The red field contract runs at fill, once per unique
                 // inert red chain; a cache hit above already passed it.
@@ -264,7 +279,9 @@ namespace Alrauna.Amuse.Editor.Host
                 // texture whose only route is this clone keeps a
                 // capture route.
                 var threshold = cutoff;
-                var levels = new AlphaTextureData[clone.mipmapCount];
+                var levels = new AlphaTextureData[
+                    UnityAlphaFieldEvidence.CapturedLevelCount(
+                        clone.mipmapCount, rawMipCap)];
                 for (var mip = 0; mip < levels.Length; mip++)
                 {
                     var width = Mathf.Max(1, clone.width >> mip);
