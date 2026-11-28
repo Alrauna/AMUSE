@@ -116,9 +116,11 @@ namespace Alrauna.Amuse.Editor.Analysis
 
         /// <summary>
         /// The predicted peak bytes of one group. The pass builds one
-        /// page at a time and releases all temporaries of a page
-        /// before the next page starts. So the peak of the group is
-        /// the largest peak of its main and companion pages.
+        /// page at a time in <see cref="BuildOrder"/> and releases the
+        /// temporaries of a page before the next page starts. It keeps a
+        /// source image between pages only while a later page reuses it.
+        /// So the peak of the group is the largest page peak plus the
+        /// bytes of the sources carried past that page.
         /// </summary>
         internal static long PredictPeakBytes(
             AtlasGroupPlan plan,
@@ -127,25 +129,102 @@ namespace Alrauna.Amuse.Editor.Analysis
         {
             checked
             {
+                var order = BuildOrder(plan);
                 long peak = 0;
-                foreach (AtlasPagePlanEntry page in plan.Pages)
+                for (var index = 0; index < order.Count; index++)
                 {
-                    peak = Math.Max(peak, PredictPagePeakBytes(
-                        page,
-                        uses,
-                        protectedMipLevelCount));
-                }
-
-                foreach (AtlasCompanionPage page in plan.CompanionPages)
-                {
-                    peak = Math.Max(peak, PredictPagePeakBytes(
-                        page.Entry,
+                    peak = Math.Max(peak, PredictOrderedPagePeakBytes(
+                        order,
+                        index,
                         uses,
                         protectedMipLevelCount));
                 }
 
                 return peak;
             }
+        }
+
+        /// <summary>
+        /// The order in which the pass builds the pages of one group:
+        /// each main page, then the companion pages of that main page in
+        /// plan order.
+        /// </summary>
+        internal static IReadOnlyList<AtlasPagePlanEntry> BuildOrder(
+            AtlasGroupPlan plan)
+        {
+            var order = new List<AtlasPagePlanEntry>();
+            for (var pageIndex = 0; pageIndex < plan.Pages.Count; pageIndex++)
+            {
+                order.Add(plan.Pages[pageIndex]);
+                foreach (AtlasCompanionPage companion in plan.CompanionPages)
+                {
+                    if (companion.MainPageIndex == pageIndex)
+                    {
+                        order.Add(companion.Entry);
+                    }
+                }
+            }
+
+            return order;
+        }
+
+        /// <summary>
+        /// The predicted peak bytes of the page at <paramref name="index"/>
+        /// of the build order: its own page peak plus the held bytes of
+        /// every source that an earlier page acquired, a later page
+        /// reuses, and this page does not hold. The page ledger uses
+        /// this number as its limit.
+        /// </summary>
+        internal static long PredictOrderedPagePeakBytes(
+            IReadOnlyList<AtlasPagePlanEntry> order,
+            int index,
+            IReadOnlyList<CapturedAtlasUse> uses,
+            int protectedMipLevelCount)
+        {
+            checked
+            {
+                var total = PredictPagePeakBytes(
+                    order[index], uses, protectedMipLevelCount);
+                var onPage = SourceIdsOf(order, index, index + 1);
+                var earlier = SourceIdsOf(order, 0, index);
+                foreach (var id in SourceIdsOf(order, index + 1, order.Count))
+                {
+                    if (earlier.Contains(id) && !onPage.Contains(id))
+                    {
+                        var source = FindSource(uses, id);
+                        total += TextureBytes(
+                            source.Width,
+                            source.Height,
+                            source.Format,
+                            protectedMipLevelCount);
+                        total += 4L * source.Width * source.Height;
+                    }
+                }
+
+                return total;
+            }
+        }
+
+        /// <summary>
+        /// The distinct source ids of the build order pages from
+        /// <paramref name="start"/> up to but not including
+        /// <paramref name="end"/>.
+        /// </summary>
+        internal static HashSet<int> SourceIdsOf(
+            IReadOnlyList<AtlasPagePlanEntry> order,
+            int start,
+            int end)
+        {
+            var ids = new HashSet<int>();
+            for (var index = start; index < end; index++)
+            {
+                foreach (AtlasPlacement placement in order[index].Placements)
+                {
+                    ids.Add(placement.SourceTextureInstanceId);
+                }
+            }
+
+            return ids;
         }
 
         /// <summary>

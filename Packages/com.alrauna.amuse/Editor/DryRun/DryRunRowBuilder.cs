@@ -148,7 +148,12 @@ namespace Alrauna.Amuse.Editor.DryRun
                 RowText.RefusedSlotSentence());
         }
 
-        private static string SlotSentence(SlotTransformVerdict verdict)
+        /// <summary>
+        /// The slot sentence of one verdict. The preview and the play
+        /// record both read it, so the two can never word one verdict
+        /// differently.
+        /// </summary>
+        internal static string SlotSentence(SlotTransformVerdict verdict)
         {
             switch (verdict.Outcome)
             {

@@ -238,3 +238,57 @@ function Invoke-WithRetry([scriptblock]$Action, [int]$MaxAttempts = 3, [int[]]$D
         }
     }
 }
+
+# Listing helpers shared by install-packages.ps1, resolve-canary.ps1 and
+# new-lock.ps1. One copy, so every script retries the same way.
+
+# Downloads one listing. Some listings start with a byte order mark.
+# Invoke-RestMethod would then return a string, so the raw body is decoded
+# first. A transient fault runs the download again.
+function Get-Json([string]$uri) {
+    $body = (Invoke-WithRetry { Invoke-WebRequest -Uri $uri }).Content
+    if ($body -is [byte[]]) { $body = [Text.Encoding]::UTF8.GetString($body) }
+    return ([string]$body).TrimStart([char]0xFEFF) | ConvertFrom-Json
+}
+
+# Returns the entry of one package version in a listing, or null when the
+# name or the version is not in the listing.
+function Resolve-ListingEntry($listing, [string]$name, [string]$version) {
+    $packagesProperty = $listing.PSObject.Properties['packages']
+    if (-not $packagesProperty) { return $null }
+    $packageProperty = $packagesProperty.Value.PSObject.Properties[$name]
+    if (-not $packageProperty) { return $null }
+    $versionsProperty = $packageProperty.Value.PSObject.Properties['versions']
+    if (-not $versionsProperty) { return $null }
+    $versionProperty = $versionsProperty.Value.PSObject.Properties[$version]
+    if (-not $versionProperty) { return $null }
+    return $versionProperty.Value
+}
+
+# Same as Resolve-ListingEntry but stops the job when the entry is missing.
+# The message names the package so a vendor regression is easy to see. The
+# message can hold vendor text, so it passes through Redact.
+function Get-ListingEntryOrThrow($listing, [string]$name, [string]$version) {
+    $entry = Resolve-ListingEntry $listing $name $version
+    if (-not $entry) { throw (Redact "$name $version is not in its own named listing.") }
+    return $entry
+}
+
+# Returns the source key that sources.json names for one package. Stops when
+# no key is named, so an unknown package can never pick a random listing.
+function Get-PackageSourceKey([string]$name, $sources) {
+    $property = $sources.packages.PSObject.Properties[$name]
+    if (-not $property) { throw (Redact "No source key is named for the package: $name") }
+    return [string]$property.Value
+}
+
+# Returns the listing of one source key. Listings are downloaded once and
+# cached in the hashtable that the caller holds.
+function Get-ListingFromCache([string]$key, $sources, $cache) {
+    if (-not $cache.ContainsKey($key)) {
+        $urlProperty = $sources.sources.PSObject.Properties[$key]
+        if (-not $urlProperty) { throw (Redact "No listing url is named for the source key: $key") }
+        $cache[$key] = Get-Json ([string]$urlProperty.Value)
+    }
+    return $cache[$key]
+}

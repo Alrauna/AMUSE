@@ -64,8 +64,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         // _MainTex sampling-mode flags whose enabled state changes sampling
         // beyond the single supported tap. Proven exactly off before a texture
-        // sample is claimed for any output.
-        private static readonly string[] MainSamplingModeGates =
+        // sample is claimed for any output. The alpha request captures this
+        // same array, so a capture and its enforcement can never drift.
+        internal static readonly string[] MainSamplingModeGates =
         {
             "_MainPixelMode",
             "_MainTexStochastic",

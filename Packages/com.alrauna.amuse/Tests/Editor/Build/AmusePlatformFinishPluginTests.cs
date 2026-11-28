@@ -8503,7 +8503,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             AmusePlatformFinishPass.RecordPlayModeSlots(
                 state, null, "Armature/Hips/MyRenderer", typeof(MeshRenderer).FullName,
-                plan, slotResults, null);
+                plan, slotResults, null, new[] { 0 }, new[] { 0 }, new[] { false });
 
             var slotRows = state.PlayModeRendererRows
                 .Where(row => row.kind == MaterialTransformationRowKind.Slot).ToList();
@@ -8512,6 +8512,45 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 slotRows.All(row => row.sentence.Contains("mesh")),
                 "the row names the cause; it is not the generic " +
                 "unsupported-material sentence");
+        }
+
+        /// <summary>
+        /// The play record and the preview read one verdict ladder. A slot
+        /// whose separator switch is off shows "Skipped" in the preview.
+        /// The play record must show the same sentence, and a not-applied
+        /// update must keep it. Before, it said "Splittable" and then
+        /// "Untouchable".
+        /// </summary>
+        [Test]
+        public void ASeparatorOffSlotRecordsTheSkippedSentenceOfThePreview()
+        {
+            var state = new AmusePlatformFinishState();
+            var plan = new MeshSeparationPlan(
+                null,
+                new[]
+                {
+                    new SubmeshSeparationPlan(
+                        0, 0, new int[3], new int[1],
+                        SubmeshSeparationDisposition.Split),
+                },
+                false, false, 0, 0);
+            var slotResults = new[]
+            {
+                SlotResolutionResult.Resolved(System.Array.Empty<AlphaResolution>()),
+            };
+
+            AmusePlatformFinishPass.RecordPlayModeSlots(
+                state, null, "Armature/Hips/MyRenderer", typeof(MeshRenderer).FullName,
+                plan, slotResults, null, new[] { 0 }, new[] { 0 }, new[] { true });
+
+            var skipped = Alrauna.Amuse.Editor.DryRun.RowText.SeparatorOffSlotSentence();
+            Assert.That(state.PlayModeRendererRows, Has.Count.EqualTo(1));
+            Assert.That(state.PlayModeRendererRows[0].sentence, Is.EqualTo(skipped));
+
+            AlphaSeparationApply.UpdateAppliedMovedTriangles(
+                state, new HashSet<(string path, int slot)>());
+            Assert.That(state.PlayModeRendererRows[0].sentence, Is.EqualTo(skipped));
+            Assert.That(state.PlayModeRendererRows[0].movedTriangles, Is.EqualTo(0));
         }
 
         /// <summary>

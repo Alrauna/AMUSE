@@ -82,12 +82,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "_PoiParallax",
         };
 
-        private static readonly string[] MainSamplingModeGates =
-        {
-            "_MainPixelMode",
-            "_MainTexStochastic",
-        };
-
         private static readonly string[] AlphaDecalSlotEnables =
         {
             "_DecalEnabled",
@@ -213,7 +207,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 OutlineAudioLinkColorProperty,
                 PoiyomiProperties.OutlineTextureUv,
             };
-            scalars.UnionWith(MainSamplingModeGates);
+            scalars.UnionWith(PoiyomiMaterialSemantics.MainSamplingModeGates);
             scalars.UnionWith(AlphaCoverageGates);
             scalars.UnionWith(AlphaFeatureGates);
             scalars.UnionWith(TextureBackedAlphaGates);

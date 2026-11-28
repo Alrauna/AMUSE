@@ -96,6 +96,39 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         /// <summary>
+        /// The raw mip cap names the highest level the proof reads. The
+        /// route must decode only that prefix on both arms, and a capped
+        /// chain must never serve an uncapped capture from the cache.
+        /// </summary>
+        [Test]
+        public void RawMipCapLimitsTheDecodedLevelsOnBothArms()
+        {
+            var disk = ImportStreamingStrayTexture("streaming_cap_disk");
+            var clone = ImportExrStreamingBandTexture("streaming_cap_clone");
+            foreach (var texture in new[] { disk, clone })
+            {
+                Assert.That(texture.mipmapCount, Is.GreaterThan(2),
+                    "fixture precondition: more levels than the cap");
+                Assert.That(
+                    UnityStreamingTextureEvidence.TryCapture(
+                        texture, TextureChannel.Alpha, 1.0f,
+                        AlphaPolicyBounds.Inert, out var capped,
+                        allowDiskFallback: true, out _, rawMipCap: 1),
+                    Is.True);
+                Assert.That(capped.Count, Is.EqualTo(2), texture.name);
+
+                Assert.That(
+                    UnityStreamingTextureEvidence.TryCapture(
+                        texture, TextureChannel.Alpha, 1.0f,
+                        AlphaPolicyBounds.Inert, out var full,
+                        allowDiskFallback: true, out _),
+                    Is.True);
+                Assert.That(full.Count, Is.EqualTo(texture.mipmapCount),
+                    texture.name);
+            }
+        }
+
+        /// <summary>
         /// Imports a streaming RGBA32 texture whose source file is an
         /// EXR image: the source-image reader refuses the extension, so
         /// the capture reaches the readable-clone fallback this test
@@ -223,6 +256,45 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "fixture precondition: the imported texture must be " +
                 "streaming-resident");
             return loaded;
+        }
+
+        // --- Falsifier 1: CPU red of an Alpha8 import is 1, the shader samples 0 ---
+        /// <summary>
+        /// An Alpha8 import stores only alpha. The shader samples red as 0
+        /// (observed on Direct3D11 on 2026-11-28). The authoring PNG red is
+        /// 255, and CPU GetPixels also answers red 1. A route that trusts
+        /// either value proves a mask red of one that the shader never
+        /// sees, so the red capture must refuse.
+        /// </summary>
+        [Test]
+        public void Alpha8ImportRedCaptureRefuses()
+        {
+            var pixels = new Color32[16];
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = new Color32(255, 255, 255, 255);
+            }
+            var texture = TestTextureImport.WritePng(
+                Path.Combine(TempFolder, "alpha8_red.png"), 4, 4, pixels,
+                importer => SourceImageAlphaReaderTests.OverrideStandaloneFormat(
+                    importer, TextureImporterFormat.Alpha8));
+            Assert.That(texture.format, Is.EqualTo(TextureFormat.Alpha8),
+                "fixture precondition: the import format");
+
+            var captured = UnityStreamingTextureEvidence.TryCapture(
+                texture,
+                TextureChannel.Red,
+                1.0f,
+                AlphaPolicyBounds.Inert,
+                out var chain,
+                allowDiskFallback: true,
+                out var refusal);
+
+            Assert.That(captured, Is.False);
+            Assert.That(chain, Is.Null);
+            Assert.That(
+                refusal,
+                Is.EqualTo(TextureCaptureRefusalReason.UnsupportedFormat));
         }
 
         [Test]

@@ -461,6 +461,71 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        /// <summary>
+        /// Characterization, not RED: the snapshot lifecycle had no test.
+        /// A Play entry captures exactly one owned snapshot and marks the
+        /// entry pending. A second entry replaces the snapshot and never
+        /// adds a second one. An idle editor with a pending entry destroys
+        /// the snapshot and clears the flag. Two owned snapshots are an
+        /// invariant failure that the recovery scan must name.
+        /// </summary>
+        [Test]
+        public void SnapshotLifecycleKeepsOneOwnedSnapshotAndIdleCleansIt()
+        {
+            var scope = new TestTransientScope(OwnedSceneFolder);
+            PlayModeRootIdentitySnapshot strayA = null;
+            PlayModeRootIdentitySnapshot strayB = null;
+            try
+            {
+                Assert.That(EditorApplication.isPlayingOrWillChangePlaymode, Is.False,
+                    "fixture precondition: an idle editor");
+                Assert.That(PlayModeBuildStore.RecoverSnapshot(), Is.Null,
+                    "fixture precondition: no owned snapshot before the test");
+                scope.EnsureTempFolder();
+                var root = scope.CreateSavedSceneRoot("AMUSE Probe Lifecycle");
+                root.AddComponent<AmuseAvatarOptimizer>();
+                scope.SaveOwnedScene();
+
+                PlayModeBuildStore.CaptureSnapshotForEntry();
+                var first = PlayModeBuildStore.RecoverSnapshot();
+                Assert.That(first, Is.Not.Null, "an entry captures one snapshot");
+                Assert.That(first.hideFlags, Is.EqualTo(HideFlags.HideAndDontSave));
+                Assert.That(
+                    SessionState.GetBool(PlayModeBuildStore.PendingEntryKey, false),
+                    Is.True, "the entry is pending until Play starts");
+
+                PlayModeBuildStore.CaptureSnapshotForEntry();
+                var second = PlayModeBuildStore.RecoverSnapshot();
+                Assert.That(second, Is.Not.Null);
+                Assert.That(ReferenceEquals(second, first), Is.False,
+                    "a new entry replaces the snapshot");
+                Assert.That(first == null, Is.True,
+                    "the replaced snapshot is destroyed");
+
+                PlayModeBuildStore.PendingGuard();
+                Assert.That(PlayModeBuildStore.RecoverSnapshot(), Is.Null,
+                    "an idle editor destroys the owned snapshot");
+                Assert.That(
+                    SessionState.GetBool(PlayModeBuildStore.PendingEntryKey, false),
+                    Is.False, "an idle editor clears the pending entry");
+
+                strayA = ScriptableObject.CreateInstance<PlayModeRootIdentitySnapshot>();
+                strayA.hideFlags = HideFlags.HideAndDontSave;
+                strayB = ScriptableObject.CreateInstance<PlayModeRootIdentitySnapshot>();
+                strayB.hideFlags = HideFlags.HideAndDontSave;
+                Assert.That(
+                    () => PlayModeBuildStore.RecoverSnapshot(),
+                    Throws.InvalidOperationException);
+            }
+            finally
+            {
+                if (strayA != null) UnityEngine.Object.DestroyImmediate(strayA);
+                if (strayB != null) UnityEngine.Object.DestroyImmediate(strayB);
+                PlayModeBuildStore.IdleCheck();
+                scope.TearDown();
+            }
+        }
+
         [Test]
         public void UnsavedRootsNeverBorrowARecord()
         {

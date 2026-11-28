@@ -446,10 +446,12 @@ namespace Alrauna.Amuse.Editor.Analysis
             // Position facts do not vary across the chain: vertex finiteness
             // and the exact degeneracy verdict are decoded once per triangle
             // and the record threads through every level into the classifier.
-            // The per-level UV decodes stay inside the classifier because
-            // they depend on the level's texture window.
+            // The UV decode does not vary either: one cache per triangle
+            // rides every level, and the classifier walk fills it on first
+            // use, so a level that answers on a fast path never decodes.
             var positionValidity = ExactUvGeometry.DecodePositionValidity(
                 transformed);
+            var uv = default(UvDecodeCache);
 
             var sawUnknown = false;
             for (var index = 0; index < _chain.Count; index++)
@@ -466,10 +468,10 @@ namespace Alrauna.Amuse.Editor.Analysis
                 var outcome = _map == null
                     ? TriangleAlphaClassifier.Classify(
                         transformed, _chain[index], _sampling, envelope,
-                        _maxNoiseTexelPercent, positionValidity)
+                        _maxNoiseTexelPercent, positionValidity, ref uv)
                     : TriangleAlphaClassifier.ClassifyMapped(
                         transformed, _chain[index], _sampling, envelope,
-                        _map.Value, positionValidity);
+                        _map.Value, positionValidity, ref uv);
                 if (outcome == TriangleAlphaOutcome.MustRemainTransparent)
                 {
                     return TriangleAlphaOutcome.MustRemainTransparent;

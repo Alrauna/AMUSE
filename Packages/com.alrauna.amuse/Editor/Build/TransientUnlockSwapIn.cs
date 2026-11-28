@@ -125,7 +125,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
 
                     var entry = lockedSlots.Find(found =>
-                        ReferenceEquals(found.Locked, candidate));
+                        SameMaterial(candidate, found.Locked));
                     if (entry == null)
                     {
                         entry = new LockedSlots(candidate);
@@ -165,7 +165,7 @@ namespace Alrauna.Amuse.Editor.Build
                         }
 
                         var existing = lockedSlots.Find(found =>
-                            ReferenceEquals(found.Locked, closure));
+                            SameMaterial(closure, found.Locked));
                         if (existing == null)
                         {
                             existing = new LockedSlots(closure);
@@ -555,7 +555,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             var live = renderer.sharedMaterials;
             if (slot.SlotIndex >= live.Length ||
-                !ReferenceEquals(live[slot.SlotIndex], entry.Locked))
+                !SameMaterial(live[slot.SlotIndex], entry.Locked))
             {
                 return false;
             }

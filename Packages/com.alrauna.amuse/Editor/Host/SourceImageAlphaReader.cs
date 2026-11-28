@@ -35,7 +35,8 @@ namespace Alrauna.Amuse.Editor.Host
             TextureChannel channel,
             float cutoffThreshold,
             AlphaPolicyBounds bounds,
-            out AlphaMipChain chain)
+            out AlphaMipChain chain,
+            int rawMipCap = int.MaxValue)
         {
             chain = null;
             if (texture == null)
@@ -84,7 +85,13 @@ namespace Alrauna.Amuse.Editor.Host
                     return false;
                 }
 
-                var isAlphaNone = importer != null && importer.alphaSource == TextureImporterAlphaSource.None;
+                // An import that stores no alpha samples alpha as exactly
+                // one, whatever alpha the authoring PNG holds: alpha source
+                // None, and the R8 and RGB24 formats.
+                var isAlphaNone =
+                    (importer != null && importer.alphaSource == TextureImporterAlphaSource.None) ||
+                    texture.format == TextureFormat.R8 ||
+                    texture.format == TextureFormat.RGB24;
                 if (uncompressed.width != texture.width || uncompressed.height != texture.height)
                 {
                     UnityEngine.Object.DestroyImmediate(uncompressed);
@@ -93,7 +100,10 @@ namespace Alrauna.Amuse.Editor.Host
 
                 try
                 {
-                    var mipCount = hasMips ? uncompressed.mipmapCount : 1;
+                    // Levels above the raw cap leave the proof's scope, so
+                    // they are never decoded.
+                    var mipCount = UnityAlphaFieldEvidence.CapturedLevelCount(
+                        hasMips ? uncompressed.mipmapCount : 1, rawMipCap);
                     AlphaTextureData[] levels;
 
                     // A cutoff below 1f says the material owns a shader
@@ -181,9 +191,11 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         /// <summary>
-        /// True for the imported byte formats whose texel alpha byte
-        /// equals the authoring PNG alpha byte: Alpha8, R8, RGB24,
-        /// RGBA32, and ARGB32. For these formats the direct route can
+        /// True for the uncompressed 8-bit imported formats whose stored
+        /// channel bytes equal the authoring PNG bytes: Alpha8, R8, RGB24,
+        /// RGBA32, and ARGB32. A channel that the format does not store
+        /// is not read from the PNG: R8 and RGB24 alpha read as exactly
+        /// one, and Alpha8 red refuses before this route. For these formats the direct route can
         /// binarize the authoring bytes and still describe the texels
         /// the imported texture stores. Any other format can quantize a
         /// texel across the material cutoff while the authoring byte

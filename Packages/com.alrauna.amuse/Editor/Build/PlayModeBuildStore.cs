@@ -63,7 +63,7 @@ namespace Alrauna.Amuse.Editor.Build
     internal static class PlayModeBuildStore
     {
         private const string SessionPrefix = "Amuse_PlayMode_v2_";
-        private const string PendingEntryKey = "Amuse_RootIdentity_PendingEntry";
+        internal const string PendingEntryKey = "Amuse_RootIdentity_PendingEntry";
 
         // Recovered owned snapshot. The overloaded Unity null treats a
         // destroyed snapshot as absent, so a stale field after a teardown or
@@ -122,7 +122,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// wait. An idle editor with a stuck pending flag runs the owned
         /// idle cleanup. A Play transition in flight keeps waiting.
         /// </summary>
-        private static void PendingGuard()
+        internal static void PendingGuard()
         {
             if (!SessionState.GetBool(PendingEntryKey, false))
             {
@@ -148,7 +148,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// owned snapshot is recovered and destroyed, the pending flag is
         /// cleared, and the update guard is removed.
         /// </summary>
-        private static void IdleCheck()
+        internal static void IdleCheck()
         {
             if (EditorApplication.isPlaying ||
                 EditorApplication.isPlayingOrWillChangePlaymode)
@@ -165,7 +165,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// leaves edit mode. A previous owned snapshot is destroyed first.
         /// An empty candidate set creates no holder.
         /// </summary>
-        private static void CaptureSnapshotForEntry()
+        internal static void CaptureSnapshotForEntry()
         {
             DestroyOwnedSnapshot();
             SessionState.SetBool(PendingEntryKey, true);
@@ -245,7 +245,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// a second owned snapshot is detected even while the cached field
         /// is still alive.
         /// </summary>
-        private static PlayModeRootIdentitySnapshot RecoverSnapshot()
+        internal static PlayModeRootIdentitySnapshot RecoverSnapshot()
         {
             PlayModeRootIdentitySnapshot found = null;
             foreach (var candidate in

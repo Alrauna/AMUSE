@@ -1274,8 +1274,11 @@ namespace Alrauna.Amuse.Editor.Build
                         row.movedTriangles = row.provenTriangles;
                         state.PlayModeRendererRows[i] = row;
                     }
-                    else
+                    else if (row.sentence != DryRun.RowText.SeparatorOffSlotSentence())
                     {
+                        // A slot that the build did not apply is untouched.
+                        // A separator-off slot keeps its own reason, the
+                        // same sentence the preview shows.
                         row.movedTriangles = 0;
                         row.sentence = DryRun.RowText.UntouchableSlotSentence(row.totalTriangles);
                         state.PlayModeRendererRows[i] = row;

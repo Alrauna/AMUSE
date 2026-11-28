@@ -47,9 +47,10 @@ namespace Alrauna.Amuse.Editor.Analysis
             AlphaUvEnvelope envelope,
             int maxNoiseTexelPercent)
         {
+            var uv = default(UvDecodeCache);
             return Classify(
                 triangle, texture, sampling, envelope, maxNoiseTexelPercent,
-                ExactUvGeometry.DecodePositionValidity(triangle));
+                ExactUvGeometry.DecodePositionValidity(triangle), ref uv);
         }
 
         /// <summary>
@@ -65,6 +66,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// for every level. The record keeps the malformed-geometry
         /// contract: a recorded non-finite vertex still throws from this
         /// entry, exactly as the per-level validation it replaced did.
+        /// The UV decode is mip-invariant too: <paramref name="uv"/> holds
+        /// it for one triangle across every level, and the walk fills it
+        /// on first use.
         /// </para>
         /// </summary>
         internal static TriangleAlphaOutcome Classify(
@@ -73,7 +77,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             TextureSampling sampling,
             AlphaUvEnvelope envelope,
             int maxNoiseTexelPercent,
-            TrianglePositionValidity positionValidity)
+            TrianglePositionValidity positionValidity,
+            ref UvDecodeCache uv)
         {
             if (texture == null)
             {
@@ -120,43 +125,18 @@ namespace Alrauna.Amuse.Editor.Analysis
                 return TriangleAlphaOutcome.Unknown;
             }
 
-            if (sampling.Filter == TextureFilterMode.Point &&
-                sampling.Wrap == TextureWrapMode.Clamp)
-            {
-                return ClassifyPointClamp(triangle, texture, envelope, maxNoiseTexelPercent);
-            }
-            if (sampling.Filter == TextureFilterMode.Point &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return ClassifyPointRepeat(triangle, texture, envelope, maxNoiseTexelPercent);
-            }
-            if (sampling.Filter == TextureFilterMode.Bilinear &&
-                sampling.Wrap == TextureWrapMode.Clamp)
-            {
-                return ClassifyBilinearClamp(triangle, texture, envelope, maxNoiseTexelPercent);
-            }
-            if (sampling.Filter == TextureFilterMode.Bilinear &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return ClassifyBilinearRepeat(triangle, texture, envelope, maxNoiseTexelPercent);
-            }
-
             // Trilinear's within-level footprint is the bilinear one; the
             // between-level blend of the two adjacent selected levels is
             // monotone, and the chain conjunction in the resolver proves both
             // operands, so the bilinear per-level verdict carries over.
-            if (sampling.Filter == TextureFilterMode.Trilinear &&
-                sampling.Wrap == TextureWrapMode.Clamp)
+            if (!TryGetFootprint(sampling, out var footprint))
             {
-                return ClassifyBilinearClamp(triangle, texture, envelope, maxNoiseTexelPercent);
-            }
-            if (sampling.Filter == TextureFilterMode.Trilinear &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return ClassifyBilinearRepeat(triangle, texture, envelope, maxNoiseTexelPercent);
+                return TriangleAlphaOutcome.Unknown;
             }
 
-            return TriangleAlphaOutcome.Unknown;
+            return ClassifyFootprint(
+                footprint, ref uv, triangle, texture, envelope,
+                maxNoiseTexelPercent);
         }
 
         /// <summary>
@@ -172,9 +152,10 @@ namespace Alrauna.Amuse.Editor.Analysis
             AlphaUvEnvelope envelope,
             AffineAlphaMap map)
         {
+            var uv = default(UvDecodeCache);
             return ClassifyMapped(
                 triangle, texture, sampling, envelope, map,
-                ExactUvGeometry.DecodePositionValidity(triangle));
+                ExactUvGeometry.DecodePositionValidity(triangle), ref uv);
         }
 
         /// <summary>
@@ -194,7 +175,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// The position validity is mip-invariant and is decoded once per
         /// triangle by the chain caller; a recorded non-finite vertex still
         /// throws from this entry, exactly as the per-level validation it
-        /// replaced did.
+        /// replaced did. The UV decode rides <paramref name="uv"/> the same
+        /// way.
         /// </para>
         /// </summary>
         internal static TriangleAlphaOutcome ClassifyMapped(
@@ -203,7 +185,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             TextureSampling sampling,
             AlphaUvEnvelope envelope,
             AffineAlphaMap map,
-            TrianglePositionValidity positionValidity)
+            TrianglePositionValidity positionValidity,
+            ref UvDecodeCache uv)
         {
             if (texture == null)
             {
@@ -252,50 +235,14 @@ namespace Alrauna.Amuse.Editor.Analysis
                 return TriangleAlphaOutcome.Unknown;
             }
 
-            if (sampling.Filter == TextureFilterMode.Point &&
-                sampling.Wrap == TextureWrapMode.Clamp)
+            if (!TryGetFootprint(sampling, out var footprint))
             {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessPointClamp(triangle, texture, envelope));
-            }
-            if (sampling.Filter == TextureFilterMode.Point &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessPointRepeat(triangle, texture, envelope));
-            }
-            if (sampling.Filter == TextureFilterMode.Bilinear &&
-                sampling.Wrap == TextureWrapMode.Clamp)
-            {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessBilinearClamp(triangle, texture, envelope));
-            }
-            if (sampling.Filter == TextureFilterMode.Bilinear &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessBilinearRepeat(triangle, texture, envelope));
-            }
-            if (sampling.Filter == TextureFilterMode.Trilinear &&
-                sampling.Wrap == TextureWrapMode.Clamp)
-            {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessBilinearClamp(triangle, texture, envelope));
-            }
-            if (sampling.Filter == TextureFilterMode.Trilinear &&
-                sampling.Wrap == TextureWrapMode.Repeat)
-            {
-                return DecideMapped(
-                    map,
-                    HasMappedWitnessBilinearRepeat(triangle, texture, envelope));
+                return TriangleAlphaOutcome.Unknown;
             }
 
-            return TriangleAlphaOutcome.Unknown;
+            return DecideMapped(
+                map,
+                HasMappedWitness(footprint, ref uv, triangle, texture, envelope));
         }
 
         /// <summary>
@@ -342,32 +289,249 @@ namespace Alrauna.Amuse.Editor.Analysis
             return TriangleAlphaOutcome.Unknown;
         }
 
-        private static TriangleAlphaOutcome ClassifyPointClamp(
+        /// <summary>
+        /// The four sampling footprints the walks support. Each one names a
+        /// candidate window rule, a texel fold, a pre-filter box, and a
+        /// support interval. Trilinear walks the bilinear footprint.
+        /// </summary>
+        private enum Footprint
+        {
+            PointClamp,
+            PointRepeat,
+            BilinearClamp,
+            BilinearRepeat,
+        }
+
+        /// <summary>
+        /// Maps a sampling state to its footprint. Mirror and MirrorOnce
+        /// wrap, and any other filter, have no footprint and answer
+        /// Unknown: floor division tiling names different texels than
+        /// mirror reflection.
+        /// </summary>
+        private static bool TryGetFootprint(
+            TextureSampling sampling,
+            out Footprint footprint)
+        {
+            footprint = default;
+            var repeat = sampling.Wrap == TextureWrapMode.Repeat;
+            if (!repeat && sampling.Wrap != TextureWrapMode.Clamp)
+            {
+                return false;
+            }
+
+            switch (sampling.Filter)
+            {
+                case TextureFilterMode.Point:
+                    footprint = repeat
+                        ? Footprint.PointRepeat
+                        : Footprint.PointClamp;
+                    return true;
+                case TextureFilterMode.Bilinear:
+                case TextureFilterMode.Trilinear:
+                    footprint = repeat
+                        ? Footprint.BilinearRepeat
+                        : Footprint.BilinearClamp;
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// The candidate window of one triangle on one level: the domain,
+        /// the index bounds, and the pre-filter vertices. Repeat bounds are
+        /// unwrapped indices; clamp bounds are texel indices.
+        /// </summary>
+        private readonly struct CandidateWindow
+        {
+            internal readonly Footprint Footprint;
+            internal readonly AlphaTextureData Texture;
+            internal readonly ExactUvDomain Domain;
+            internal readonly int MinimumX;
+            internal readonly int MaximumX;
+            internal readonly int MinimumY;
+            internal readonly int MaximumY;
+            internal readonly bool CanPreFilter;
+            internal readonly double V0x;
+            internal readonly double V0y;
+            internal readonly double V1x;
+            internal readonly double V1y;
+            internal readonly double V2x;
+            internal readonly double V2y;
+
+            internal CandidateWindow(
+                Footprint footprint,
+                AlphaTextureData texture,
+                ExactUvDomain domain,
+                int minimumX,
+                int maximumX,
+                int minimumY,
+                int maximumY)
+            {
+                Footprint = footprint;
+                Texture = texture;
+                Domain = domain;
+                MinimumX = minimumX;
+                MaximumX = maximumX;
+                MinimumY = minimumY;
+                MaximumY = maximumY;
+                CanPreFilter = domain.Vertices.Count == 3;
+                V0x = V0y = V1x = V1y = V2x = V2y = 0;
+                if (CanPreFilter)
+                {
+                    ExtractTexelVertices(
+                        domain,
+                        out V0x, out V0y,
+                        out V1x, out V1y,
+                        out V2x, out V2y);
+                }
+            }
+
+            internal bool Wraps =>
+                Footprint == Footprint.PointRepeat ||
+                Footprint == Footprint.BilinearRepeat;
+        }
+
+        /// <summary>
+        /// Builds the candidate window of one footprint. It returns false
+        /// when the window is unbounded: a cell index past the int range,
+        /// a bound that would roll the walk loop over, or more candidates
+        /// than <see cref="MaxSupportRegions"/>. The classified walk then
+        /// answers Unknown, and the mapped walk answers witness.
+        /// </summary>
+        private static bool TryOpenWindow(
+            Footprint footprint,
+            ref UvDecodeCache uv,
+            TriangleAlphaInput triangle,
+            AlphaTextureData texture,
+            AlphaUvEnvelope envelope,
+            out CandidateWindow window)
+        {
+            window = default;
+            var domain = ExactUvGeometry.CreateTextureScaledDomain(
+                ref uv, triangle, texture.Width, texture.Height, envelope);
+            if (footprint == Footprint.PointClamp ||
+                footprint == Footprint.BilinearClamp)
+            {
+                var minimumX = PointClampIndex(
+                    ExactUvGeometry.Minimum(domain, true),
+                    texture.Width,
+                    domain.TexelScale);
+                var maximumX = PointClampIndex(
+                    ExactUvGeometry.Maximum(domain, true),
+                    texture.Width,
+                    domain.TexelScale);
+                var minimumY = PointClampIndex(
+                    ExactUvGeometry.Minimum(domain, false),
+                    texture.Height,
+                    domain.TexelScale);
+                var maximumY = PointClampIndex(
+                    ExactUvGeometry.Maximum(domain, false),
+                    texture.Height,
+                    domain.TexelScale);
+                if (footprint == Footprint.BilinearClamp)
+                {
+                    // The bilinear footprint reaches one texel past the
+                    // point window on each side, inside the texture.
+                    minimumX = Math.Max(0, minimumX - 1);
+                    maximumX = Math.Min(texture.Width - 1, maximumX + 1);
+                    minimumY = Math.Max(0, minimumY - 1);
+                    maximumY = Math.Min(texture.Height - 1, maximumY + 1);
+                }
+
+                var candidateCount = (long)(maximumX - minimumX + 1) *
+                                     (maximumY - minimumY + 1);
+                if (candidateCount > MaxSupportRegions)
+                {
+                    return false;
+                }
+
+                window = new CandidateWindow(
+                    footprint, texture, domain,
+                    minimumX, maximumX, minimumY, maximumY);
+                return true;
+            }
+
+            domain = ExactUvGeometry.NormalizeRepeat(
+                domain, texture.Width, texture.Height);
+            if (!TryGetCellIndex(
+                    ExactUvGeometry.Minimum(domain, true),
+                    domain.TexelScale,
+                    out var minCellX) ||
+                !TryGetCellIndex(
+                    ExactUvGeometry.Maximum(domain, true),
+                    domain.TexelScale,
+                    out var maxCellX) ||
+                !TryGetCellIndex(
+                    ExactUvGeometry.Minimum(domain, false),
+                    domain.TexelScale,
+                    out var minCellY) ||
+                !TryGetCellIndex(
+                    ExactUvGeometry.Maximum(domain, false),
+                    domain.TexelScale,
+                    out var maxCellY))
+            {
+                return false;
+            }
+
+            if (minCellX <= int.MinValue || maxCellX >= int.MaxValue ||
+                minCellY <= int.MinValue || maxCellY >= int.MaxValue)
+            {
+                return false;
+            }
+
+            var minimumCellX = minCellX;
+            var maximumCellX = maxCellX;
+            var minimumCellY = minCellY;
+            var maximumCellY = maxCellY;
+            if (footprint == Footprint.BilinearRepeat)
+            {
+                // The bilinear footprint reaches one cell past the point
+                // window on each side.
+                minimumCellX = minCellX - 1;
+                maximumCellX = maxCellX + 1;
+                minimumCellY = minCellY - 1;
+                maximumCellY = maxCellY + 1;
+                if (minimumCellX <= int.MinValue || maximumCellX >= int.MaxValue ||
+                    minimumCellY <= int.MinValue || maximumCellY >= int.MaxValue)
+                {
+                    return false;
+                }
+            }
+
+            var spanX = (long)maximumCellX - minimumCellX + 1L;
+            var spanY = (long)maximumCellY - minimumCellY + 1L;
+            if (spanX <= 0L || spanY <= 0L ||
+                spanX > MaxSupportRegions || spanY > MaxSupportRegions ||
+                spanX * spanY > MaxSupportRegions)
+            {
+                return false;
+            }
+
+            window = new CandidateWindow(
+                footprint, texture, domain,
+                minimumCellX, maximumCellX, minimumCellY, maximumCellY);
+            return true;
+        }
+
+        /// <summary>
+        /// Classifies one triangle on one level through its footprint
+        /// window. A policy of zero keeps the plain walk. A positive policy
+        /// collects the existence verdict and the density evidence in one
+        /// walk, and falls back to the full count only when the collected
+        /// share could still flip the verdict.
+        /// </summary>
+        private static TriangleAlphaOutcome ClassifyFootprint(
+            Footprint footprint,
+            ref UvDecodeCache uv,
             TriangleAlphaInput triangle,
             AlphaTextureData texture,
             AlphaUvEnvelope envelope,
             int maxNoiseTexelPercent)
         {
-            var domain = ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope);
-            var minimumX = PointClampIndex(
-                ExactUvGeometry.Minimum(domain, true),
-                texture.Width,
-                domain.TexelScale);
-            var maximumX = PointClampIndex(
-                ExactUvGeometry.Maximum(domain, true),
-                texture.Width,
-                domain.TexelScale);
-            var minimumY = PointClampIndex(
-                ExactUvGeometry.Minimum(domain, false),
-                texture.Height,
-                domain.TexelScale);
-            var maximumY = PointClampIndex(
-                ExactUvGeometry.Maximum(domain, false),
-                texture.Height,
-                domain.TexelScale);
-            var candidateCount = (long)(maximumX - minimumX + 1) *
-                                 (maximumY - minimumY + 1);
-            if (candidateCount > MaxSupportRegions)
+            if (!TryOpenWindow(
+                    footprint, ref uv, triangle, texture, envelope,
+                    out var window))
             {
                 return TriangleAlphaOutcome.Unknown;
             }
@@ -377,14 +541,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             // texels stay witnesses, and no density evidence is collected.
             if (maxNoiseTexelPercent == 0)
             {
-                return PointClampHasWitness(
-                            texture,
-                            domain,
-                            false,
-                            minimumX,
-                            maximumX,
-                            minimumY,
-                            maximumY)
+                return HasWitness(window, false)
                     ? TriangleAlphaOutcome.MustRemainTransparent
                     : TriangleAlphaOutcome.ProvenOpaque;
             }
@@ -398,55 +555,21 @@ namespace Alrauna.Amuse.Editor.Analysis
             // is not known until the window has been fully walked.
             var consulted = 0L;
             var erased = 0L;
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
+            for (var unwrappedY = window.MinimumY; unwrappedY <= window.MaximumY; unwrappedY++)
             {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
+                var y = FoldY(window, unwrappedY);
+                for (var unwrappedX = window.MinimumX; unwrappedX <= window.MaximumX; unwrappedX++)
                 {
-                    var alpha = texture.GetAlpha(x, y);
+                    var alpha = texture.GetAlpha(FoldX(window, unwrappedX), y);
                     if (alpha == byte.MaxValue)
                     {
                         continue;
                     }
-                    if (canPreFilter)
+                    if (PreFilterRejects(window, unwrappedX, unwrappedY))
                     {
-                        // A clamp edge texel's exact support interval is a
-                        // half line or the whole line at width or height
-                        // one, so the finite pre-filter box may not decide
-                        // for it while the triangle reaches past the box
-                        // edge: below zero at the first index, above the
-                        // size at the last.
-                        var isBoundary = texture.Width == 1 || texture.Height == 1 ||
-                                         (x == 0 && (v0x < 0 || v1x < 0 || v2x < 0)) ||
-                                         (x == texture.Width - 1 && (v0x > texture.Width || v1x > texture.Width || v2x > texture.Width)) ||
-                                         (y == 0 && (v0y < 0 || v1y < 0 || v2y < 0)) ||
-                                         (y == texture.Height - 1 && (v0y > texture.Height || v1y > texture.Height || v2y > texture.Height));
-                        // The translated extraction returns false past the
-                        // proven bound. Then no cheap rejection happens, and
-                        // the exact intersection test below decides alone.
-                        if (!isBoundary &&
-                            TryExtractTexelVerticesRelativeToCandidate(
-                                domain, x, y,
-                                out var c0x, out var c0y,
-                                out var c1x, out var c1y,
-                                out var c2x, out var c2y) &&
-                            !ConservativeBilinearSupportOverlapsTriangle(
-                                -0.5, 0.5, -0.5, 0.5,
-                                c0x, c0y, c1x, c1y, c2x, c2y))
-                        {
-                            continue;
-                        }
+                        continue;
                     }
-                    if (!ExactUvGeometry.Intersects(
-                        domain,
-                        PointClampInterval(x, texture.Width, domain.TexelScale),
-                        PointClampInterval(y, texture.Height, domain.TexelScale)))
+                    if (!Contributes(window, unwrappedX, unwrappedY))
                     {
                         continue;
                     }
@@ -474,98 +597,66 @@ namespace Alrauna.Amuse.Editor.Analysis
             // flip the verdict: the opaque consults may pull the share back
             // to or under the cap. The fallback decides with the full count
             // and the plain walk, exactly as the old two-pass did.
-            var substituteErased = PointClampSubstitutesErasedTexels(
-                texture,
-                domain,
-                maxNoiseTexelPercent,
-                minimumX,
-                maximumX,
-                minimumY,
-                maximumY);
-            return PointClampHasWitness(
-                        texture,
-                        domain,
-                        substituteErased,
-                        minimumX,
-                        maximumX,
-                        minimumY,
-                        maximumY)
+            var substituteErased = SubstitutesErasedTexels(
+                window, maxNoiseTexelPercent);
+            return HasWitness(window, substituteErased)
                 ? TriangleAlphaOutcome.MustRemainTransparent
                 : TriangleAlphaOutcome.ProvenOpaque;
         }
 
         /// <summary>
-        /// The mapped mirror of ClassifyPointClamp: the same domain
-        /// construction, clamp window, budget guard, and interval
-        /// intersection, but the walk only asks whether one contributing
-        /// texel stores a byte below the opaque maximum. Erased texels count
-        /// as witnesses: the raw substitution policy speaks to the raw
-        /// witness verdict, not to a red value this proof reads. An
-        /// unbounded candidate window cannot claim a bounded witness set,
-        /// so it returns true - the witness bound that stays the honest
-        /// unknown through the map.
+        /// The mapped mirror of <see cref="ClassifyFootprint"/>: the same
+        /// window and interval intersection, but the walk only asks whether
+        /// one contributing texel stores a byte below the opaque maximum.
+        /// Erased texels count as witnesses: the raw substitution policy
+        /// speaks to the raw witness verdict, not to a red value this proof
+        /// reads. An unbounded window cannot claim a bounded witness set,
+        /// so it returns true: the witness bound that keeps red in [0, 1)
+        /// and the decision honest through the map.
         /// </summary>
-        private static bool HasMappedWitnessPointClamp(
+        private static bool HasMappedWitness(
+            Footprint footprint,
+            ref UvDecodeCache uv,
             TriangleAlphaInput triangle,
             AlphaTextureData texture,
             AlphaUvEnvelope envelope)
         {
-            var domain = ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope);
-            var minimumX = PointClampIndex(
-                ExactUvGeometry.Minimum(domain, true),
-                texture.Width,
-                domain.TexelScale);
-            var maximumX = PointClampIndex(
-                ExactUvGeometry.Maximum(domain, true),
-                texture.Width,
-                domain.TexelScale);
-            var minimumY = PointClampIndex(
-                ExactUvGeometry.Minimum(domain, false),
-                texture.Height,
-                domain.TexelScale);
-            var maximumY = PointClampIndex(
-                ExactUvGeometry.Maximum(domain, false),
-                texture.Height,
-                domain.TexelScale);
-            var candidateCount = (long)(maximumX - minimumX + 1) *
-                                 (maximumY - minimumY + 1);
-            if (candidateCount > MaxSupportRegions)
-            {
-                // An unbounded window cannot claim a bounded witness set;
-                // unknown is the sound answer either way.
-                return true;
-            }
-
-            return PointClampHasWitness(texture, domain, false, minimumX, maximumX, minimumY, maximumY);
+            return !TryOpenWindow(
+                       footprint, ref uv, triangle, texture, envelope,
+                       out var window) ||
+                   HasWitness(window, false);
         }
 
         /// <summary>
-        /// The raw point clamp existence walk: one pass over the candidate
-        /// window. Opaque texels never witness. An erased texel witnesses
-        /// unless substitution skips it. The pre-filter stands down on
-        /// clamp edges exactly as in the classified walk.
+        /// The mapped witness walk for one sampling state. A sampling state
+        /// with no footprint answers witness, the sound unknown.
         /// </summary>
-        private static bool PointClampHasWitness(
+        internal static bool HasMappedWitness(
+            TriangleAlphaInput triangle,
             AlphaTextureData texture,
-            ExactUvDomain domain,
-            bool substituteErased,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
+            TextureSampling sampling,
+            AlphaUvEnvelope envelope)
         {
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
+            var uv = default(UvDecodeCache);
+            return !TryGetFootprint(sampling, out var footprint) ||
+                   HasMappedWitness(footprint, ref uv, triangle, texture, envelope);
+        }
 
-            for (var y = minimumY; y <= maximumY; y++)
+        /// <summary>
+        /// The existence walk: one pass over the candidate window. Opaque
+        /// texels never witness. An erased texel witnesses unless
+        /// substitution skips it. The pre-filter stands down on clamp edges.
+        /// </summary>
+        private static bool HasWitness(
+            in CandidateWindow window,
+            bool substituteErased)
+        {
+            for (var unwrappedY = window.MinimumY; unwrappedY <= window.MaximumY; unwrappedY++)
             {
-                for (var x = minimumX; x <= maximumX; x++)
+                var y = FoldY(window, unwrappedY);
+                for (var unwrappedX = window.MinimumX; unwrappedX <= window.MaximumX; unwrappedX++)
                 {
-                    var alpha = texture.GetAlpha(x, y);
+                    var alpha = window.Texture.GetAlpha(FoldX(window, unwrappedX), y);
                     if (alpha == byte.MaxValue)
                     {
                         continue;
@@ -574,39 +665,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                     {
                         continue;
                     }
-                    if (canPreFilter)
+                    if (PreFilterRejects(window, unwrappedX, unwrappedY))
                     {
-                        // A clamp edge texel's exact support interval is a
-                        // half line or the whole line at width or height
-                        // one, so the finite pre-filter box may not decide
-                        // for it while the triangle reaches past the box
-                        // edge: below zero at the first index, above the
-                        // size at the last.
-                        var isBoundary = texture.Width == 1 || texture.Height == 1 ||
-                                         (x == 0 && (v0x < 0 || v1x < 0 || v2x < 0)) ||
-                                         (x == texture.Width - 1 && (v0x > texture.Width || v1x > texture.Width || v2x > texture.Width)) ||
-                                         (y == 0 && (v0y < 0 || v1y < 0 || v2y < 0)) ||
-                                         (y == texture.Height - 1 && (v0y > texture.Height || v1y > texture.Height || v2y > texture.Height));
-                        // The translated extraction returns false past the
-                        // proven bound. Then no cheap rejection happens, and
-                        // the exact intersection test below decides alone.
-                        if (!isBoundary &&
-                            TryExtractTexelVerticesRelativeToCandidate(
-                                domain, x, y,
-                                out var c0x, out var c0y,
-                                out var c1x, out var c1y,
-                                out var c2x, out var c2y) &&
-                            !ConservativeBilinearSupportOverlapsTriangle(
-                                -0.5, 0.5, -0.5, 0.5,
-                                c0x, c0y, c1x, c1y, c2x, c2y))
-                        {
-                            continue;
-                        }
+                        continue;
                     }
-                    if (ExactUvGeometry.Intersects(
-                        domain,
-                        PointClampInterval(x, texture.Width, domain.TexelScale),
-                        PointClampInterval(y, texture.Height, domain.TexelScale)))
+                    if (Contributes(window, unwrappedX, unwrappedY))
                     {
                         return true;
                     }
@@ -616,384 +679,38 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
 
         /// <summary>
-        /// Decides whether the erased texels in the point clamp candidate
-        /// window substitute for witnesses. The gate counts every candidate
-        /// whose support interval intersects the domain. Opaque candidates
-        /// count too. Erasure substitutes when the erased share of the
-        /// consulted candidates stays at or under the policy. Equality
-        /// moves. The collection walk runs first, so this full count runs
-        /// only when the collected share exceeds the policy and the
-        /// verdict could still flip.
+        /// Decides whether the erased texels in the candidate window
+        /// substitute for witnesses. The gate counts every candidate whose
+        /// support interval intersects the domain. Opaque candidates count
+        /// too. Erasure substitutes when the erased share of the consulted
+        /// candidates stays at or under the policy. Equality moves. The
+        /// collection walk runs first, so this full count runs only when
+        /// the collected share exceeds the policy and the verdict could
+        /// still flip.
         /// </summary>
-        private static bool PointClampSubstitutesErasedTexels(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            int maxNoiseTexelPercent,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            if (!WindowHoldsErasedTexel(
-                    texture,
-                    minimumX,
-                    maximumX,
-                    minimumY,
-                    maximumY))
-            {
-                return false;
-            }
-
-            var consulted = 0L;
-            var erased = 0L;
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
-                {
-                    if (!ExactUvGeometry.Intersects(
-                            domain,
-                            PointClampInterval(x, texture.Width, domain.TexelScale),
-                            PointClampInterval(y, texture.Height, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                    }
-                }
-            }
-
-            return erased * 100 <= (long)maxNoiseTexelPercent * consulted;
-        }
-
-        private static TriangleAlphaOutcome ClassifyBilinearRepeat(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope,
+        private static bool SubstitutesErasedTexels(
+            in CandidateWindow window,
             int maxNoiseTexelPercent)
         {
-            var domain = ExactUvGeometry.NormalizeRepeat(
-                ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope),
-                texture.Width,
-                texture.Height);
-            if (!TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, true),
-                    domain.TexelScale,
-                    out var minCellX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, true),
-                    domain.TexelScale,
-                    out var maxCellX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, false),
-                    domain.TexelScale,
-                    out var minCellY) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, false),
-                    domain.TexelScale,
-                    out var maxCellY))
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            if (minCellX <= int.MinValue || maxCellX >= int.MaxValue ||
-                minCellY <= int.MinValue || maxCellY >= int.MaxValue)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            var minimumX = minCellX - 1;
-            var maximumX = maxCellX + 1;
-            var minimumY = minCellY - 1;
-            var maximumY = maxCellY + 1;
-
-            if (minimumX <= int.MinValue || maximumX >= int.MaxValue ||
-                minimumY <= int.MinValue || maximumY >= int.MaxValue)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            var spanX = (long)maximumX - minimumX + 1L;
-            var spanY = (long)maximumY - minimumY + 1L;
-            if (spanX <= 0L || spanY <= 0L ||
-                spanX > MaxSupportRegions || spanY > MaxSupportRegions ||
-                spanX * spanY > MaxSupportRegions)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            // The density gate decides whether erased texels act as
-            // witnesses. A policy of zero keeps the plain walk: erased
-            // texels stay witnesses, and no density evidence is collected.
-            if (maxNoiseTexelPercent == 0)
-            {
-                return BilinearRepeatHasWitness(
-                            texture,
-                            domain,
-                            false,
-                            minimumX,
-                            maximumX,
-                            minimumY,
-                            maximumY)
-                    ? TriangleAlphaOutcome.MustRemainTransparent
-                    : TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The gate is on: one walk collects the existence verdict and
-            // the density evidence together. Opaque texels never witness,
-            // so they stay unconsulted here. A consulted mid byte witnesses
-            // under either substitution verdict, so the walk returns on it
-            // at once. A consulted erased texel is only a candidate: it
-            // witnesses when substitution fails, and the substitution share
-            // is not known until the window has been fully walked.
-            var consulted = 0L;
-            var erased = 0L;
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    if (canPreFilter && !ConservativeBilinearSupportOverlapsTriangle(
-                            unwrappedX - 0.5, unwrappedX + 1.5,
-                            unwrappedY - 0.5, unwrappedY + 1.5,
-                            v0x, v0y, v1x, v1y, v2x, v2y))
-                    {
-                        continue;
-                    }
-                    if (!ExactUvGeometry.Intersects(
-                        domain,
-                        BilinearRepeatInterval(unwrappedX, domain.TexelScale),
-                        BilinearRepeatInterval(unwrappedY, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (alpha == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                        continue;
-                    }
-                    return TriangleAlphaOutcome.MustRemainTransparent;
-                }
-            }
-
-            // Every consulted texel that reached the counters is an erased
-            // candidate: the mid bytes returned above. When the collected
-            // share meets the policy, the full count meets it too, because
-            // the full count also consults opaque texels. No witness
-            // remains, so the window proves opaque.
-            if (erased * 100 <= (long)maxNoiseTexelPercent * consulted)
-            {
-                return TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The collected share exceeds the policy, so a candidate could
-            // flip the verdict: the opaque consults may pull the share back
-            // to or under the cap. The fallback decides with the full count
-            // and the plain walk, exactly as the old two-pass did.
-            var substituteErased = BilinearRepeatSubstitutesErasedTexels(
-                texture,
-                domain,
-                maxNoiseTexelPercent,
-                minimumX,
-                maximumX,
-                minimumY,
-                maximumY);
-            return BilinearRepeatHasWitness(
-                        texture,
-                        domain,
-                        substituteErased,
-                        minimumX,
-                        maximumX,
-                        minimumY,
-                        maximumY)
-                ? TriangleAlphaOutcome.MustRemainTransparent
-                : TriangleAlphaOutcome.ProvenOpaque;
-        }
-
-        /// <summary>
-        /// The mapped mirror of ClassifyBilinearRepeat: the same normalized
-        /// domain, cell-index and overflow guards, one-texel footprint
-        /// expansion, pre-filter, and repeat interval intersection, but the
-        /// walk only asks whether one contributing texel stores a byte below
-        /// the opaque maximum. Erased texels count as witnesses, and every
-        /// unbounded give-up returns true: the witness bound that keeps red
-        /// in [0, 1) and the decision honest through the map.
-        /// </summary>
-        internal static bool HasMappedWitnessBilinearRepeat(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope)
-        {
-            var domain = ExactUvGeometry.NormalizeRepeat(
-                ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope),
-                texture.Width,
-                texture.Height);
-            if (!TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, true),
-                    domain.TexelScale,
-                    out var minCellX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, true),
-                    domain.TexelScale,
-                    out var maxCellX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, false),
-                    domain.TexelScale,
-                    out var minCellY) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, false),
-                    domain.TexelScale,
-                    out var maxCellY))
-            {
-                return true;
-            }
-
-            if (minCellX <= int.MinValue || maxCellX >= int.MaxValue ||
-                minCellY <= int.MinValue || maxCellY >= int.MaxValue)
-            {
-                return true;
-            }
-
-            var minimumX = minCellX - 1;
-            var maximumX = maxCellX + 1;
-            var minimumY = minCellY - 1;
-            var maximumY = maxCellY + 1;
-
-            if (minimumX <= int.MinValue || maximumX >= int.MaxValue ||
-                minimumY <= int.MinValue || maximumY >= int.MaxValue)
-            {
-                return true;
-            }
-
-            var spanX = (long)maximumX - minimumX + 1L;
-            var spanY = (long)maximumY - minimumY + 1L;
-            if (spanX <= 0L || spanY <= 0L ||
-                spanX > MaxSupportRegions || spanY > MaxSupportRegions ||
-                spanX * spanY > MaxSupportRegions)
-            {
-                return true;
-            }
-
-            return BilinearRepeatHasWitness(texture, domain, false, minimumX, maximumX, minimumY, maximumY);
-        }
-
-        /// <summary>
-        /// The raw bilinear repeat existence walk: one pass over the
-        /// unwrapped candidate window. Opaque texels never witness. An
-        /// erased texel witnesses unless substitution skips it.
-        /// </summary>
-        private static bool BilinearRepeatHasWitness(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            bool substituteErased,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    if (alpha == AlphaTextureData.ErasedFlag && substituteErased)
-                    {
-                        continue;
-                    }
-                    if (canPreFilter && !ConservativeBilinearSupportOverlapsTriangle(
-                            unwrappedX - 0.5, unwrappedX + 1.5,
-                            unwrappedY - 0.5, unwrappedY + 1.5,
-                            v0x, v0y, v1x, v1y, v2x, v2y))
-                    {
-                        continue;
-                    }
-                    if (ExactUvGeometry.Intersects(
-                        domain,
-                        BilinearRepeatInterval(unwrappedX, domain.TexelScale),
-                        BilinearRepeatInterval(unwrappedY, domain.TexelScale)))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Decides whether the erased texels in the bilinear repeat
-        /// candidate window substitute for witnesses. The gate counts every
-        /// candidate whose support interval intersects the domain. Opaque
-        /// candidates count too. Erasure substitutes when the erased
-        /// share of the consulted candidates stays at or under the
-        /// policy. Equality moves. The collection walk runs first, so
-        /// this full count runs only when the collected share exceeds
-        /// the policy and the verdict could still flip.
-        /// </summary>
-        private static bool BilinearRepeatSubstitutesErasedTexels(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            int maxNoiseTexelPercent,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            if (!RepeatedWindowHoldsErasedTexel(
-                    texture,
-                    minimumX,
-                    maximumX,
-                    minimumY,
-                    maximumY))
+            if (!WindowHoldsErasedTexel(window))
             {
                 return false;
             }
 
             var consulted = 0L;
             var erased = 0L;
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
+            for (var unwrappedY = window.MinimumY; unwrappedY <= window.MaximumY; unwrappedY++)
             {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
+                var y = FoldY(window, unwrappedY);
+                for (var unwrappedX = window.MinimumX; unwrappedX <= window.MaximumX; unwrappedX++)
                 {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    if (!ExactUvGeometry.Intersects(
-                            domain,
-                            BilinearRepeatInterval(unwrappedX, domain.TexelScale),
-                            BilinearRepeatInterval(unwrappedY, domain.TexelScale)))
+                    if (!Contributes(window, unwrappedX, unwrappedY))
                     {
                         continue;
                     }
                     consulted++;
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
+                    if (window.Texture.GetAlpha(FoldX(window, unwrappedX), y) ==
+                        AlphaTextureData.ErasedFlag)
                     {
                         erased++;
                     }
@@ -1001,6 +718,148 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             return erased * 100 <= (long)maxNoiseTexelPercent * consulted;
+        }
+
+        /// <summary>
+        /// Reports whether any texel under the candidate window stores the
+        /// erased flag. A repeat window may span several texture tiles, so
+        /// the walk folds every unwrapped index back onto the stored texels.
+        /// The density pre-pass walks the window once for this check. This
+        /// avoids the exact intersection count when the window holds no
+        /// erasure.
+        /// </summary>
+        private static bool WindowHoldsErasedTexel(in CandidateWindow window)
+        {
+            for (var unwrappedY = window.MinimumY; unwrappedY <= window.MaximumY; unwrappedY++)
+            {
+                var y = FoldY(window, unwrappedY);
+                for (var unwrappedX = window.MinimumX; unwrappedX <= window.MaximumX; unwrappedX++)
+                {
+                    if (window.Texture.GetAlpha(FoldX(window, unwrappedX), y) ==
+                        AlphaTextureData.ErasedFlag)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static int FoldX(in CandidateWindow window, int unwrappedX)
+        {
+            return window.Wraps
+                ? ExactUvGeometry.FloorMod(unwrappedX, window.Texture.Width)
+                : unwrappedX;
+        }
+
+        private static int FoldY(in CandidateWindow window, int unwrappedY)
+        {
+            return window.Wraps
+                ? ExactUvGeometry.FloorMod(unwrappedY, window.Texture.Height)
+                : unwrappedY;
+        }
+
+        /// <summary>
+        /// The cheap rejection before the exact intersection. It answers
+        /// true only when the support box and the triangle are certainly
+        /// separated. A clamp edge texel's exact support interval is a half
+        /// line or the whole line at width or height one, so the finite
+        /// pre-filter box may not decide for it while the triangle reaches
+        /// past the box edge: past the first support edge at the first
+        /// index, past the last support edge at the last index. Every
+        /// repeat support interval is bounded, so a repeat box never needs
+        /// a clamp edge guard.
+        /// </summary>
+        private static bool PreFilterRejects(
+            in CandidateWindow window,
+            int unwrappedX,
+            int unwrappedY)
+        {
+            if (!window.CanPreFilter)
+            {
+                return false;
+            }
+
+            switch (window.Footprint)
+            {
+                case Footprint.PointRepeat:
+                    return !ConservativeBilinearSupportOverlapsTriangle(
+                        unwrappedX, unwrappedX + 1,
+                        unwrappedY, unwrappedY + 1,
+                        window.V0x, window.V0y,
+                        window.V1x, window.V1y,
+                        window.V2x, window.V2y);
+                case Footprint.BilinearRepeat:
+                    return !ConservativeBilinearSupportOverlapsTriangle(
+                        unwrappedX - 0.5, unwrappedX + 1.5,
+                        unwrappedY - 0.5, unwrappedY + 1.5,
+                        window.V0x, window.V0y,
+                        window.V1x, window.V1y,
+                        window.V2x, window.V2y);
+            }
+
+            // Clamp: the point support edge sits on the texel edge and its
+            // box spans half a texel each way. The bilinear support edge
+            // sits half a texel further out, and its box spans one texel.
+            var edge = window.Footprint == Footprint.PointClamp ? 0.0 : -0.5;
+            var half = window.Footprint == Footprint.PointClamp ? 0.5 : 1.0;
+            var width = window.Texture.Width;
+            var height = window.Texture.Height;
+            var isBoundary = width == 1 || height == 1 ||
+                             (unwrappedX == 0 && (window.V0x < edge || window.V1x < edge || window.V2x < edge)) ||
+                             (unwrappedX == width - 1 && (window.V0x > width + edge || window.V1x > width + edge || window.V2x > width + edge)) ||
+                             (unwrappedY == 0 && (window.V0y < edge || window.V1y < edge || window.V2y < edge)) ||
+                             (unwrappedY == height - 1 && (window.V0y > height + edge || window.V1y > height + edge || window.V2y > height + edge));
+            // The translated extraction returns false past the proven
+            // bound. Then no cheap rejection happens, and the exact
+            // intersection test decides alone.
+            return !isBoundary &&
+                   TryExtractTexelVerticesRelativeToCandidate(
+                       window.Domain, unwrappedX, unwrappedY,
+                       out var c0x, out var c0y,
+                       out var c1x, out var c1y,
+                       out var c2x, out var c2y) &&
+                   !ConservativeBilinearSupportOverlapsTriangle(
+                       -half, half, -half, half,
+                       c0x, c0y, c1x, c1y, c2x, c2y);
+        }
+
+        /// <summary>
+        /// The exact test: whether the support interval of the candidate
+        /// intersects the domain.
+        /// </summary>
+        private static bool Contributes(
+            in CandidateWindow window,
+            int unwrappedX,
+            int unwrappedY)
+        {
+            var scale = window.Domain.TexelScale;
+            var width = window.Texture.Width;
+            var height = window.Texture.Height;
+            switch (window.Footprint)
+            {
+                case Footprint.PointClamp:
+                    return ExactUvGeometry.Intersects(
+                        window.Domain,
+                        PointClampInterval(unwrappedX, width, scale),
+                        PointClampInterval(unwrappedY, height, scale));
+                case Footprint.PointRepeat:
+                    return ExactUvGeometry.Intersects(
+                        window.Domain,
+                        PointRepeatInterval(unwrappedX, scale),
+                        PointRepeatInterval(unwrappedY, scale));
+                case Footprint.BilinearClamp:
+                    return ExactUvGeometry.Intersects(
+                        window.Domain,
+                        BilinearClampInterval(unwrappedX, width, scale),
+                        BilinearClampInterval(unwrappedY, height, scale));
+                default:
+                    return ExactUvGeometry.Intersects(
+                        window.Domain,
+                        BilinearRepeatInterval(unwrappedX, scale),
+                        BilinearRepeatInterval(unwrappedY, scale));
+            }
         }
 
         private static ExactInterval BilinearRepeatInterval(
@@ -1016,316 +875,6 @@ namespace Alrauna.Amuse.Editor.Analysis
                 true,
                 new ExactRational(center + 3 * halfTexel),
                 false);
-        }
-
-        private static TriangleAlphaOutcome ClassifyBilinearClamp(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope,
-            int maxNoiseTexelPercent)
-        {
-            var domain = ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope);
-            var minimumX = Math.Max(0, PointClampIndex(
-                ExactUvGeometry.Minimum(domain, true),
-                texture.Width,
-                domain.TexelScale) - 1);
-            var maximumX = Math.Min(texture.Width - 1, PointClampIndex(
-                ExactUvGeometry.Maximum(domain, true),
-                texture.Width,
-                domain.TexelScale) + 1);
-            var minimumY = Math.Max(0, PointClampIndex(
-                ExactUvGeometry.Minimum(domain, false),
-                texture.Height,
-                domain.TexelScale) - 1);
-            var maximumY = Math.Min(texture.Height - 1, PointClampIndex(
-                ExactUvGeometry.Maximum(domain, false),
-                texture.Height,
-                domain.TexelScale) + 1);
-            var candidateCount = (long)(maximumX - minimumX + 1) *
-                                 (maximumY - minimumY + 1);
-            if (candidateCount > MaxSupportRegions)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            // The density gate decides whether erased texels act as
-            // witnesses. A policy of zero keeps the plain walk: erased
-            // texels stay witnesses, and no density evidence is collected.
-            if (maxNoiseTexelPercent == 0)
-            {
-                return BilinearClampHasWitness(
-                            texture,
-                            domain,
-                            false,
-                            minimumX,
-                            maximumX,
-                            minimumY,
-                            maximumY)
-                    ? TriangleAlphaOutcome.MustRemainTransparent
-                    : TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The gate is on: one walk collects the existence verdict and
-            // the density evidence together. Opaque texels never witness,
-            // so they stay unconsulted here. A consulted mid byte witnesses
-            // under either substitution verdict, so the walk returns on it
-            // at once. A consulted erased texel is only a candidate: it
-            // witnesses when substitution fails, and the substitution share
-            // is not known until the window has been fully walked.
-            var consulted = 0L;
-            var erased = 0L;
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
-                {
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    if (canPreFilter)
-                    {
-                        var isBoundary = texture.Width == 1 || texture.Height == 1 ||
-                                         (x == 0 && (v0x < -0.5 || v1x < -0.5 || v2x < -0.5)) ||
-                                         (x == texture.Width - 1 && (v0x > texture.Width - 0.5 || v1x > texture.Width - 0.5 || v2x > texture.Width - 0.5)) ||
-                                         (y == 0 && (v0y < -0.5 || v1y < -0.5 || v2y < -0.5)) ||
-                                         (y == texture.Height - 1 && (v0y > texture.Height - 0.5 || v1y > texture.Height - 0.5 || v2y > texture.Height - 0.5));
-                        // The translated extraction returns false past the
-                        // proven bound. Then no cheap rejection happens, and
-                        // the exact intersection test below decides alone.
-                        if (!isBoundary &&
-                            TryExtractTexelVerticesRelativeToCandidate(
-                                domain, x, y,
-                                out var c0x, out var c0y,
-                                out var c1x, out var c1y,
-                                out var c2x, out var c2y) &&
-                            !ConservativeBilinearSupportOverlapsTriangle(
-                                -1, 1, -1, 1,
-                                c0x, c0y, c1x, c1y, c2x, c2y))
-                        {
-                            continue;
-                        }
-                    }
-                    if (!ExactUvGeometry.Intersects(
-                        domain,
-                        BilinearClampInterval(x, texture.Width, domain.TexelScale),
-                        BilinearClampInterval(y, texture.Height, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (alpha == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                        continue;
-                    }
-                    return TriangleAlphaOutcome.MustRemainTransparent;
-                }
-            }
-
-            // Every consulted texel that reached the counters is an erased
-            // candidate: the mid bytes returned above. When the collected
-            // share meets the policy, the full count meets it too, because
-            // the full count also consults opaque texels. No witness
-            // remains, so the window proves opaque.
-            if (erased * 100 <= (long)maxNoiseTexelPercent * consulted)
-            {
-                return TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The collected share exceeds the policy, so a candidate could
-            // flip the verdict: the opaque consults may pull the share back
-            // to or under the cap. The fallback decides with the full count
-            // and the plain walk, exactly as the old two-pass did.
-            var substituteErased = BilinearClampSubstitutesErasedTexels(
-                texture,
-                domain,
-                maxNoiseTexelPercent,
-                minimumX,
-                maximumX,
-                minimumY,
-                maximumY);
-            return BilinearClampHasWitness(
-                        texture,
-                        domain,
-                        substituteErased,
-                        minimumX,
-                        maximumX,
-                        minimumY,
-                        maximumY)
-                ? TriangleAlphaOutcome.MustRemainTransparent
-                : TriangleAlphaOutcome.ProvenOpaque;
-        }
-
-        /// <summary>
-        /// The mapped mirror of ClassifyBilinearClamp: the same clamped
-        /// window, budget guard, boundary exception, pre-filter, and
-        /// footprint interval intersection, but the walk only asks whether
-        /// one contributing texel stores a byte below the opaque maximum.
-        /// Erased texels count as witnesses, and an over-budget candidate
-        /// window returns true: the witness bound that keeps red in [0, 1)
-        /// and the decision honest through the map.
-        /// </summary>
-        private static bool HasMappedWitnessBilinearClamp(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope)
-        {
-            var domain = ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope);
-            var minimumX = Math.Max(0, PointClampIndex(
-                ExactUvGeometry.Minimum(domain, true),
-                texture.Width,
-                domain.TexelScale) - 1);
-            var maximumX = Math.Min(texture.Width - 1, PointClampIndex(
-                ExactUvGeometry.Maximum(domain, true),
-                texture.Width,
-                domain.TexelScale) + 1);
-            var minimumY = Math.Max(0, PointClampIndex(
-                ExactUvGeometry.Minimum(domain, false),
-                texture.Height,
-                domain.TexelScale) - 1);
-            var maximumY = Math.Min(texture.Height - 1, PointClampIndex(
-                ExactUvGeometry.Maximum(domain, false),
-                texture.Height,
-                domain.TexelScale) + 1);
-            var candidateCount = (long)(maximumX - minimumX + 1) *
-                                 (maximumY - minimumY + 1);
-            if (candidateCount > MaxSupportRegions)
-            {
-                return true;
-            }
-
-            return BilinearClampHasWitness(texture, domain, false, minimumX, maximumX, minimumY, maximumY);
-        }
-
-        /// <summary>
-        /// The raw bilinear clamp existence walk: one pass over the
-        /// candidate window. Opaque texels never witness. An erased texel
-        /// witnesses unless substitution skips it. The pre-filter stands
-        /// down on clamp edges exactly as in the classified walk.
-        /// </summary>
-        private static bool BilinearClampHasWitness(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            bool substituteErased,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
-                {
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    if (alpha == AlphaTextureData.ErasedFlag && substituteErased)
-                    {
-                        continue;
-                    }
-                    if (canPreFilter)
-                    {
-                        var isBoundary = texture.Width == 1 || texture.Height == 1 ||
-                                         (x == 0 && (v0x < -0.5 || v1x < -0.5 || v2x < -0.5)) ||
-                                         (x == texture.Width - 1 && (v0x > texture.Width - 0.5 || v1x > texture.Width - 0.5 || v2x > texture.Width - 0.5)) ||
-                                         (y == 0 && (v0y < -0.5 || v1y < -0.5 || v2y < -0.5)) ||
-                                         (y == texture.Height - 1 && (v0y > texture.Height - 0.5 || v1y > texture.Height - 0.5 || v2y > texture.Height - 0.5));
-                        // The translated extraction returns false past the
-                        // proven bound. Then no cheap rejection happens, and
-                        // the exact intersection test below decides alone.
-                        if (!isBoundary &&
-                            TryExtractTexelVerticesRelativeToCandidate(
-                                domain, x, y,
-                                out var c0x, out var c0y,
-                                out var c1x, out var c1y,
-                                out var c2x, out var c2y) &&
-                            !ConservativeBilinearSupportOverlapsTriangle(
-                                -1, 1, -1, 1,
-                                c0x, c0y, c1x, c1y, c2x, c2y))
-                        {
-                            continue;
-                        }
-                    }
-                    if (ExactUvGeometry.Intersects(
-                        domain,
-                        BilinearClampInterval(x, texture.Width, domain.TexelScale),
-                        BilinearClampInterval(y, texture.Height, domain.TexelScale)))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Decides whether the erased texels in the bilinear clamp
-        /// candidate window substitute for witnesses. The gate counts every
-        /// candidate whose support interval intersects the domain. Opaque
-        /// candidates count too. Erasure substitutes when the erased
-        /// share of the consulted candidates stays at or under the
-        /// policy. Equality moves. The collection walk runs first, so
-        /// this full count runs only when the collected share exceeds
-        /// the policy and the verdict could still flip.
-        /// </summary>
-        private static bool BilinearClampSubstitutesErasedTexels(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            int maxNoiseTexelPercent,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            if (!WindowHoldsErasedTexel(
-                    texture,
-                    minimumX,
-                    maximumX,
-                    minimumY,
-                    maximumY))
-            {
-                return false;
-            }
-
-            var consulted = 0L;
-            var erased = 0L;
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
-                {
-                    if (!ExactUvGeometry.Intersects(
-                            domain,
-                            BilinearClampInterval(x, texture.Width, domain.TexelScale),
-                            BilinearClampInterval(y, texture.Height, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                    }
-                }
-            }
-
-            return erased * 100 <= (long)maxNoiseTexelPercent * consulted;
         }
 
         private static ExactInterval BilinearClampInterval(
@@ -1518,383 +1067,6 @@ namespace Alrauna.Amuse.Editor.Analysis
             vy = (double)ry.Numerator / (double)ry.Denominator;
             return Math.Abs(vx) <= PreFilterSafeCoordinateBound &&
                    Math.Abs(vy) <= PreFilterSafeCoordinateBound;
-        }
-
-        private static TriangleAlphaOutcome ClassifyPointRepeat(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope,
-            int maxNoiseTexelPercent)
-        {
-            var domain = ExactUvGeometry.NormalizeRepeat(
-                ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope),
-                texture.Width,
-                texture.Height);
-            if (!TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, true),
-                    domain.TexelScale,
-                    out var minimumX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, true),
-                    domain.TexelScale,
-                    out var maximumX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, false),
-                    domain.TexelScale,
-                    out var minimumY) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, false),
-                    domain.TexelScale,
-                    out var maximumY))
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            if (minimumX <= int.MinValue || maximumX >= int.MaxValue ||
-                minimumY <= int.MinValue || maximumY >= int.MaxValue)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            var spanX = (long)maximumX - minimumX + 1L;
-            var spanY = (long)maximumY - minimumY + 1L;
-            if (spanX <= 0L || spanY <= 0L ||
-                spanX > MaxSupportRegions || spanY > MaxSupportRegions ||
-                spanX * spanY > MaxSupportRegions)
-            {
-                return TriangleAlphaOutcome.Unknown;
-            }
-
-            // The density gate decides whether erased texels act as
-            // witnesses. A policy of zero keeps the plain walk: erased
-            // texels stay witnesses, and no density evidence is collected.
-            if (maxNoiseTexelPercent == 0)
-            {
-                return PointRepeatHasWitness(
-                            texture,
-                            domain,
-                            false,
-                            minimumX,
-                            maximumX,
-                            minimumY,
-                            maximumY)
-                    ? TriangleAlphaOutcome.MustRemainTransparent
-                    : TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The gate is on: one walk collects the existence verdict and
-            // the density evidence together. Opaque texels never witness,
-            // so they stay unconsulted here. A consulted mid byte witnesses
-            // under either substitution verdict, so the walk returns on it
-            // at once. A consulted erased texel is only a candidate: it
-            // witnesses when substitution fails, and the substitution share
-            // is not known until the window has been fully walked.
-            var consulted = 0L;
-            var erased = 0L;
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    // Every repeat support interval is the bounded unit
-                    // square at the unwrapped index, so the box never needs
-                    // a clamp edge guard.
-                    if (canPreFilter && !ConservativeBilinearSupportOverlapsTriangle(
-                            unwrappedX, unwrappedX + 1,
-                            unwrappedY, unwrappedY + 1,
-                            v0x, v0y, v1x, v1y, v2x, v2y))
-                    {
-                        continue;
-                    }
-                    if (!ExactUvGeometry.Intersects(
-                        domain,
-                        PointRepeatInterval(unwrappedX, domain.TexelScale),
-                        PointRepeatInterval(unwrappedY, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (alpha == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                        continue;
-                    }
-                    return TriangleAlphaOutcome.MustRemainTransparent;
-                }
-            }
-
-            // Every consulted texel that reached the counters is an erased
-            // candidate: the mid bytes returned above. When the collected
-            // share meets the policy, the full count meets it too, because
-            // the full count also consults opaque texels. No witness
-            // remains, so the window proves opaque.
-            if (erased * 100 <= (long)maxNoiseTexelPercent * consulted)
-            {
-                return TriangleAlphaOutcome.ProvenOpaque;
-            }
-
-            // The collected share exceeds the policy, so a candidate could
-            // flip the verdict: the opaque consults may pull the share back
-            // to or under the cap. The fallback decides with the full count
-            // and the plain walk, exactly as the old two-pass did.
-            var substituteErased = PointRepeatSubstitutesErasedTexels(
-                texture,
-                domain,
-                maxNoiseTexelPercent,
-                minimumX,
-                maximumX,
-                minimumY,
-                maximumY);
-            return PointRepeatHasWitness(
-                        texture,
-                        domain,
-                        substituteErased,
-                        minimumX,
-                        maximumX,
-                        minimumY,
-                        maximumY)
-                ? TriangleAlphaOutcome.MustRemainTransparent
-                : TriangleAlphaOutcome.ProvenOpaque;
-        }
-
-        /// <summary>
-        /// The mapped mirror of ClassifyPointRepeat: the same normalized
-        /// domain, cell-index window, budget guard, and repeat interval
-        /// intersection, but the walk only asks whether one contributing
-        /// texel stores a byte below the opaque maximum. Erased texels count
-        /// as witnesses, and every unbounded give-up returns true: the
-        /// witness bound that keeps red in [0, 1) and the decision honest
-        /// through the map.
-        /// </summary>
-        internal static bool HasMappedWitnessPointRepeat(
-            TriangleAlphaInput triangle,
-            AlphaTextureData texture,
-            AlphaUvEnvelope envelope)
-        {
-            var domain = ExactUvGeometry.NormalizeRepeat(
-                ExactUvGeometry.CreateTextureScaledDomain(triangle, texture.Width, texture.Height, envelope),
-                texture.Width,
-                texture.Height);
-            if (!TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, true),
-                    domain.TexelScale,
-                    out var minimumX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, true),
-                    domain.TexelScale,
-                    out var maximumX) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Minimum(domain, false),
-                    domain.TexelScale,
-                    out var minimumY) ||
-                !TryGetCellIndex(
-                    ExactUvGeometry.Maximum(domain, false),
-                    domain.TexelScale,
-                    out var maximumY))
-            {
-                return true;
-            }
-
-            if (minimumX <= int.MinValue || maximumX >= int.MaxValue ||
-                minimumY <= int.MinValue || maximumY >= int.MaxValue)
-            {
-                return true;
-            }
-
-            var spanX = (long)maximumX - minimumX + 1L;
-            var spanY = (long)maximumY - minimumY + 1L;
-            if (spanX <= 0L || spanY <= 0L ||
-                spanX > MaxSupportRegions || spanY > MaxSupportRegions ||
-                spanX * spanY > MaxSupportRegions)
-            {
-                return true;
-            }
-
-            return PointRepeatHasWitness(texture, domain, false, minimumX, maximumX, minimumY, maximumY);
-        }
-
-        /// <summary>
-        /// The raw point repeat existence walk: one pass over the
-        /// unwrapped candidate window. Opaque texels never witness. An
-        /// erased texel witnesses unless substitution skips it.
-        /// </summary>
-        private static bool PointRepeatHasWitness(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            bool substituteErased,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            var canPreFilter = domain.Vertices.Count == 3;
-            double v0x = 0, v0y = 0, v1x = 0, v1y = 0, v2x = 0, v2y = 0;
-            if (canPreFilter)
-            {
-                ExtractTexelVertices(domain, out v0x, out v0y, out v1x, out v1y, out v2x, out v2y);
-            }
-
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    var alpha = texture.GetAlpha(x, y);
-                    if (alpha == byte.MaxValue)
-                    {
-                        continue;
-                    }
-                    if (alpha == AlphaTextureData.ErasedFlag && substituteErased)
-                    {
-                        continue;
-                    }
-                    // Every repeat support interval is the bounded unit
-                    // square at the unwrapped index, so the box never needs
-                    // a clamp edge guard.
-                    if (canPreFilter && !ConservativeBilinearSupportOverlapsTriangle(
-                            unwrappedX, unwrappedX + 1,
-                            unwrappedY, unwrappedY + 1,
-                            v0x, v0y, v1x, v1y, v2x, v2y))
-                    {
-                        continue;
-                    }
-                    if (ExactUvGeometry.Intersects(
-                        domain,
-                        PointRepeatInterval(unwrappedX, domain.TexelScale),
-                        PointRepeatInterval(unwrappedY, domain.TexelScale)))
-                    {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// Decides whether the erased texels in the point repeat candidate
-        /// window substitute for witnesses. The gate counts every candidate
-        /// whose support interval intersects the domain. Opaque candidates
-        /// count too. Erasure substitutes when the erased share of the
-        /// consulted candidates stays at or under the policy. Equality
-        /// moves. The collection walk runs first, so this full count runs
-        /// only when the collected share exceeds the policy and the
-        /// verdict could still flip.
-        /// </summary>
-        private static bool PointRepeatSubstitutesErasedTexels(
-            AlphaTextureData texture,
-            ExactUvDomain domain,
-            int maxNoiseTexelPercent,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            if (!RepeatedWindowHoldsErasedTexel(
-                    texture,
-                    minimumX,
-                    maximumX,
-                    minimumY,
-                    maximumY))
-            {
-                return false;
-            }
-
-            var consulted = 0L;
-            var erased = 0L;
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    if (!ExactUvGeometry.Intersects(
-                            domain,
-                            PointRepeatInterval(unwrappedX, domain.TexelScale),
-                            PointRepeatInterval(unwrappedY, domain.TexelScale)))
-                    {
-                        continue;
-                    }
-                    consulted++;
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
-                    {
-                        erased++;
-                    }
-                }
-            }
-
-            return erased * 100 <= (long)maxNoiseTexelPercent * consulted;
-        }
-
-        /// <summary>
-        /// Reports whether any texel in the candidate window stores the
-        /// erased flag. The density pre-pass walks the window once for this
-        /// check. This avoids the exact intersection count when the window
-        /// holds no erasure.
-        /// </summary>
-        private static bool WindowHoldsErasedTexel(
-            AlphaTextureData texture,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            for (var y = minimumY; y <= maximumY; y++)
-            {
-                for (var x = minimumX; x <= maximumX; x++)
-                {
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Reports whether any texel under the repeated candidate window
-        /// stores the erased flag. The window may span several texture
-        /// tiles, so the walk folds every unwrapped index back onto the
-        /// stored texels. The density pre-pass walks the window once for
-        /// this check. This avoids the exact intersection count when the
-        /// window holds no erasure.
-        /// </summary>
-        private static bool RepeatedWindowHoldsErasedTexel(
-            AlphaTextureData texture,
-            int minimumX,
-            int maximumX,
-            int minimumY,
-            int maximumY)
-        {
-            for (var unwrappedY = minimumY; unwrappedY <= maximumY; unwrappedY++)
-            {
-                var y = ExactUvGeometry.FloorMod(unwrappedY, texture.Height);
-                for (var unwrappedX = minimumX; unwrappedX <= maximumX; unwrappedX++)
-                {
-                    var x = ExactUvGeometry.FloorMod(unwrappedX, texture.Width);
-                    if (texture.GetAlpha(x, y) == AlphaTextureData.ErasedFlag)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
         }
 
         private static bool TryGetCellIndex(

@@ -95,6 +95,74 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
     }
 
+    /// <summary>
+    /// The exact UV decode of one triangle, filled on first use. The decode
+    /// does not depend on the mip level, so a chain caller keeps one cache
+    /// per triangle and every level reuses it. The first use sits inside
+    /// the classifier walk, after its fast paths, so a level that never
+    /// walks never decodes, and the exception timing of a non-finite UV
+    /// stays unchanged. A cache belongs to one triangle. Never reuse it for
+    /// another triangle.
+    /// </summary>
+    internal struct UvDecodeCache
+    {
+        private bool _isDecoded;
+        private ExactDyadic _u0;
+        private ExactDyadic _u1;
+        private ExactDyadic _u2;
+        private ExactDyadic _v0;
+        private ExactDyadic _v1;
+        private ExactDyadic _v2;
+
+        /// <summary>The smallest exponent of the six decoded values, seeded at -1.</summary>
+        internal int Exponent { get; private set; }
+
+        internal void EnsureDecoded(TriangleAlphaInput triangle)
+        {
+            if (_isDecoded)
+            {
+                return;
+            }
+
+            _u0 = ExactUvGeometry.DecodeFloat(triangle.Uv0.x);
+            _u1 = ExactUvGeometry.DecodeFloat(triangle.Uv1.x);
+            _u2 = ExactUvGeometry.DecodeFloat(triangle.Uv2.x);
+            _v0 = ExactUvGeometry.DecodeFloat(triangle.Uv0.y);
+            _v1 = ExactUvGeometry.DecodeFloat(triangle.Uv1.y);
+            _v2 = ExactUvGeometry.DecodeFloat(triangle.Uv2.y);
+
+            // The seed -1 is load bearing. The loop below can lower
+            // this exponent. It can never raise it. The texel scale is
+            // therefore always two or more. The classifier's interval
+            // builders BilinearRepeatInterval, BilinearClampInterval,
+            // PointRepeatInterval, and PointClampInterval compute the
+            // half texel offset with a truncating BigInteger division.
+            // A scale of one would truncate that half texel to zero.
+            // The support intervals would lose their half texel skirts.
+            // A witness texel that touches the triangle only through
+            // its skirt would go unseen. The classifier would then
+            // return a false ProvenOpaque.
+            var exponent = -1;
+            for (var index = 0; index < 3; index++)
+            {
+                exponent = Math.Min(exponent, Math.Min(U(index).Exponent, V(index).Exponent));
+            }
+
+            Exponent = exponent;
+            _isDecoded = true;
+        }
+
+        internal ExactDyadic U(int index)
+        {
+            return index == 0 ? _u0 : index == 1 ? _u1 : _u2;
+        }
+
+        internal ExactDyadic V(int index)
+        {
+            return index == 0 ? _v0 : index == 1 ? _v1 : _v2;
+        }
+    }
+
     internal static class ExactUvGeometry
     {
         internal static ExactDyadic DecodeFloat(float value)
@@ -383,44 +451,37 @@ namespace Alrauna.Amuse.Editor.Analysis
             int textureHeight,
             AlphaUvEnvelope envelope)
         {
-            var u = new[]
-            {
-                DecodeFloat(triangle.Uv0.x),
-                DecodeFloat(triangle.Uv1.x),
-                DecodeFloat(triangle.Uv2.x)
-            };
-            var v = new[]
-            {
-                DecodeFloat(triangle.Uv0.y),
-                DecodeFloat(triangle.Uv1.y),
-                DecodeFloat(triangle.Uv2.y)
-            };
-            // The seed -1 is load bearing. The loop below can lower
-            // this exponent. It can never raise it. The texel scale is
-            // therefore always two or more. The classifier's interval
-            // builders BilinearRepeatInterval, BilinearClampInterval,
-            // PointRepeatInterval, and PointClampInterval compute the
-            // half texel offset with a truncating BigInteger division.
-            // A scale of one would truncate that half texel to zero.
-            // The support intervals would lose their half texel skirts.
-            // A witness texel that touches the triangle only through
-            // its skirt would go unseen. The classifier would then
-            // return a false ProvenOpaque.
-            var exponent = -1;
-            for (var index = 0; index < 3; index++)
-            {
-                exponent = Math.Min(exponent, Math.Min(u[index].Exponent, v[index].Exponent));
-            }
+            var uv = default(UvDecodeCache);
+            return CreateTextureScaledDomain(
+                ref uv, triangle, textureWidth, textureHeight, envelope);
+        }
 
+        /// <summary>
+        /// The texture-scaled domain of one triangle at one level. The UV
+        /// decode comes from <paramref name="uv"/>, so a mip loop decodes
+        /// each triangle once. Only the width and height scale differ per
+        /// level.
+        /// </summary>
+        internal static ExactUvDomain CreateTextureScaledDomain(
+            ref UvDecodeCache uv,
+            TriangleAlphaInput triangle,
+            int textureWidth,
+            int textureHeight,
+            AlphaUvEnvelope envelope)
+        {
+            uv.EnsureDecoded(triangle);
+            var exponent = uv.Exponent;
             var scale = BigInteger.One << -exponent;
             var points = new ExactUvPoint[3];
             for (var index = 0; index < points.Length; index++)
             {
+                var u = uv.U(index);
+                var v = uv.V(index);
                 points[index] = new ExactUvPoint(
                     new ExactRational(
-                        u[index].Significand * textureWidth << (u[index].Exponent - exponent)),
+                        u.Significand * textureWidth << (u.Exponent - exponent)),
                     new ExactRational(
-                        v[index].Significand * textureHeight << (v[index].Exponent - exponent)));
+                        v.Significand * textureHeight << (v.Exponent - exponent)));
             }
 
             // The envelope is in UV units; domain coordinates are

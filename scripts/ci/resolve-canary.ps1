@@ -32,38 +32,6 @@ param(
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'lib/Common.ps1')
 
-# Some listings start with a byte order mark. Invoke-RestMethod would then
-# return a string, so the raw body is decoded first. Same helper as in
-# install-packages.ps1 and new-lock.ps1.
-function Get-Json([string]$uri) {
-    $body = (Invoke-WebRequest -Uri $uri).Content
-    if ($body -is [byte[]]) { $body = [Text.Encoding]::UTF8.GetString($body) }
-    return ([string]$body).TrimStart([char]0xFEFF) | ConvertFrom-Json
-}
-
-# Returns the entry of one package version in a listing, or null when the
-# name or the version is not in the listing. Same helper as in
-# install-packages.ps1.
-function Resolve-ListingEntry($listing, [string]$name, [string]$version) {
-    $packagesProperty = $listing.PSObject.Properties['packages']
-    if (-not $packagesProperty) { return $null }
-    $packageProperty = $packagesProperty.Value.PSObject.Properties[$name]
-    if (-not $packageProperty) { return $null }
-    $versionsProperty = $packageProperty.Value.PSObject.Properties['versions']
-    if (-not $versionsProperty) { return $null }
-    $versionProperty = $versionsProperty.Value.PSObject.Properties[$version]
-    if (-not $versionProperty) { return $null }
-    return $versionProperty.Value
-}
-
-# Returns the entry of one package version and stops when it is missing.
-# The message can hold text from a listing, so it passes through Redact.
-function Get-VersionEntryOrThrow($listing, [string]$name, [string]$version) {
-    $entry = Resolve-ListingEntry $listing $name $version
-    if (-not $entry) { throw (Redact "$name $version is not in its own named listing.") }
-    return $entry
-}
-
 # Returns the version keys of one package in its listing, in listing order.
 function Get-VersionNames($listing, [string]$name) {
     $packagesProperty = $listing.PSObject.Properties['packages']
@@ -73,27 +41,6 @@ function Get-VersionNames($listing, [string]$name) {
     $versionsProperty = $packageProperty.Value.PSObject.Properties['versions']
     if (-not $versionsProperty) { throw "The listing has no versions section for $name." }
     return @($versionsProperty.Value.PSObject.Properties.Name)
-}
-
-# Returns the source key that sources.json names for one package. Stops when
-# no key is named, so an unknown package can never pick a random listing.
-# Same helper as in install-packages.ps1.
-function Get-PackageSourceKey([string]$name, $sources) {
-    $property = $sources.packages.PSObject.Properties[$name]
-    if (-not $property) { throw (Redact "No source key is named for the package: $name") }
-    return [string]$property.Value
-}
-
-# Returns the listing of one source key. Listings are downloaded once and
-# cached in the hashtable that the caller holds. Same helper as in
-# install-packages.ps1.
-function Get-ListingFromCache([string]$key, $sources, $cache) {
-    if (-not $cache.ContainsKey($key)) {
-        $urlProperty = $sources.sources.PSObject.Properties[$key]
-        if (-not $urlProperty) { throw "No listing url is named for the source key: $key" }
-        $cache[$key] = Get-Json ([string]$urlProperty.Value)
-    }
-    return $cache[$key]
 }
 
 # Returns the versions that are stable. A stable version is digits and dots
@@ -205,7 +152,7 @@ function Get-CanaryChoice($listing, [string]$name, $stableNames, [datetimeoffset
             throw (Redact ("No stable version of " + $name + " passed the cooldown of " + $cooldownHours +
                 " hours. Skipped: " + $skippedText))
         }
-        $entry = Get-VersionEntryOrThrow $listing $name $choice.Version
+        $entry = Get-ListingEntryOrThrow $listing $name $choice.Version
         if (-not $routes.ContainsKey($choice.Version)) {
             $routes[$choice.Version] = Get-ReleaseDate $entry $name
         }
