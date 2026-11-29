@@ -44,7 +44,7 @@ namespace Alrauna.Amuse.Editor.Build
         {
             AvatarRoot = avatarRoot;
             Renderer = renderer;
-            Mesh = AtlasWrite.SharedMeshOf(renderer);
+            Mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
             Slots = (Material[])renderer.sharedMaterials.Clone();
         }
 
@@ -128,7 +128,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// </summary>
         private static void VerifyIdentity(AtlasRendererOutput output)
         {
-            var liveMesh = SharedMeshOf(output.Renderer);
+            var liveMesh = UnityRendererGeometryExtractor.SharedMeshOf(output.Renderer);
             if (!ReferenceEquals(liveMesh, output.Mesh))
             {
                 throw new InvalidOperationException(
@@ -256,7 +256,7 @@ namespace Alrauna.Amuse.Editor.Build
             foreach (var renderer in outputs[0].AvatarRoot
                 .GetComponentsInChildren<Renderer>(true))
             {
-                var mesh = SharedMeshOf(renderer);
+                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
                 if (mesh != null)
                 {
                     referenced.Add(mesh);
@@ -294,17 +294,6 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             renderer.GetComponent<MeshFilter>().sharedMesh = mesh;
-        }
-
-        internal static Mesh SharedMeshOf(Renderer renderer)
-        {
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            var filter = renderer.GetComponent<MeshFilter>();
-            return filter != null ? filter.sharedMesh : null;
         }
     }
 }

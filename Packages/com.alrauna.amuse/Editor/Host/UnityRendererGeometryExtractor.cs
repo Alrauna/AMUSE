@@ -287,8 +287,18 @@ namespace Alrauna.Amuse.Editor.Host
             return renderer is SkinnedMeshRenderer || renderer is MeshRenderer;
         }
 
+        /// <summary>
+        /// The one way AMUSE reads the mesh of a renderer. It never reads
+        /// the instantiating MeshFilter.mesh property. A null or destroyed
+        /// renderer has no mesh.
+        /// </summary>
         internal static Mesh SharedMeshOf(Renderer renderer)
         {
+            if (renderer == null)
+            {
+                return null;
+            }
+
             if (renderer is SkinnedMeshRenderer skinned)
             {
                 return skinned.sharedMesh;
@@ -296,6 +306,26 @@ namespace Alrauna.Amuse.Editor.Host
 
             var filter = renderer.GetComponent<MeshFilter>();
             return filter == null ? null : filter.sharedMesh;
+        }
+
+        /// <summary>
+        /// Counts triangles for one submesh from the shared mesh. Returns
+        /// -1 when the mesh, the submesh, or the topology is invalid.
+        /// </summary>
+        internal static int SubmeshPolygonCount(Renderer renderer, int slotIndex)
+        {
+            var mesh = SharedMeshOf(renderer);
+            if (mesh == null || slotIndex < 0 || slotIndex >= mesh.subMeshCount)
+            {
+                return -1;
+            }
+
+            if (mesh.GetTopology(slotIndex) != MeshTopology.Triangles)
+            {
+                return -1;
+            }
+
+            return (int)(mesh.GetIndexCount(slotIndex) / 3);
         }
     }
 }

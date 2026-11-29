@@ -255,11 +255,13 @@ namespace Alrauna.Amuse.Editor.Build
                 : AmuseBuildPath.NonPlayNdmfBuild;
             var assetSaver = context.AssetSaver;
 
+            var versions = PackageVersions();
+
             return Evaluate(new HostLifecycleFacts(
                 UnityEngine.Application.unityVersion,
-                PackageVersion("nadena.dev.ndmf"),
-                PackageVersion("com.vrchat.base"),
-                PackageVersion("com.vrchat.avatars"),
+                versions.Ndmf,
+                versions.SdkBase,
+                versions.SdkAvatars,
                 context.PlatformProvider?.QualifiedName,
                 path,
                 assetSaver != null,
@@ -268,26 +270,43 @@ namespace Alrauna.Amuse.Editor.Build
                 context.ErrorReport != null));
         }
 
-        private static string PackageVersion(string packageName)
+        /// <summary>
+        /// The registered versions of the three packages the gate reads.
+        /// One scan of the package registry serves the whole build. Each
+        /// name keeps its first registry match. A registry read error
+        /// answers null for every name, as one missing package did.
+        /// </summary>
+        private static (string Ndmf, string SdkBase, string SdkAvatars)
+            PackageVersions()
         {
+            string ndmf = null;
+            string sdkBase = null;
+            string sdkAvatars = null;
             try
             {
                 foreach (var package in UnityEditor.PackageManager.PackageInfo
                              .GetAllRegisteredPackages())
                 {
-                    if (string.Equals(
-                            package.name, packageName, StringComparison.Ordinal))
+                    switch (package.name)
                     {
-                        return package.version;
+                        case "nadena.dev.ndmf":
+                            ndmf ??= package.version;
+                            break;
+                        case "com.vrchat.base":
+                            sdkBase ??= package.version;
+                            break;
+                        case "com.vrchat.avatars":
+                            sdkAvatars ??= package.version;
+                            break;
                     }
                 }
-
-                return null;
             }
             catch (ArgumentException)
             {
-                return null;
+                return (null, null, null);
             }
+
+            return (ndmf, sdkBase, sdkAvatars);
         }
 
         private static HostLifecycleCapability Refused(

@@ -1159,35 +1159,6 @@ namespace Alrauna.Amuse.Editor.DryRun
         }
 
         /// <summary>
-        /// Counts triangles for one submesh safely from the shared mesh.
-        /// Returns negative one when the submesh or topology is invalid.
-        /// </summary>
-        internal static int SubmeshPolygonCount(Renderer renderer, int slotIndex)
-        {
-            Mesh mesh = null;
-            if (renderer is SkinnedMeshRenderer smr)
-            {
-                mesh = smr.sharedMesh;
-            }
-            else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter))
-            {
-                mesh = filter.sharedMesh;
-            }
-
-            if (mesh == null || slotIndex < 0 || slotIndex >= mesh.subMeshCount)
-            {
-                return -1;
-            }
-
-            if (mesh.GetTopology(slotIndex) != MeshTopology.Triangles)
-            {
-                return -1;
-            }
-
-            return (int)(mesh.GetIndexCount(slotIndex) / 3);
-        }
-
-        /// <summary>
         /// The A9 and A10 admission refusal per locked material over
         /// every avatar renderer that holds it (A9, A10.1). The pass
         /// runs once per dry-run pass, outside the renderer cache. It

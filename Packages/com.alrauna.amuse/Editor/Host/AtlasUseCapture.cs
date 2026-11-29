@@ -165,7 +165,7 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 var renderer = renderers[rendererIndex];
                 var slots = renderer.sharedMaterials;
-                var mesh = MeshOf(renderer);
+                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
                 var animation = AnimationFactsOf(
                     avatarRoot, renderer, observations);
                 for (var slotIndex = 0;
@@ -793,22 +793,6 @@ namespace Alrauna.Amuse.Editor.Host
 
 
         // --- renderer and mesh facts -------------------------------------
-
-        private static Mesh MeshOf(Renderer renderer)
-        {
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            if (renderer is MeshRenderer)
-            {
-                var filter = renderer.GetComponent<MeshFilter>();
-                return filter == null ? null : filter.sharedMesh;
-            }
-
-            return null;
-        }
 
         /// <summary>
         /// The UV bounding rectangle of one submesh on UV0. The unit

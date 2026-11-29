@@ -727,8 +727,5 @@ namespace Alrauna.Amuse.Editor.Host
 
         internal static bool IsSupportedRendererType(Renderer renderer) =>
             UnityRendererGeometryExtractor.IsSupportedRendererType(renderer);
-
-        internal static Mesh SharedMeshOf(Renderer renderer) =>
-            UnityRendererGeometryExtractor.SharedMeshOf(renderer);
     }
 }

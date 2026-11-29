@@ -92,19 +92,40 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             ".SendTo(",
         };
 
+        private const string InstantiatePattern = @"\bInstantiate\b";
+
+        private const string MaterialPropertyWritePattern =
+            @"\.Set(Float|Int|Integer|Color|Vector|Texture|TextureOffset|TextureScale|Matrix|Buffer|ConstantBuffer|FloatArray|VectorArray|ColorArray|MatrixArray|OverrideTag|ShaderPassEnabled|Pass)\(";
+
+        private const string MaterialKeywordWritePattern =
+            @"\b(EnableKeyword|DisableKeyword|SetKeyword|CopyPropertiesFromMaterial)\b";
+
+        private const string ShaderStateAssignmentPattern =
+            @"\.(shader|shaderKeywords|enabledKeywords|renderQueue)\s*=(?!=)";
+
         /// <summary>
         /// The instantiating property reads, matched on a word boundary. As a
         /// bare substring ".material" also matches ".materialSlotIndex", and a
         /// scan that cries wolf gets weakened or deleted; the boundary makes it
         /// match the accident and not the field. It correspondingly does not
         /// match ".sharedMaterials" or ".sharedMesh", which is exactly the
-        /// distinction this layer exists to draw.
+        /// distinction this layer exists to draw. Material writes and object
+        /// copies are matched on a word or call boundary for the same reason.
         /// </summary>
         private static readonly string[] BannedPatterns =
         {
             @"\.material\b",
             @"\.materials\b",
             @"\.mesh\b",
+            // Copies an object and its state.
+            InstantiatePattern,
+            // Material property writes.
+            MaterialPropertyWritePattern,
+            // Keyword and whole-material writes.
+            MaterialKeywordWritePattern,
+            // Assignments to shader state. The lookahead keeps an equality
+            // test allowed.
+            ShaderStateAssignmentPattern,
         };
 
         /// <summary>
@@ -324,6 +345,34 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
                 "socket send to",
                 "socket.SendTo(payload, remoteEndPoint);",
                 ".SendTo("),
+            new SourceCase(
+                "object instantiate",
+                "var copy = Object.Instantiate(material);",
+                InstantiatePattern),
+            new SourceCase(
+                "material float write",
+                "material.SetFloat(\"_Cutoff\", 0.5f);",
+                MaterialPropertyWritePattern),
+            new SourceCase(
+                "material texture write",
+                "material.SetTexture(\"_MainTex\", texture);",
+                MaterialPropertyWritePattern),
+            new SourceCase(
+                "keyword enable",
+                "material.EnableKeyword(\"_ALPHATEST_ON\");",
+                MaterialKeywordWritePattern),
+            new SourceCase(
+                "material copy",
+                "target.CopyPropertiesFromMaterial(source);",
+                MaterialKeywordWritePattern),
+            new SourceCase(
+                "shader assignment",
+                "material.shader = replacement;",
+                ShaderStateAssignmentPattern),
+            new SourceCase(
+                "render queue assignment",
+                "material.renderQueue = 2450;",
+                ShaderStateAssignmentPattern),
         };
 
         /// <summary>
@@ -356,6 +405,18 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             new SourceCase(
                 "asset guid lookup",
                 "var guid = AssetDatabase.AssetPathToGUID(assetPath);",
+                null),
+            new SourceCase(
+                "shader null check",
+                "if (material == null || material.shader == null)",
+                null),
+            new SourceCase(
+                "material float read",
+                "var cutoff = material.GetFloat(\"_Cutoff\");",
+                null),
+            new SourceCase(
+                "set equality",
+                "var same = left.SetEquals(right);",
                 null),
         };
 

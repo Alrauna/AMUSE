@@ -23,6 +23,10 @@ All notable changes to AMUSE are documented in this file.
 - 2026-11-22. The atlas grouping key counts only the values that the shader of the row can read. Saved properties are compared by name, not by list position. A saved render queue equal to the shader queue, a keyword that the shader does not declare, and a saved value of a name that the shader does not declare no longer separate two slots. On the lilToon 2.4.1 rows, the values of a feature that its switch turns off do not count, and an assigned texture of a switched-off feature no longer refuses the slot as an unlisted texture, unless a VRChat fallback shader can show that texture. A route texture that a VRChat fallback shader can show stays counted, for example the normal map and the emission map. A `toonstandard` fallback tag keeps every value and every keyword counted. A saved property of an unknown shape stops the key walk with an error.
 - 2026-11-28. The atlas pass reads a source texture once per group. A source that a later page of the group reuses stays held between pages. The peak temporary prediction now also charges the held bytes of each source that a page carries but does not use. So a group that spreads one source over several pages can predict a higher peak, and a group near the 4 GiB peak limit can now refuse with its peak value.
 - 2026-11-28. The streaming and generated texture captures decode only the mip levels that the proof reads under the preserve-transparency maximum mip level. The verdicts do not change. The proof already ignored the other levels.
+- 2026-11-28. The renderer mesh read and the submesh polygon count have one shared implementation in `UnityRendererGeometryExtractor`. The product, research, and test copies are removed.
+- 2026-11-28. The atlas route tables share one set of value helpers, `AtlasRouteValues`, for number text, vector text, the identity scale and offset, and the zero vector.
+- 2026-11-28. The host lifecycle gate reads the registered package list once per build, not once per package.
+- 2026-11-28. The alpha consent check walks the assigned and curve-swapped materials once, not twice.
 
 ### Fixed
 - 2026-11-20. An NDMF manual bake now gives the same AMUSE result as an upload build. The manual bake holds an asset editing batch open, and the readable copy of a streaming texture did not import inside it. So alpha separation refused the textures that needed that copy, and the bake left an empty `Assets/Amuse.StreamingReadback` folder. The copy now leaves the batch and restores it after the copy.
@@ -35,6 +39,7 @@ All notable changes to AMUSE are documented in this file.
 - 2026-11-28. A red mask capture of an Alpha8 texture through the streaming route now refuses with `UnsupportedFormat`. The shader samples the red of an Alpha8 texture as 0. Before, both the source-image read and the readable-copy read answered red 1, so a mask could be proven opaque where the shader shows it transparent. An R8 or RGB24 import now reads alpha as exactly 1 on the source-image route, as the shader does. Before, that route read the alpha of the source PNG and refused opaque texels.
 - 2026-11-28. In the Play mode record, a slot whose separator switch is off now shows the same "Skipped" sentence as the preview. Before, it showed "Splittable" and then "Untouchable". The record reads the same slot verdicts as the preview.
 - 2026-11-28. The temporary unlock window compares locked materials by Unity equality. A second managed reference to the same locked material no longer opens a second clone pair.
+- 2026-11-28. The research source scan now also bans `Instantiate`, material property writes, keyword writes, and shader state assignments.
 
 ## [0.1.0] - 2026-11-15
 
