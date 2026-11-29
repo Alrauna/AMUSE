@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -243,16 +244,5 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 "' samples with a clamp sampler on UV0. The route" +
                 " needs a selector other than 0.";
         }
-
-        private static string Number(float value)
-        {
-            return value.ToString(
-                "0.######", System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        private static Vector4 IdentityScaleOffset =>
-            new Vector4(1f, 1f, 0f, 0f);
-
-        private static Vector4 ZeroVector => new Vector4(0f, 0f, 0f, 0f);
     }
 }

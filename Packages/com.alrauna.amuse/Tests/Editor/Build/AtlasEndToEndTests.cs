@@ -421,17 +421,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return material;
         }
 
-        private static Mesh SharedMeshOf(Renderer renderer)
-        {
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            var filter = renderer.GetComponent<MeshFilter>();
-            return filter != null ? filter.sharedMesh : null;
-        }
-
         private BuildContext Build(GameObject root)
         {
             return AvatarProcessor.ProcessAvatar(
@@ -652,8 +641,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Has.Length.EqualTo(1),
                     "the slot count must stay unchanged");
 
-                var firstOutput = SharedMeshOf(firstRenderer);
-                var secondOutput = SharedMeshOf(secondRenderer);
+                var firstOutput = UnityRendererGeometryExtractor.SharedMeshOf(firstRenderer);
+                var secondOutput = UnityRendererGeometryExtractor.SharedMeshOf(secondRenderer);
                 Assert.That(firstOutput, Is.Not.SameAs(firstMesh),
                     "the pass must write a new mesh");
                 Assert.That(firstOutput, Is.Not.SameAs(secondOutput),
@@ -767,7 +756,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.SameAs(secondTexture),
                     "the second source must stay unchanged");
 
-                var route = SharedMeshOf(firstRenderer).GetVertexAttributes()
+                var route = UnityRendererGeometryExtractor.SharedMeshOf(firstRenderer).GetVertexAttributes()
                     .Single(attribute =>
                         attribute.attribute == VertexAttribute.TexCoord0);
                 Assert.That(route.format,
@@ -1075,8 +1064,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(secondFixture.Renderer.sharedMaterial,
                     Is.Not.SameAs(firstFixture.Renderer.sharedMaterial),
                     "the second build must create a fresh page material");
-                Assert.That(SharedMeshOf(secondFixture.Renderer),
-                    Is.Not.SameAs(SharedMeshOf(firstFixture.Renderer)),
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(secondFixture.Renderer),
+                    Is.Not.SameAs(UnityRendererGeometryExtractor.SharedMeshOf(firstFixture.Renderer)),
                     "the second build must create a fresh output mesh");
                 Assert.That(secondState.AtlasPageCount, Is.EqualTo(1),
                     "the second build must atlas again");
@@ -1107,7 +1096,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var second = NewQuadRenderer(root, "second", mesh, material);
                 AddPartnerQuad(root, "shared source partner");
                 var before = new[] { first, second }
-                    .Select(SharedMeshOf).ToArray();
+                    .Select(UnityRendererGeometryExtractor.SharedMeshOf).ToArray();
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -1116,8 +1105,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "fixture precondition: the build must complete");
                 Assert.That(state.AtlasPageCount, Is.EqualTo(1),
                     "two uses of one material must share one page");
-                var firstOutput = SharedMeshOf(first);
-                var secondOutput = SharedMeshOf(second);
+                var firstOutput = UnityRendererGeometryExtractor.SharedMeshOf(first);
+                var secondOutput = UnityRendererGeometryExtractor.SharedMeshOf(second);
                 Assert.That(firstOutput, Is.Not.SameAs(secondOutput),
                     "each renderer must get its own output mesh");
                 Assert.That(firstOutput, Is.Not.SameAs(mesh),
@@ -1289,7 +1278,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.EqualTo(AtlasUseRefusal.NonIdentityTransform),
                     "the non identity member transform must refuse" +
                     " the use");
-                Assert.That(SharedMeshOf(renderer), Is.SameAs(mesh),
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(renderer), Is.SameAs(mesh),
                     "a refused use must keep its mesh");
             }
             finally
@@ -1351,7 +1340,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.SameAs(material),
                     "a failed page build must leave the renderer" +
                     " unchanged");
-                Assert.That(SharedMeshOf(renderer).uv.Length,
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(renderer).uv.Length,
                     Is.EqualTo(4),
                     "a failed page build must leave the source mesh in" +
                     " place");
@@ -1399,7 +1388,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(renderer.sharedMaterial,
                     Is.SameAs(material),
                     "a refused placement must keep the slot material");
-                Assert.That(SharedMeshOf(renderer), Is.SameAs(mesh),
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(renderer), Is.SameAs(mesh),
                     "a refused placement must keep the mesh");
                 Assert.That(state.AtlasPageCount, Is.EqualTo(0),
                     "a refused placement must build no page");
@@ -1507,7 +1496,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                var atlasMesh = SharedMeshOf(renderer);
+                var atlasMesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
                 Assert.That(atlasMesh,
                     Is.Not.SameAs(probe.MeshCloneBeforeAtlas),
                     "fixture precondition: the atlas pass must replace" +
@@ -1798,7 +1787,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.SameAs(withdrawingMaterial),
                     "a withdrawn group must leave its renderer" +
                     " unchanged");
-                Assert.That(SharedMeshOf(withdrawingRenderer),
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(withdrawingRenderer),
                     Is.SameAs(withdrawSourceMesh),
                     "a withdrawn group must change nothing on its" +
                     " renderer");
@@ -2243,8 +2232,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "each slot of the group must name the cause");
                 Assert.That(firstRenderer.sharedMaterial, Is.SameAs(material));
                 Assert.That(secondRenderer.sharedMaterial, Is.SameAs(material));
-                Assert.That(SharedMeshOf(firstRenderer), Is.SameAs(firstMesh));
-                Assert.That(SharedMeshOf(secondRenderer), Is.SameAs(secondMesh));
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(firstRenderer), Is.SameAs(firstMesh));
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(secondRenderer), Is.SameAs(secondMesh));
                 Assert.That(
                     EntriesWithKey(reports, "amuse.atlas.PageSet"),
                     Is.Empty,
@@ -2352,7 +2341,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(renderer.sharedMaterial,
                     Is.SameAs(material),
                     "both switches off must keep the material");
-                Assert.That(SharedMeshOf(renderer), Is.SameAs(mesh),
+                Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(renderer), Is.SameAs(mesh),
                     "both switches off must keep the mesh");
                 Assert.That(state.AtlasPageCount, Is.EqualTo(0),
                     "both switches off must build no page");
@@ -2441,7 +2430,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 parts.Add(texture != null
                     ? texture.width + "x" + texture.height
                     : "none");
-                parts.AddRange(SharedMeshOf(renderer).uv
+                parts.AddRange(UnityRendererGeometryExtractor.SharedMeshOf(renderer).uv
                     .Select(uv => uv.x.ToString("R") + "|" +
                         uv.y.ToString("R")));
             }

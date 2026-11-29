@@ -283,17 +283,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return renderer;
         }
 
-        private static Mesh SharedMeshOf(Renderer renderer)
-        {
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            var filter = renderer.GetComponent<MeshFilter>();
-            return filter != null ? filter.sharedMesh : null;
-        }
-
         /// <summary>
         /// The largest per channel difference of two renders, in
         /// units of one of 255.
@@ -635,8 +624,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         " '" + companion + "'");
                 }
 
-                var firstOutput = SharedMeshOf(firstRenderer);
-                var secondOutput = SharedMeshOf(secondRenderer);
+                var firstOutput = UnityRendererGeometryExtractor.SharedMeshOf(firstRenderer);
+                var secondOutput = UnityRendererGeometryExtractor.SharedMeshOf(secondRenderer);
                 Assert.That(
                     firstOutput.vertexCount,
                     Is.EqualTo(firstMesh.vertexCount),

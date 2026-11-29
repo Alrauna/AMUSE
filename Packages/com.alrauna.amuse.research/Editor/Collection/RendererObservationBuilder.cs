@@ -66,7 +66,7 @@ namespace Alrauna.Amuse.Research.Collection
             if (analysis.Refusal != RendererAnalysisRefusal.None)
             {
                 CountRefusedMesh(
-                    SharedMeshOf(renderer),
+                    UnityRendererGeometryExtractor.SharedMeshOf(renderer),
                     out var submeshCount,
                     out var triangleCount);
 
@@ -222,22 +222,6 @@ namespace Alrauna.Amuse.Research.Collection
             }
 
             triangleCount = triangles;
-        }
-
-        /// <summary>
-        /// The one mesh a renderer contributes, reached exactly as AMUSE reaches
-        /// it. Never through the instantiating <c>MeshFilter</c> property, which
-        /// silently creates a copy as a side effect of being read.
-        /// </summary>
-        private static Mesh SharedMeshOf(Renderer renderer)
-        {
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            var filter = renderer.GetComponent<MeshFilter>();
-            return filter == null ? null : filter.sharedMesh;
         }
     }
 

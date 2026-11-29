@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -911,22 +912,5 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 (material, rowName) => !material.IsKeywordEnabled(keyword),
                 members);
         }
-
-        private static string Number(float value)
-        {
-            return value.ToString(
-                "0.######", System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        private static string Vector(Vector4 value)
-        {
-            return "(" + Number(value.x) + ", " + Number(value.y) + ", " +
-                   Number(value.z) + ", " + Number(value.w) + ")";
-        }
-
-        private static Vector4 IdentityScaleOffset =>
-            new Vector4(1f, 1f, 0f, 0f);
-
-        private static Vector4 ZeroVector => new Vector4(0f, 0f, 0f, 0f);
     }
 }

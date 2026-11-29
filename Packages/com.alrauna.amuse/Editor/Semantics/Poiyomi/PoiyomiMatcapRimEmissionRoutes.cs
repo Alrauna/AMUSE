@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -586,7 +587,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     if (!HoldsIdentity(value))
                     {
                         return "The property '" + transform +
-                               "' is " + Number(value) +
+                               "' is " + Vector(value) +
                                ". The route needs the identity" +
                                " transform, or the split flag 0.";
                     }
@@ -596,7 +597,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     if (!HoldsZero(panValue))
                     {
                         return "The property '" + pan +
-                               "' is " + Number(panValue) +
+                               "' is " + Vector(panValue) +
                                ". The route needs the zero pan, or" +
                                " the split flag 0.";
                     }
@@ -700,19 +701,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 new[] { keyword },
                 (material, rowName) => !material.IsKeywordEnabled(keyword),
                 members);
-        }
-
-        private static string Number(float value)
-        {
-            return value.ToString(
-                "0.######",
-                System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        private static string Number(Vector4 value)
-        {
-            return "(" + Number(value.x) + ", " + Number(value.y) +
-                   ", " + Number(value.z) + ", " + Number(value.w) + ")";
         }
 
         // --- the dead value members -----------------------------------

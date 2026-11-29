@@ -1,6 +1,7 @@
 using System;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine;
+using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -285,16 +286,5 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "_LightDataSDFMapLOD",
             "_LightDataSDFBlendY",
         };
-
-        private static string Number(float value)
-        {
-            return value.ToString(
-                "0.######", System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        private static Vector4 IdentityScaleOffset =>
-            new Vector4(1f, 1f, 0f, 0f);
-
-        private static Vector4 ZeroVector => new Vector4(0f, 0f, 0f, 0f);
     }
 }

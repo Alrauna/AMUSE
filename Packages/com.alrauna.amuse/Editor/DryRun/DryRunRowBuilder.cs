@@ -126,7 +126,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             string rendererName,
             Action<NoteKind> noteOnce = null)
         {
-            var totalTriangles = AlphaSeparationDryRun.SubmeshPolygonCount(renderer, slotIndex);
+            var totalTriangles = UnityRendererGeometryExtractor.SubmeshPolygonCount(renderer, slotIndex);
             if (AlphaSeparationDryRun.IsSlotDeferred(
                     renderer, slotIndex, result, slot, noteOnce))
             {

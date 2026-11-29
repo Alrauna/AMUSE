@@ -343,9 +343,10 @@ namespace Alrauna.Amuse.Editor.Build
             var windowEligible = false;
             if (alphaOn)
             {
+                var consentMaterials = new List<Material>(
+                    AssignedAndSwapCurvedMaterials(context, graph));
                 shaderTransfer = UnityMaterialSemantics
-                    .CollectTransferConsent(
-                        AssignedAndSwapCurvedMaterials(context, graph));
+                    .CollectTransferConsent(consentMaterials);
                 // The unlock window no longer carries its own per-build
                 // consent subject. V2 and V4 passed live observation on
                 // 2026-09-21, so per spec section 12 the gate moved to
@@ -355,7 +356,7 @@ namespace Alrauna.Amuse.Editor.Build
                 // attestation opens the window.
                 windowEligible =
                     TransientUnlockAvailability.WindowEligibleForConsent(
-                        AssignedAndSwapCurvedMaterials(context, graph),
+                        consentMaterials,
                         lockedOriginalAttestation);
             }
             else
@@ -1272,31 +1273,6 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        private static int SubmeshPolygonCount(Renderer renderer, int slotIndex)
-        {
-            Mesh mesh = null;
-            if (renderer is SkinnedMeshRenderer smr)
-            {
-                mesh = smr.sharedMesh;
-            }
-            else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter))
-            {
-                mesh = filter.sharedMesh;
-            }
-
-            if (mesh == null || slotIndex < 0 || slotIndex >= mesh.subMeshCount)
-            {
-                return -1;
-            }
-
-            if (mesh.GetTopology(slotIndex) != MeshTopology.Triangles)
-            {
-                return -1;
-            }
-
-            return (int)(mesh.GetIndexCount(slotIndex) / 3);
-        }
-
         internal static void RecordPlayModeSlots(
             AmusePlatformFinishState state,
             Renderer renderer,
@@ -1340,7 +1316,7 @@ namespace Alrauna.Amuse.Editor.Build
 
                 if (slotResults != null && slotIndex < slotResults.Count && !slotResults[slotIndex].IsResolved)
                 {
-                    var total = SubmeshPolygonCount(renderer, slotIndex);
+                    var total = UnityRendererGeometryExtractor.SubmeshPolygonCount(renderer, slotIndex);
                     var slotKey = AmuseReportStrings.RendererKey(
                         slotResults[slotIndex].Refusal);
                     var slotSentence = AmuseReportStrings.Has(slotKey)

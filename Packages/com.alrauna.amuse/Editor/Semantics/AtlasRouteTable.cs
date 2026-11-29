@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using UnityEngine;
+using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics
 {
@@ -626,13 +627,6 @@ namespace Alrauna.Amuse.Editor.Semantics
             return mode == 1f || mode == 2f || mode == 3f || mode == 4f;
         }
 
-        // Properties, not fields: the reviewed table initializes
-        // above these lines, before a static field here would be set.
-        private static Vector4 IdentityScaleOffset =>
-            new Vector4(1f, 1f, 0f, 0f);
-
-        private static Vector4 ZeroScroll => new Vector4(0f, 0f, 0f, 0f);
-
         private static Func<Material, bool, AtlasRouteUse> SwitchedUv0(
             string switchProperty)
         {
@@ -726,7 +720,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     new[]
                     {
                         ("_EmissionMap_ST", IdentityScaleOffset),
-                        ("_EmissionMap_ScrollRotate", ZeroScroll),
+                        ("_EmissionMap_ScrollRotate", ZeroVector),
                     },
                     new[] { "_UseEmission", "_EmissionMap_UVMode" },
                     SwitchedModeUv0("_UseEmission", "_EmissionMap_UVMode")),
@@ -754,7 +748,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     new[]
                     {
                         ("_OutlineTex_ST", IdentityScaleOffset),
-                        ("_OutlineTex_ScrollRotate", ZeroScroll),
+                        ("_OutlineTex_ScrollRotate", ZeroVector),
                     },
                     Array.Empty<string>(),
                     OutlineUv0),
@@ -770,7 +764,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     new[]
                     {
                         ("_Main2ndTex_ST", IdentityScaleOffset),
-                        ("_Main2ndTex_ScrollRotate", ZeroScroll),
+                        ("_Main2ndTex_ScrollRotate", ZeroVector),
                     },
                     new[] { "_UseMain2ndTex", "_Main2ndTex_UVMode" },
                     SwitchedModeUv0("_UseMain2ndTex", "_Main2ndTex_UVMode")),
@@ -803,18 +797,6 @@ namespace Alrauna.Amuse.Editor.Semantics
             }
 
             return null;
-        }
-
-        private static string Number(float value)
-        {
-            return value.ToString(
-                "0.######", System.Globalization.CultureInfo.InvariantCulture);
-        }
-
-        private static string Vector(Vector4 value)
-        {
-            return "(" + Number(value.x) + ", " + Number(value.y) + ", " +
-                   Number(value.z) + ", " + Number(value.w) + ")";
         }
 
         private static string[] UdimDiscardRowFlagNames()

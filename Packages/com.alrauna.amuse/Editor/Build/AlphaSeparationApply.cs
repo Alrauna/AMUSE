@@ -247,7 +247,7 @@ namespace Alrauna.Amuse.Editor.Build
                     new List<(VirtualClip, EditorCurveBinding,
                               ObjectReferenceKeyframe[], int)>();
                 var renderer = prepared.Target.Renderer;
-                var currentMesh = SharedMeshOf(renderer);
+                var currentMesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
                 // The prepared record carries the transform path from the
                 // avatar root captured at preparation. The empty string is
                 // the valid path of a renderer on the avatar root, so the
@@ -1089,26 +1089,6 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return result;
-        }
-
-        /// <summary>
-        /// The live shared mesh of a prepared renderer, read the same way the
-        /// analysis reads it, so the identity check compares like with like.
-        /// </summary>
-        private static Mesh SharedMeshOf(Renderer renderer)
-        {
-            if (renderer == null)
-            {
-                return null;
-            }
-
-            if (renderer is SkinnedMeshRenderer skinned)
-            {
-                return skinned.sharedMesh;
-            }
-
-            var filter = renderer.GetComponent<MeshFilter>();
-            return filter != null ? filter.sharedMesh : null;
         }
 
         /// <summary>
