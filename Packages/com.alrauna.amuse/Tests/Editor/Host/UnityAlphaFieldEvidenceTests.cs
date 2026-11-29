@@ -10,6 +10,7 @@ using nadena.dev.ndmf;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 using Alrauna.Amuse.Tests.Editor.Build;
 
 namespace Alrauna.Amuse.Tests.Editor.Host
@@ -31,6 +32,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         private const string TempFolder = "Assets/AmuseTests_AlphaField";
         private const string CaptureContainerPath = "Assets/AmuseTests_PersistedCapture.asset";
         private const int Size = 4;
+        private const int RedMaskSize = 8;
 
         [SetUp]
         public void SetUp()
@@ -2465,6 +2467,399 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(captured, Is.True);
             Assert.That(levelZeroHasEvidence, Is.True);
             Assert.That(levelCount, Is.EqualTo(mipCount));
+        }
+
+        /// <summary>
+        /// Characterization of the red capture on an sRGB-imported mask with
+        /// middle red bytes (recorded 2026-11-28). The two CPU streaming arms
+        /// read raw bytes: the source-image arm decodes the authoring PNG, and
+        /// the readable-clone arm reads the imported representation through
+        /// <c>GetPixels</c>. The GPU predicate route reads the sRGB-decoded red
+        /// through the sampler. On a linear project a stored byte 200 samples
+        /// about 147, so the routes read different numbers for the same texel.
+        /// The verdicts still agree at every captured level, and they agree for
+        /// exactly one reason: production captures red only under a cutoff of
+        /// 1.0 with inert bounds, and the sRGB transfer is monotone and fixes
+        /// 1.0, so raw and decoded readings split at the same texels.
+        /// <para>
+        /// The guarded wrong change is a red capture under a cutoff below 1.
+        /// Such a capture binarizes the raw CPU bytes while the shader answers
+        /// from the decoded red. A texel whose raw byte passes that cutoff
+        /// while its decoded red fails it would prove a transparent mask
+        /// opaque. Production keeps red at cutoff 1.0 in two ways.
+        /// <c>UnityMaterialEvidenceCapture.CaptureTexture</c> passes the
+        /// constant 1.0 and inert bounds for red. Also, no family request
+        /// declares a cutoff scalar on a red-channel texture, so the
+        /// threshold of a red assignment is 1.0 too. The inert-bounds half
+        /// is pinned by the existing
+        /// <see cref="UnityMaterialEvidenceCaptureTests.RedFieldUnderAnActivePolicyMatchesTheInertRedField"/>.
+        /// <c>AssertRedFieldContract</c> checks only that each byte is 255
+        /// or 0, so it does not catch a sub-one cutoff. This test pins the
+        /// other half: under those parameters, the raw CPU arms and the
+        /// decoded GPU route store the same verdicts.
+        /// </para>
+        /// </summary>
+        [Test]
+        public void SrgbMaskMiddleRedAgreesAcrossRoutesAsExactOneVerdict()
+        {
+            // No-op guard: the pinned decode behavior exists only in a
+            // linear project. On a gamma project the sampler returns the
+            // raw byte and the 200 probe below would read 200.
+            Assert.That(
+                PlayerSettings.colorSpace, Is.EqualTo(ColorSpace.Linear),
+                "fixture premise: the project color space must be Linear "
+                + "because the sRGB decode this test pins happens in the "
+                + "GPU sampler of a linear project");
+
+            var gpuTexture = ImportSrgbRedMask(
+                "srgb_red_mask_gpu", streaming: false, compressed: false);
+            var diskTexture = ImportSrgbRedMask(
+                "srgb_red_mask_disk", streaming: true, compressed: false);
+            var cloneTexture = ImportSrgbRedMask(
+                "srgb_red_mask_clone", streaming: true, compressed: true);
+
+            // No-op guards: the route each capture must take. The direct
+            // source-image arm admits the uncompressed RGBA32 import, and
+            // its capture disallows the clone fallback, so a success there
+            // can only be the direct arm's chain. The compressed import
+            // leaves the direct arm at its format gate, so its capture can
+            // only be the readable-clone arm.
+            Assert.That(
+                SourceImageAlphaReader.AdmitsImportedFormat(diskTexture.format),
+                Is.True,
+                "route premise: the direct source-image arm must admit the "
+                + "uncompressed import");
+            Assert.That(
+                SourceImageAlphaReader.AdmitsImportedFormat(cloneTexture.format),
+                Is.False,
+                "route premise: the direct arm must refuse the compressed "
+                + "import, so the readable clone is the only route left");
+
+            // No-op guard: the GPU route really decodes. A plain blit
+            // samples the sRGB import through the linear project's sampler,
+            // so the stored byte 200 reads about 147 and the fixed points
+            // 255 and 0 read unchanged. A sampler that returned the raw
+            // byte would read 200 here and fail this probe.
+            var blitRed = PlainBlitRedBytes(gpuTexture);
+            Assert.That(
+                blitRed[MaskTexelIndex(1, 5)], Is.EqualTo(255),
+                "decode probe: the opaque quadrant must sample exactly one");
+            Assert.That(
+                blitRed[MaskTexelIndex(6, 5)],
+                Is.LessThan(200).And.GreaterThan(0),
+                "decode probe: stored red 200 must sample decoded, about "
+                + "147 on a linear project, not the raw byte 200");
+            Assert.That(
+                blitRed[MaskTexelIndex(1, 2)],
+                Is.LessThan(128).And.GreaterThan(0),
+                "decode probe: stored red 128 must sample decoded, about "
+                + "55 on a linear project");
+            Assert.That(
+                blitRed[MaskTexelIndex(6, 2)], Is.EqualTo(0),
+                "decode probe: stored red 0 must sample zero");
+
+            // No-op guard: the CPU arms read raw bytes. The two uncompressed
+            // imports store the authoring bytes exactly. The DXT5 import
+            // quantizes them, so its middle bytes are only pinned strictly
+            // between the fixed points the exact-one verdict splits at.
+            var gpuRaw = gpuTexture.GetPixels(0);
+            var diskRaw = diskTexture.GetPixels(0);
+            var cloneRaw = cloneTexture.GetPixels(0);
+            AssertRawMaskBytes(gpuRaw, "gpu fixture");
+            AssertRawMaskBytes(diskRaw, "source-image fixture");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    cloneRaw[MaskTexelIndex(1, 5)].r),
+                Is.EqualTo(255),
+                "clone fixture: the DXT5 endpoint pins the opaque quadrant");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    cloneRaw[MaskTexelIndex(6, 5)].r),
+                Is.GreaterThan(0).And.LessThan(255),
+                "clone fixture: DXT5 quantizes the stored byte, but the "
+                + "middle red 200 must survive strictly between the fixed "
+                + "points");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    cloneRaw[MaskTexelIndex(1, 2)].r),
+                Is.GreaterThan(0).And.LessThan(255),
+                "clone fixture: DXT5 quantizes the stored byte, but the "
+                + "middle red 128 must survive strictly between the fixed "
+                + "points");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    cloneRaw[MaskTexelIndex(6, 2)].r),
+                Is.EqualTo(0),
+                "clone fixture: the DXT5 endpoint pins the empty quadrant");
+
+            // The three captures run the real production routing under the
+            // production red parameters: cutoff 1.0, inert bounds, full mip
+            // chain. The GPU texture is not streaming resident, so its
+            // capture takes the GPU predicate route.
+            Assert.That(
+                UnityAlphaFieldEvidence.TryCapture(
+                    gpuTexture, TextureChannel.Red, 1.0f,
+                    AlphaPolicyBounds.Inert, out _, out var gpuChain, out _),
+                Is.True,
+                "the GPU predicate route must capture the sRGB mask");
+            Assert.That(
+                UnityAlphaFieldEvidence.TryCapture(
+                    diskTexture, TextureChannel.Red, 1.0f,
+                    AlphaPolicyBounds.Inert, out _, out var diskChain, out _,
+                    allowDiskFallback: false),
+                Is.True,
+                "the capture succeeded with the clone fallback disallowed, "
+                + "so the direct source-image arm built this chain");
+            Assert.That(
+                UnityAlphaFieldEvidence.TryCapture(
+                    cloneTexture, TextureChannel.Red, 1.0f,
+                    AlphaPolicyBounds.Inert, out _, out var cloneChain, out _),
+                Is.True,
+                "the readable-clone arm must capture what the direct arm "
+                + "refuses");
+
+            // No-op guards: every route must carry the full declared chain,
+            // and every level must be resident, or the verdict comparison
+            // below would run over placeholders.
+            Assert.That(
+                gpuChain.Count, Is.EqualTo(gpuTexture.mipmapCount),
+                "the GPU chain must hold every declared level");
+            Assert.That(
+                diskChain.Count, Is.EqualTo(gpuChain.Count),
+                "the source-image chain must hold every declared level");
+            Assert.That(
+                cloneChain.Count, Is.EqualTo(gpuChain.Count),
+                "the clone chain must hold every declared level");
+            for (var level = 0; level < gpuChain.Count; level++)
+            {
+                Assert.That(
+                    gpuChain.IsLevelWithoutEvidence(level), Is.False,
+                    $"fixture premise: GPU level {level} must be resident");
+                Assert.That(
+                    diskChain.IsLevelWithoutEvidence(level), Is.False,
+                    $"fixture premise: source-image level {level} must be "
+                    + "resident");
+                Assert.That(
+                    cloneChain.IsLevelWithoutEvidence(level), Is.False,
+                    $"fixture premise: clone level {level} must be resident");
+            }
+
+            // The characterization itself: at every captured level all three
+            // routes store the same verdict byte, and it is 255 exactly where
+            // every source texel the level texel covers holds red 255.
+            var source = SrgbRedMaskPixels();
+            for (var level = 0; level < gpuChain.Count; level++)
+            {
+                var width = Mathf.Max(1, RedMaskSize >> level);
+                for (var y = 0; y < width; y++)
+                {
+                    for (var x = 0; x < width; x++)
+                    {
+                        var expected = ExpectedRedVerdict(source, level, x, y);
+                        var gpu = gpuChain[level].GetAlpha(x, y);
+                        Assert.That(
+                            gpu, Is.EqualTo(expected),
+                            $"level {level} texel ({x},{y}): the GPU "
+                            + "predicate route must store the exact-one "
+                            + "verdict");
+                        Assert.That(
+                            diskChain[level].GetAlpha(x, y), Is.EqualTo(gpu),
+                            $"level {level} texel ({x},{y}): the raw "
+                            + "source-image read must agree with the decoded "
+                            + "GPU verdict byte");
+                        Assert.That(
+                            cloneChain[level].GetAlpha(x, y), Is.EqualTo(gpu),
+                            $"level {level} texel ({x},{y}): the raw clone "
+                            + "read must agree with the decoded GPU verdict "
+                            + "byte");
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// 8x8, alpha 255 everywhere, red split one value per quadrant in
+        /// texture space (y up): top left 255, top right 200, bottom left
+        /// 128, bottom right 0. The quadrants are uniform and mip aligned,
+        /// so every imported and averaged level texel either carries a
+        /// uniform quadrant byte or an average strictly below 255, and the
+        /// exact-one verdict cannot flip on rounding.
+        /// </summary>
+        private static Color32[] SrgbRedMaskPixels()
+        {
+            var pixels = new Color32[RedMaskSize * RedMaskSize];
+            for (var y = 0; y < RedMaskSize; y++)
+            {
+                for (var x = 0; x < RedMaskSize; x++)
+                {
+                    var red = y >= RedMaskSize / 2
+                        ? (x >= RedMaskSize / 2 ? (byte)200 : (byte)255)
+                        : (x >= RedMaskSize / 2 ? (byte)0 : (byte)128);
+                    pixels[y * RedMaskSize + x] =
+                        new Color32(red, 32, 16, 255);
+                }
+            }
+
+            return pixels;
+        }
+
+        /// <summary>
+        /// Imports the mask as a real PNG asset under the test folder. The
+        /// three route fixtures differ only in the two flags that route the
+        /// capture: streaming residency, and compression.
+        /// </summary>
+        private static Texture2D ImportSrgbRedMask(
+            string name, bool streaming, bool compressed)
+        {
+            var path = TempFolder + "/" + name + ".png";
+            var texture = TestTextureImport.WritePng(
+                path, RedMaskSize, RedMaskSize, SrgbRedMaskPixels(),
+                importer =>
+                {
+                    importer.mipmapEnabled = true;
+                    importer.isReadable = true;
+                    if (compressed)
+                    {
+                        // The override pins the DXT5 storage the route
+                        // premise below names, mirroring the compressed
+                        // format cases of this class.
+                        Format(TextureImporterFormat.DXT5)(importer);
+                    }
+                    else
+                    {
+                        // A fully opaque alpha channel with the default
+                        // import lands on RGB24, because the importer drops
+                        // the unused alpha. The override pins the RGBA32
+                        // storage the route premise below names.
+                        Format(TextureImporterFormat.RGBA32)(importer);
+                    }
+                    importer.streamingMipmaps = streaming;
+                });
+
+            // No-op guards: the fixture must be the sRGB import this test
+            // characterizes, at full size, carrying the flags that route
+            // the capture.
+            var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+            Assert.That(
+                importer.sRGBTexture, Is.True,
+                "fixture premise: the mask must import with sRGBTexture on, "
+                + "because the characterization is about the decode of that "
+                + "import");
+            Assert.That(
+                texture.width, Is.EqualTo(RedMaskSize),
+                "fixture premise: the import must keep the mask grid");
+            Assert.That(
+                texture.streamingMipmaps, Is.EqualTo(streaming),
+                "fixture premise: the streaming flag routes the capture");
+            Assert.That(
+                texture.format,
+                Is.EqualTo(compressed
+                    ? TextureFormat.DXT5
+                    : TextureFormat.RGBA32),
+                "fixture premise: the import format names the route each "
+                + "capture must take");
+            return texture;
+        }
+
+        /// <summary>
+        /// The exact-one verdict the authored bytes demand at one mip level:
+        /// 255 exactly where every source texel the level texel covers holds
+        /// red 255, and 0 anywhere a sub-255 texel contributes.
+        /// </summary>
+        private static byte ExpectedRedVerdict(
+            Color32[] source, int level, int x, int y)
+        {
+            var step = 1 << level;
+            var x0 = x * step;
+            var y0 = y * step;
+            for (var dy = 0; dy < step; dy++)
+            {
+                for (var dx = 0; dx < step; dx++)
+                {
+                    if (source[(y0 + dy) * RedMaskSize + x0 + dx].r != 255)
+                    {
+                        return 0;
+                    }
+                }
+            }
+
+            return byte.MaxValue;
+        }
+
+        /// <summary>
+        /// Pins the authored red bytes at the four quadrant centers of a
+        /// readable uncompressed import, bottom-to-top row order.
+        /// </summary>
+        private static void AssertRawMaskBytes(Color[] raw, string label)
+        {
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    raw[MaskTexelIndex(1, 5)].r),
+                Is.EqualTo(255),
+                label + ": the opaque quadrant must store red 255");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    raw[MaskTexelIndex(6, 5)].r),
+                Is.EqualTo(200),
+                label + ": the upper right quadrant must store red 200");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    raw[MaskTexelIndex(1, 2)].r),
+                Is.EqualTo(128),
+                label + ": the lower left quadrant must store red 128");
+            Assert.That(
+                SourceImageMaskedChain.DecodeByte(
+                    raw[MaskTexelIndex(6, 2)].r),
+                Is.EqualTo(0),
+                label + ": the lower right quadrant must store red 0");
+        }
+
+        /// <summary>
+        /// Samples the texture through a plain blit into a linear R8_UNorm
+        /// target and reads the target bytes back, mirroring the production
+        /// readback mechanics without the predicate shader. The bytes are the
+        /// red channel the GPU sampler answers for the texture, which a
+        /// linear project decodes for an sRGB import.
+        /// </summary>
+        private static byte[] PlainBlitRedBytes(Texture2D texture)
+        {
+            var descriptor = new RenderTextureDescriptor(
+                texture.width, texture.height, GraphicsFormat.R8_UNorm, 0)
+            {
+                sRGB = false,
+                useMipMap = false,
+                autoGenerateMips = false
+            };
+            var target = RenderTexture.GetTemporary(descriptor);
+            var previous = RenderTexture.active;
+            try
+            {
+                RenderTexture.active = target;
+                Graphics.Blit(texture, target);
+                var request = AsyncGPUReadback.Request(
+                    target, 0, GraphicsFormat.R8_UNorm);
+                request.WaitForCompletion();
+                Assert.That(
+                    request.hasError, Is.False,
+                    "decode probe: the plain blit readback must succeed");
+                var data = request.GetData<byte>();
+                Assert.That(
+                    data.Length, Is.EqualTo(RedMaskSize * RedMaskSize),
+                    "decode probe: the readback must cover the mask grid");
+                var bytes = new byte[data.Length];
+                data.CopyTo(bytes);
+                return bytes;
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(target);
+            }
+        }
+
+        private static int MaskTexelIndex(int x, int y)
+        {
+            return y * RedMaskSize + x;
         }
 
         private static void AssertSameField(
