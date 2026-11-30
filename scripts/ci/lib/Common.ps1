@@ -4,7 +4,10 @@
 # Print rules of the gate: a script prints counters and redacted allowlisted
 # lines only. It never prints a raw log, an email, a password or a serial.
 # Every printed string that can hold text from a test, a vendor or the Editor
-# passes through Redact first.
+# passes through Redact first. A failed test also prints its own name and the
+# frames of its stack trace, so a failure can be located. That text comes
+# from our own source. It passes through Redact without the long token rule,
+# because a name made of words is one long run of name characters.
 
 # Writes a line to the console. When the step summary file is set, the line
 # goes there too. Nothing is written when the variable is unset.
@@ -16,13 +19,20 @@ function Say([string]$text) {
 # Last line of defense for the few lines that are printed. Two colons are split
 # so that no printed line can act as a workflow command. Serial shapes, email
 # addresses, GUID shapes, long hex runs and long token shapes are replaced.
-function Redact([string]$line) {
+# With -AllowLongTokens the long token rule does not run. Text that comes from
+# our own source, such as a test name or a stack frame, needs that exception.
+# Such a name is one long run of word characters, so the token rule would mask
+# it whole. The serial, email, GUID and hex shapes still run, because no
+# honest name holds them.
+function Redact([string]$line, [switch]$AllowLongTokens) {
     $line = $line.Replace('::', ': :')
     $line = [regex]::Replace($line, '\b[A-Z0-9]{2}(-[A-Z0-9]{4}){4,5}\b', '<serial>')
     $line = [regex]::Replace($line, '[\w.+-]+@[\w-]+(\.[\w-]+)+', '<email>')
     $line = [regex]::Replace($line, '[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', '<guid>')
     $line = [regex]::Replace($line, '[0-9a-fA-F]{24,}', '<hex>')
-    $line = [regex]::Replace($line, '[A-Za-z0-9+/=_-]{40,}', '<token>')
+    if (-not $AllowLongTokens) {
+        $line = [regex]::Replace($line, '[A-Za-z0-9+/=_-]{40,}', '<token>')
+    }
     return $line
 }
 
@@ -75,6 +85,12 @@ function Read-NUnitResult([string]$xmlPath) {
         if ($node) { $text = [string]$node.InnerText }
         (@($text -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 2) -join ' | ')
     })
+    # The raw stack trace text of each failed test. The frame filter reads it.
+    # A failed test without a stack trace gets empty text.
+    $stackTraces = @($failedNodes | ForEach-Object {
+        $node = $_.SelectSingleNode('failure/stack-trace')
+        $(if ($node) { [string]$node.InnerText } else { '' })
+    })
     $assemblies = @($xml.SelectNodes("//test-suite[@type='Assembly']") | ForEach-Object {
         (([string]$_.name) -replace '^.*[/\\]', '') -replace '\.dll$', ''
     })
@@ -95,6 +111,7 @@ function Read-NUnitResult([string]$xmlPath) {
         Inconclusive = [int]$run.inconclusive
         FailedNames = $failed
         FailedMessages = $messages
+        FailedStackTraces = $stackTraces
         Skips = $skips
         Assemblies = $assemblies
     }
@@ -134,10 +151,20 @@ function Assert-SkipsAreKnown($result, [string[]]$optIn) {
     }
 }
 
-# Builds the printed line for one failed test. The full name passes through
-# Redact, so a name with a double colon can never act as a workflow command.
+# Builds the printed line for one failed test. The name comes from our own
+# source, so it prints whole and the reader can see which test failed. The
+# long token rule is off for it, but the serial, email, GUID and hex shapes
+# still run, and a double colon still can not act as a workflow command. A
+# parameterized test carries its argument values in the name. Those values
+# can come from vendor data or the environment, so the part from the first
+# opening bracket passes through Redact in full.
 function Format-FailedTestLine([string]$fullName) {
-    return Redact "  - FAILED $fullName"
+    $name = $fullName.Replace('::', ': :')
+    $argumentStart = $name.IndexOf('(')
+    if ($argumentStart -ge 0) {
+        $name = $name.Substring(0, $argumentStart) + (Redact $name.Substring($argumentStart))
+    }
+    return Redact "  - FAILED $name" -AllowLongTokens
 }
 
 # Builds the printed line for the message of one failed test. The text is cut
@@ -146,6 +173,30 @@ function Format-FailedMessageLine([string]$message) {
     $text = $message.Trim()
     if ($text.Length -gt 300) { $text = $text.Substring(0, 300) + '...' }
     return Redact "      message: $text"
+}
+
+# Builds the printed frame lines of one failed test. A frame only helps when
+# it points into our own code, so a frame outside the AMUSE packages is
+# dropped. The product package and the research package both count. The part
+# of the path before the package folder is cut, so the printed frame carries
+# no machine path. By default at most eight frames print, so a deep stack
+# stays short. A frame passes through Redact without the long token rule,
+# because a method name is one long run of word characters.
+function Format-FailedStackTrace([string]$stackTrace, [int]$maxFrames = 8) {
+    $frames = @()
+    foreach ($line in ($stackTrace -split "`r?`n")) {
+        $trimmed = $line.Trim()
+        $match = [regex]::Match($trimmed, 'Packages[/\\]com\.alrauna\.amuse(?:\.research)?\b.*$')
+        if (-not $match.Success) { continue }
+        $relative = $match.Value.Replace('\', '/')
+        # The path part follows a marker such as " in " or " (at ". Cut the
+        # text from the first marker on, so the machine part of the path goes
+        # away and the method part of the frame stays.
+        $prefix = [regex]::Replace($trimmed.Substring(0, $match.Index), '(\bin\s+|\(at\s).*$', '$1')
+        $frames += Redact "      frame: $prefix$relative" -AllowLongTokens
+        if (@($frames).Count -ge $maxFrames) { break }
+    }
+    return @($frames)
 }
 
 # Fails closed on a run that proves nothing. Zero tests, an assembly whose
@@ -179,25 +230,42 @@ function Get-LogFacts([string]$logPath) {
     }
 }
 
-# Prints the counters and the failed test names of one run and then fails
-# closed. The counters print before every check, so a failed run still
-# reports its numbers. The log check runs after the run checks, so shader
-# and compile errors fail the run even when every test passed. A missing
-# result file, zero tests, a missing assembly, a failed test, an
-# inconclusive test or a non-zero Editor exit code stops the run through
-# Assert-TestRun. A skip that the gates of the run do not explain stops the
-# run through Assert-SkipsAreKnown.
+# Prints the counters, the failed test names, the messages and the stack
+# frames of one run and then fails closed. The counters and the failure
+# details print before every check, so a failed run still reports its numbers
+# and names the place of each failure. The log check runs after the run
+# checks, so shader and compile errors fail the run even when every test
+# passed. A missing result file, zero tests, a missing assembly, a failed
+# test, an inconclusive test or a non-zero Editor exit code stops the run
+# through Assert-TestRun. The skip audit runs even when Assert-TestRun
+# throws, so a red run still audits every skip and prints the count for each
+# unset gate. A skip that the gates of the run do not explain stops the run
+# through Assert-SkipsAreKnown.
 function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$unityExit, $logFacts, [string[]]$optIn = @()) {
     $result = Read-NUnitResult $xmlPath
     Say "- tests: total $($result.Total), passed $($result.Passed), failed $($result.Failed), skipped $($result.Skipped), inconclusive $($result.Inconclusive)"
     $names = @($result.FailedNames)
     $messages = @($result.FailedMessages)
+    $stacks = @($result.FailedStackTraces)
     for ($i = 0; $i -lt [Math]::Min($names.Count, 40); $i++) {
         Say (Format-FailedTestLine $names[$i])
         if ($i -lt $messages.Count -and $messages[$i]) { Say (Format-FailedMessageLine $messages[$i]) }
+        if ($i -lt $stacks.Count -and $stacks[$i]) {
+            $frames = @(Format-FailedStackTrace $stacks[$i])
+            if ($frames.Count -lt 1) { Say '      frame: none inside the AMUSE packages' }
+            foreach ($frame in $frames) { Say $frame }
+        }
     }
-    Assert-TestRun $result $assembly $unityExit
-    Assert-SkipsAreKnown $result $optIn
+    try {
+        Assert-TestRun $result $assembly $unityExit
+    }
+    finally {
+        # A throw inside a finally replaces the first error. So a red run
+        # with an unexplained skip fails with the skip reason. A red run with
+        # only gate skips fails with the failed tests reason. Either way the
+        # run fails, and the audit always ran.
+        Assert-SkipsAreKnown $result $optIn
+    }
     if ($logFacts.Shader -gt 0 -or $logFacts.Compile -gt 0) { throw 'The log holds shader or compile errors.' }
 }
 

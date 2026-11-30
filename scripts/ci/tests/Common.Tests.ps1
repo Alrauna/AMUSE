@@ -92,6 +92,73 @@ Describe 'Common library' {
         }
     }
 
+    Context 'Failed test details' {
+        It 'FailedTestLinePrintsALongNameWhole' {
+            # A long behavior sentence of a name is one long run of word
+            # characters. The long token rule would mask it whole, so the
+            # name line must be exempt from that rule.
+            $name = 'Alrauna.Amuse.Tests.Editor.RendererAnalysisTests.WhollyOpaqueSlotReplacesOnlyItsMaterialEverywhere'
+            $line = Format-FailedTestLine $name
+            $line | Should -Match 'WhollyOpaqueSlotReplacesOnlyItsMaterial'
+            $line | Should -Not -Match '<token>'
+        }
+
+        It 'FailedTestLineMasksTheArgumentPartOfAParameterizedName' {
+            # The argument values of a parameterized test can come from vendor
+            # data, so the part from the first opening bracket passes through
+            # Redact in full.
+            $name = 'Alrauna.Amuse.Tests.Editor.VendorRowTests.Wraps_Row("user@example.com", ' + ('x9z-' * 12) + ')'
+            $line = Format-FailedTestLine $name
+            $line | Should -Match 'VendorRowTests\.Wraps_Row\("<email>", <token>\)'
+            $line | Should -Not -Match 'user@example\.com'
+        }
+
+        It 'FailedMessageLineStillRedacts' {
+            $line = Format-FailedMessageLine "Expected: 5 But was: 7 user@example.com $('y1z-' * 12)"
+            $line | Should -Match '<email>'
+            $line | Should -Match '<token>'
+            $line | Should -Not -Match 'user@example\.com'
+        }
+
+        It 'StackTraceKeepsOnlyPackageFramesAndMakesPathsRepoRelative' {
+            # The machine part of every path is a made-up shape, so the test
+            # proves that the printed path starts at the package folder.
+            $stack = @(
+                'at Alrauna.Amuse.Editor.Build.AmusePlatformFinishPass.Run () [0x00000] in <work-root>\AMUSE\Packages\com.alrauna.amuse\Editor\Build\AmusePlatformFinishPass.cs:line 88',
+                'at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.dev.ndmf\Editor\Pass.cs:line 10',
+                'at Alrauna.Amuse.Editor.Analysis.TriangleAlphaClassifier.Classify () [0x00000] in <work-root>\AMUSE\Packages\com.alrauna.amuse\Editor\Analysis\TriangleAlphaClassifier.cs:line 210'
+            ) -join "`n"
+            $frames = @(Format-FailedStackTrace $stack)
+            $frames | Should -HaveCount 2
+            $frames[0] | Should -Be '      frame: at Alrauna.Amuse.Editor.Build.AmusePlatformFinishPass.Run () [0x00000] in Packages/com.alrauna.amuse/Editor/Build/AmusePlatformFinishPass.cs:line 88'
+            $frames[1] | Should -Be '      frame: at Alrauna.Amuse.Editor.Analysis.TriangleAlphaClassifier.Classify () [0x00000] in Packages/com.alrauna.amuse/Editor/Analysis/TriangleAlphaClassifier.cs:line 210'
+        }
+
+        It 'StackTraceKeepsResearchPackageFrames' {
+            $stack = 'at Alrauna.Amuse.Research.Census.Walker.Walk () [0x00000] in <work-root>\AMUSE\Packages\com.alrauna.amuse.research\Editor\Walker.cs:line 41'
+            $frames = @(Format-FailedStackTrace $stack)
+            $frames | Should -HaveCount 1
+            $frames[0] | Should -Be '      frame: at Alrauna.Amuse.Research.Census.Walker.Walk () [0x00000] in Packages/com.alrauna.amuse.research/Editor/Walker.cs:line 41'
+        }
+
+        It 'StackTraceDropsAFrameOutsideThePackages' {
+            $stack = @(
+                'at Nadena.Dev.Ndmf.Plugin.Pass () [0x00000] in <work-root>\AMUSE\Packages\nadena.dev.ndmf\Editor\Pass.cs:line 10',
+                'at System.ThrowHelper.ThrowArgumentOutOfRange () [0x00000] in <mono-home>\ThrowHelper.cs:line 5'
+            ) -join "`n"
+            $frames = @(Format-FailedStackTrace $stack)
+            $frames | Should -HaveCount 0
+        }
+
+        It 'StackTraceCapsTheFrameCount' {
+            $lines = 1..5 | ForEach-Object {
+                "at Alrauna.Amuse.Editor.Analysis.Step$_ () [0x00000] in <work-root>\AMUSE\Packages\com.alrauna.amuse\Editor\Analysis\Step.cs:line $_"
+            }
+            $frames = @(Format-FailedStackTrace ($lines -join "`n") 2)
+            $frames | Should -HaveCount 2
+        }
+    }
+
     Context 'Credentials and licensing arguments' {
         It 'CredentialRejectsQuoteAndWhitespaceInPassword' {
             Get-Command Test-UnityCredential -ErrorAction Stop | Out-Null
