@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Build;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
 
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
@@ -17,6 +19,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             protected override string TempFolder =>
                 "Assets/AmuseTests_SeamProbe";
+
+            internal void AddProbeAuthoredEntry()
+            {
+                authored["probe"] = new AuthoredTriangle
+                {
+                    Key = "probe",
+                    Expectation = TriangleExpectation.StaysTransparent,
+                    SourceMainTexId = 0,
+                    Remaining = 1,
+                };
+            }
+
+            internal int AuthoredCount => authored.Count;
+
+            internal Texture2D TrackProbeTexture()
+            {
+                return Track(new Texture2D(1, 1));
+            }
         }
 
         [Test]
@@ -78,6 +98,48 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(AmusePlatformFinishPass.PresenterForTests, Is.Null,
                 "tear-down restores null before any fallible teardown step");
+        }
+
+        [Test]
+        public void FixtureTearDownCleansUpBeforeItReportsAConsentSubject()
+        {
+            var fixture = new SeamProbeFixture();
+            fixture.PinPerTextureAnisotropicFiltering();
+            var probeTexture = fixture.TrackProbeTexture();
+            try
+            {
+                fixture.AddProbeAuthoredEntry();
+                AssetDatabase.CreateFolder("Assets", "AmuseTests_SeamProbe");
+                RecordingDeclineConsentPresenter.SubjectLog.Add(
+                    "probe subject");
+
+                Assert.Throws<AssertionException>(
+                    () => fixture.TearDown(),
+                    "a recorded consent subject must fail the tear-down");
+
+                Assert.That(fixture.AuthoredCount, Is.EqualTo(0),
+                    "tear-down must clear the authored registry even when"
+                    + " the consent assert throws");
+                Assert.That(probeTexture == null, Is.True,
+                    "tear-down must destroy tracked objects even when the"
+                    + " consent assert throws");
+                Assert.That(
+                    AssetDatabase.IsValidFolder("Assets/AmuseTests_SeamProbe"),
+                    Is.False,
+                    "tear-down must delete the temp folder even when the"
+                    + " consent assert throws");
+                Assert.That(AmusePlatformFinishPass.PresenterForTests,
+                    Is.Null,
+                    "tear-down restores null before any fallible step");
+            }
+            finally
+            {
+                RecordingDeclineConsentPresenter.SubjectLog.Clear();
+                if (AssetDatabase.IsValidFolder("Assets/AmuseTests_SeamProbe"))
+                {
+                    AssetDatabase.DeleteAsset("Assets/AmuseTests_SeamProbe");
+                }
+            }
         }
     }
 }
