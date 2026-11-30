@@ -57,6 +57,43 @@ third line is dropped]]></message></failure>
 '@
         $passingXmlPath = Write-FixtureFile 'passing-results.xml' $xmlPassingRun
         $failedXmlPath = Write-FixtureFile 'failed-results.xml' $xmlFailedRun
+        # One failed test with a long name and a stack trace, one passing
+        # test, and one skip for an unset gate. The stack names one file
+        # inside the product package and one file outside it. The machine
+        # part of every path is a made-up shape, so no fixture holds a
+        # machine identity.
+        $xmlFailedGateSkipRun = @'
+<test-run total="3" passed="1" failed="1" skipped="1" inconclusive="0">
+  <test-suite type="Assembly" name="Alrauna.Amuse.Tests.Editor.dll" fullname="Alrauna.Amuse.Tests.Editor.dll" />
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.ClassifierTests.SrgbMaskProofRefusesAnUnverifiedShaderRow" result="Failed">
+    <failure>
+      <message><![CDATA[Expected: ProvenOpaque But was: Unknown]]></message>
+      <stack-trace><![CDATA[at Alrauna.Amuse.Editor.Semantics.Poiyomi.PoiyomiFrontend.Answer () [0x00000] in <work-root>\AMUSE\Packages\com.alrauna.amuse\Editor\Semantics\Poiyomi\PoiyomiFrontend.cs:line 77
+at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.dev.ndmf\Editor\Pass.cs:line 10]]></stack-trace>
+    </failure>
+  </test-case>
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.A passing test" result="Passed" />
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.Gated test" result="Skipped" label="Ignored">
+    <reason><message><![CDATA[The opt-in variable AMUSE_DAO_INTEGRATION is not set to 1. It changes vendor state.]]></message></reason>
+  </test-case>
+</test-run>
+'@
+        $failedGateSkipXmlPath = Write-FixtureFile 'failed-gate-skip-results.xml' $xmlFailedGateSkipRun
+        # One failed test and one skip with a vendor-absent reason. The run
+        # is red, and the skip audit must still run and stop it.
+        $xmlFailedBadSkipRun = @'
+<test-run total="3" passed="1" failed="1" skipped="1" inconclusive="0">
+  <test-suite type="Assembly" name="Alrauna.Amuse.Tests.Editor.dll" fullname="Alrauna.Amuse.Tests.Editor.dll" />
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.A failing test" result="Failed">
+    <failure><message><![CDATA[Expected: True But was: False]]></message></failure>
+  </test-case>
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.A passing test" result="Passed" />
+  <test-case fullname="Alrauna.Amuse.Tests.Editor.Absent vendor test" result="Skipped" label="Ignored">
+    <reason><message><![CDATA[The vendor package is not installed in this project.]]></message></reason>
+  </test-case>
+</test-run>
+'@
+        $failedBadSkipXmlPath = Write-FixtureFile 'failed-bad-skip-results.xml' $xmlFailedBadSkipRun
         # One passing test and two skipped tests. One skip names the LAC gate.
         # The other skip has a vendor-absent reason.
         $xmlSkippedRun = @'
@@ -262,6 +299,34 @@ third line is dropped]]></message></failure>
             { Complete-TestRun $passingXmlPath $assembly 0 $greenFacts } | Should -Not -Throw
             $printed | Should -Contain '- tests: total 3, passed 3, failed 0, skipped 0, inconclusive 0'
             @($printed | Where-Object { $_ -like '  - FAILED *' }) | Should -HaveCount 0
+        }
+
+        It 'ARedRunPrintsTheWholeNameAndPackageFramesAndStillAuditsSkips' {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            { Complete-TestRun $failedGateSkipXmlPath $assembly 0 $greenFacts } | Should -Throw '*failed tests*'
+            # The long behavior name prints whole, so the reader can tell
+            # which test failed.
+            $failedLines = @($printed | Where-Object { $_ -like '  - FAILED *' })
+            $failedLines | Should -HaveCount 1
+            $failedLines[0] | Should -Match 'SrgbMaskProofRefusesAnUnverifiedShaderRow'
+            $failedLines[0] | Should -Not -Match '<token>'
+            # Only the frame inside the product package prints, and its path
+            # starts at the package folder.
+            $frameLines = @($printed | Where-Object { $_ -like '      frame: *' })
+            $frameLines | Should -HaveCount 1
+            $frameLines[0] | Should -BeLike '*in Packages/com.alrauna.amuse/Editor/Semantics/Poiyomi/PoiyomiFrontend.cs:line 77'
+            $frameLines[0] | Should -Not -Match 'nadena\.dev\.ndmf'
+            # The skip audit ran on the red run and printed its result.
+            $printed | Should -Contain '- skipped for the unset gate AMUSE_DAO_INTEGRATION: 1'
+        }
+
+        It 'ARedRunStillFailsWhenASkipHasNoKnownReason' {
+            # The audit runs even though the run checks throw first, so the
+            # unexplained skip and not the failed count stops the run.
+            Mock Say { }
+            { Complete-TestRun $failedBadSkipXmlPath $assembly 0 $greenFacts } |
+                Should -Throw '*no gate explains*not installed*'
         }
     }
 
