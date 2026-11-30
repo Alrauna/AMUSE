@@ -27,6 +27,7 @@ All notable changes to AMUSE are documented in this file.
 - 2026-11-28. The atlas route tables share one set of value helpers, `AtlasRouteValues`, for number text, vector text, the identity scale and offset, and the zero vector.
 - 2026-11-28. The host lifecycle gate reads the registered package list once per build, not once per package.
 - 2026-11-28. The alpha consent check walks the assigned and curve-swapped materials once, not twice.
+- 2026-11-29. NDMF 1.15.1 is now a verified version. A source review of NDMF 1.15.0 and 1.15.1 and a Unity run of the vendor test classes on NDMF 1.15.1 verified it. Builds on NDMF 1.15.0 and 1.15.1 no longer ask for consent. A version above 1.15.1 still asks.
 
 ### Fixed
 - 2026-11-20. An NDMF manual bake now gives the same AMUSE result as an upload build. The manual bake holds an asset editing batch open, and the readable copy of a streaming texture did not import inside it. So alpha separation refused the textures that needed that copy, and the bake left an empty `Assets/Amuse.StreamingReadback` folder. The copy now leaves the batch and restores it after the copy.

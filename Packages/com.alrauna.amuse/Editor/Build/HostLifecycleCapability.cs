@@ -99,8 +99,10 @@ namespace Alrauna.Amuse.Editor.Build
         private static readonly int[] VrchatSdkUpperBound = { 4, 0, 0 };
 
         /// <summary>
-        /// The highest re-attested versions (D8 consent layer). The task-6
-        /// re-attestation verified NDMF 1.14.8. The last Unity
+        /// The highest re-attested versions (D8 consent layer). The
+        /// 2026-11-29 source re-attestation verified NDMF 1.15.1
+        /// (docs/superpowers/investigations/2026-11-29-ndmf-1.15-reattestation.md).
+        /// The task-6 re-attestation verified NDMF 1.14.8. The last Unity
         /// characterization ran on patch 22. Each per-release
         /// re-attestation moves these forward and retires consent
         /// subjects. The SDK row retired on 2026-11-06. Owner decision:
@@ -108,7 +110,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// verified maximum, so this list no longer tracks the SDK.
         /// </summary>
         private const int AttestedUnityPatchMax = 22;
-        private static readonly int[] AttestedNdmfMax = { 1, 14, 8 };
+        private static readonly int[] AttestedNdmfMax = { 1, 15, 1 };
 
         /// <summary>
         /// Owner decision 2026-11-06: every SDK release below 3.11.0 runs
