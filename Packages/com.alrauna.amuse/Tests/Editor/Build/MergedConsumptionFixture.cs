@@ -134,12 +134,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void TearDown()
         {
             AmusePlatformFinishPass.PresenterForTests = null;
-            Assert.That(
-                RecordingDeclineConsentPresenter.SubjectLog,
-                Is.Empty,
-                "a merged-consumption build must raise zero consent " +
-                "subjects now that the installed 2.4.0 attests; a " +
-                "recorded subject names what the attestation still refuses");
+            // Cleanup runs before the consent assert. A recorded subject
+            // then fails only its own test. It cannot poison the next
+            // test with leftover state.
             _filteringPin.Dispose();
             OptimizerMergeObservation.Reset();
             _scope.TearDown();
@@ -148,6 +145,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 AssetDatabase.DeleteAsset(TempFolder);
             }
+            Assert.That(
+                RecordingDeclineConsentPresenter.SubjectLog,
+                Is.Empty,
+                "a merged-consumption build must raise zero consent " +
+                "subjects now that the installed 2.4.0 attests; a " +
+                "recorded subject names what the attestation still refuses");
         }
 
         protected static void RequireLilToonEnvironment(
