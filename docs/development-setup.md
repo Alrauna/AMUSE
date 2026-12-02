@@ -134,6 +134,10 @@ The `unity` job installs the locked Editor, activates the license, installs the 
 
 Canary time as of 2026-11-14: the first passing run took 71 minutes, and the product step took 64.5 of its 75 minutes. A second run after the strict skip check took 59 minutes. The floating vendor versions can make a later run longer.
 
+Canary time as of 2026-12-01: the product assembly `Alrauna.Amuse.Tests.Editor` holds 4828 tests. A local batch run with the CI arguments took 130 to 150 minutes of test time on 2026-11-30, on the locked vendor set and on the canary vendor set. The canaries of 2026-11-30 were killed at the earlier limit of 75 minutes for the Editor. Since 2026-12-01, the product step of `canary.yml` and of `release.yml` gives the Editor 210 minutes. The step limit is 225 minutes. The job limit is 360 minutes. That is the maximum of a hosted runner. The research step keeps its 55 minutes for the Editor and its step limit of 60 minutes. No hosted run with the new limits exists as of 2026-12-01.
+
+The step limits of the canary job add up to 420 minutes when every step runs to its limit: 115 for the seven setup steps, 225 for the product step, 60 for the research step, 10 for the license return and 10 for the cleanup. That sum is above the job limit of 360 minutes. The normal case is different. The setup steps took about 6 minutes on 2026-11-30. The product run takes about 130 to 150 minutes of test time. The research run takes under 1 minute. So a normal job takes about 160 minutes. A job whose product step runs to its limit takes about 6 minutes of setup, 225 minutes for the product step, about 1 minute for the research step and about 1 minute for the return and the cleanup. That is about 233 minutes, so the license return and the cleanup still run. The `unity` job of `release.yml` has six setup steps with a sum of 105 minutes. Its step limits add up to 410 minutes.
+
 The licensed jobs of both workflows share one concurrency group. They queue in order instead of cancelling a waiting run. The release run and the canary never sign in to the one account at the same time.
 
 ### Opt-in gates in CI

@@ -847,4 +847,73 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             Get-RunTestsLine $canaryWorkflow 'Alrauna\.Amuse\.Research\.Tests\.Editor' | Should -Not -Match '-OptIn'
         }
     }
+
+    Context 'Workflow time limits' {
+        BeforeAll {
+            # The product assembly held 4828 tests on 2026-11-30. A local
+            # batch run with the CI arguments took 130 to 150 minutes of test
+            # time. The canary of 2026-11-30 was killed at the earlier limit
+            # of 75 minutes. A silent return to a limit that is too short
+            # must turn these tests red. The tests cut the step blocks out of
+            # the workflow text.
+            $releaseLimitsText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../.github/workflows/release.yml') -Raw
+            $canaryLimitsText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../.github/workflows/canary.yml') -Raw
+
+            # Returns the text of one step, from its name up to the next
+            # step. Zero or two steps are a defect.
+            function Get-StepBlock([string]$workflowText, [string]$stepName) {
+                $blocks = @([regex]::Split($workflowText, '(?m)^      - name: ') | Where-Object { $_.StartsWith($stepName) })
+                if ($blocks.Count -ne 1) {
+                    throw "Expected one step '$stepName', found $($blocks.Count)."
+                }
+                return $blocks[0]
+            }
+
+            # Returns the limit of the step in minutes.
+            function Get-StepLimit([string]$stepBlock) {
+                return [int][regex]::Match($stepBlock, '(?m)^\s+timeout-minutes: (\d+)\s*$').Groups[1].Value
+            }
+
+            # Returns the minutes that the step gives the Editor.
+            function Get-EditorTimeout([string]$stepBlock) {
+                return [int][regex]::Match($stepBlock, '-TimeoutMinutes (\d+)').Groups[1].Value
+            }
+
+            # Returns the limit of the licensed job in minutes.
+            function Get-JobLimit([string]$workflowText) {
+                return [int][regex]::Match($workflowText, '(?m)^    timeout-minutes: (\d+)\s*$').Groups[1].Value
+            }
+        }
+
+        It 'TheCanaryProductStepHasRoomForTheSuite' {
+            $step = Get-StepBlock $canaryLimitsText 'Run the product tests'
+            Get-EditorTimeout $step | Should -Be 210
+            Get-StepLimit $step | Should -Be 225
+            Get-JobLimit $canaryLimitsText | Should -Be 360
+        }
+
+        It 'TheReleaseProductStepHasRoomForTheSuite' {
+            $step = Get-StepBlock $releaseLimitsText 'Run the product tests'
+            Get-EditorTimeout $step | Should -Be 210
+            Get-StepLimit $step | Should -Be 225
+            Get-JobLimit $releaseLimitsText | Should -Be 360
+        }
+
+        It 'TheProductStepLimitStaysAboveTheEditorTimeout' {
+            # A step limit at or below the Editor timeout kills the script
+            # before it can print the hang report.
+            foreach ($workflowText in $canaryLimitsText, $releaseLimitsText) {
+                $step = Get-StepBlock $workflowText 'Run the product tests'
+                Get-StepLimit $step | Should -BeGreaterThan (Get-EditorTimeout $step)
+            }
+        }
+
+        It 'TheResearchStepsKeepTheirLimits' {
+            foreach ($workflowText in $canaryLimitsText, $releaseLimitsText) {
+                $step = Get-StepBlock $workflowText 'Run the research tests'
+                Get-EditorTimeout $step | Should -Be 55
+                Get-StepLimit $step | Should -Be 60
+            }
+        }
+    }
 }

@@ -20,7 +20,9 @@ jobs:
   canary:
     name: canary
     runs-on: windows-2022
-    timeout-minutes: 300
+    # 360 is the maximum of a hosted runner. The product step alone can take
+    # 225 minutes of it.
+    timeout-minutes: 360
     environment: unity-canary
     permissions:
       contents: read
@@ -94,10 +96,17 @@ jobs:
       # The canary runs all four gates. It never blocks a merge, so it is
       # the safe place for the gates that change more project state. The
       # research assembly holds no gated test, so its step passes no -OptIn.
+      #
+      # The product assembly held 4828 tests on 2026-11-30. A local batch run
+      # with the CI arguments took 130 to 150 minutes of test time on a
+      # 12-core development machine, on the locked vendor set and on the
+      # canary vendor set. The canary of 2026-11-30 was killed at the earlier
+      # limit of 75 minutes. The step limit leaves room for the hang report
+      # after a timeout.
       - name: Run the product tests
-        timeout-minutes: 90
+        timeout-minutes: 225
         shell: pwsh
-        run: ${{ runner.temp }}/admin-scripts/run-tests.ps1 -AsLowUser -Assembly Alrauna.Amuse.Tests.Editor -OptIn AMUSE_DAO_INTEGRATION,AMUSE_REAL_THRY_LOCK,AMUSE_PRODUCTION_ORDER_DISPATCH,AMUSE_REAL_LAC_PASS -TimeoutMinutes 75
+        run: ${{ runner.temp }}/admin-scripts/run-tests.ps1 -AsLowUser -Assembly Alrauna.Amuse.Tests.Editor -OptIn AMUSE_DAO_INTEGRATION,AMUSE_REAL_THRY_LOCK,AMUSE_PRODUCTION_ORDER_DISPATCH,AMUSE_REAL_LAC_PASS -TimeoutMinutes 210
 
       - name: Run the research tests
         timeout-minutes: 60
