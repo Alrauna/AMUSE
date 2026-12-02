@@ -324,8 +324,20 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             }
         }
 
+        /// <summary>
+        /// One liveness case per family that an admitted use can turn
+        /// on. A family whose first switch the reviewed route requires
+        /// at zero has no case. No admitted use can turn that family
+        /// on. The dead case of the family still runs on every row.
+        /// The probe asks the required value rule of the route itself,
+        /// so the filter can never drift from the rule. The skip audit
+        /// of a CI run rejects every skip that no gate explains, so a
+        /// case that cannot run must not exist. Observed 2026-12-02.
+        /// </summary>
         private static IEnumerable<TestCaseData> LiveFamilyCases()
         {
+            var probeShader =
+                LoadRowShader(LilToonSourceAttestation.SupportedShaderGuid);
             foreach (var family in LilToonLiveValues.Model.Families)
             {
                 if (family.Switches.Count == 0)
@@ -334,6 +346,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 }
 
                 if (FamiliesTheOracleCannotShow.Contains(family.Name))
+                {
+                    continue;
+                }
+
+                if (!TheRouteMayHold(probeShader, family.Switches[0]))
                 {
                     continue;
                 }
@@ -478,17 +495,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             string familyName)
         {
             var family = FamilyByName(familyName);
-            var probeShader =
-                LoadRowShader(LilToonSourceAttestation.SupportedShaderGuid);
-            if (!TheRouteMayHold(
-                    probeShader, family.Switches[0]))
-            {
-                Assert.Ignore(
-                    "the reviewed route requires the switch '" +
-                    family.Switches[0] + "' of the family '" + familyName +
-                    "' at zero. No admitted use can turn the family on.");
-            }
-
             var differingRows = new List<string>();
             foreach (var row in AdmittedRows)
             {
