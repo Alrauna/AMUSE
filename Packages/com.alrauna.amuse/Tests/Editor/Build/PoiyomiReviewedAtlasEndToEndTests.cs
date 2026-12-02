@@ -318,6 +318,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static void AssertFrameShowsTheSubject(
             Color32[] frame, string context)
         {
+            Assert.That(
+                VisibleSubjectPixels(frame), Is.GreaterThanOrEqualTo(8),
+                "the frame must show the colored subject. The case" +
+                " '" + context + "' rendered a blind frame");
+        }
+
+        /// <summary>
+        /// The pixels of one frame that carry the color of the subject.
+        /// The background and a grey wash have equal channels, so they
+        /// do not count.
+        /// </summary>
+        private static int VisibleSubjectPixels(Color32[] frame)
+        {
             var visible = 0;
             foreach (var pixel in frame)
             {
@@ -328,10 +341,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
             }
 
-            Assert.That(
-                visible, Is.GreaterThanOrEqualTo(8),
-                "the frame must show the colored subject. The case" +
-                " '" + context + "' rendered a blind frame");
+            return visible;
         }
 
         /// <summary>
@@ -1224,6 +1234,55 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "_PathingColorMap");
         }
 
+        // --- Falsifier 1: the pinned fill rides the clock -------------------
+        /// <summary>
+        /// A setup that leaves the path time at the vendor default lets the
+        /// fill follow <c>_Time</c>. Past a phase of about 0.6 the white fill
+        /// covers the whole subject, and the oracle must see a blind frame.
+        /// A fill time of 0.9 stands for that phase. The same material at
+        /// the pinned time must show the subject, so a harness that renders
+        /// nothing cannot pass this as a no-op.
+        /// </summary>
+        [Test]
+        public void FillTimePastTheEdgeRendersABlindFrame()
+        {
+            var textures = new PoiyomiReviewedEndToEndTextures(
+                this, false, "path fill falsifier");
+            var material = textures.Material;
+            material.SetTexture("_PathingMap", textures.Companion("single"));
+            material.SetFloat("_EnablePathing", 1f);
+            PinPathFill(material);
+            material.EnableKeyword("POI_PATHING");
+            var mesh = NewSubjectMesh();
+
+            using var harness = new PoiyomiRenderHarness(EndToEndFrameSize);
+            RenderSettings.ambientLight =
+                new Color(0.35f, 0.35f, 0.35f);
+            // The first render compiles the variants.
+            harness.Render(material, mesh);
+
+            // No-op guard: the pinned time must hold a fixed value and must
+            // show the subject, so the blind frame below comes from the
+            // fill and not from a harness that renders nothing.
+            var pinned = material.GetVector("_PathTime");
+            Assert.That(
+                pinned.x != -999f && pinned.y != -999f &&
+                pinned.z != -999f && pinned.w != -999f,
+                Is.True,
+                "the pin must set the path time. The vendor default of" +
+                " -999 lets the fill follow the clock");
+            AssertFrameShowsTheSubject(
+                harness.Render(material, mesh), "pinned fill time");
+
+            var late = new Vector4(0.9f, 0.9f, 0.9f, 0.9f);
+            material.SetVector("_PathTime", late);
+            var frame = harness.Render(material, mesh);
+            Assert.That(
+                VisibleSubjectPixels(frame), Is.LessThan(8),
+                "a fill time of 0.9 must cover the whole subject, so the" +
+                " frame is blind");
+        }
+
         /// <summary>
         /// The look of each companion whose feature needs a material
         /// override to show. A look changes floats, colors, or the lighting
@@ -1424,11 +1483,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             material.EnableKeyword("_LIGHTINGMODE_SHADEMAP");
         }
 
-        // The path types pin to Fill, as the live oracle does. The default
-        // Loop type reads time, so the path alpha of a still frame is
-        // unreliable.
+        /// <summary>
+        /// Pins the path fill to Fill at one fixed time. Poiyomi drives the
+        /// fill from <c>_Time</c> while <c>_PathTime</c> stays at its vendor
+        /// default of -999. The first source frame then follows the clock,
+        /// and past a phase of about 0.6 the white fill covers the whole
+        /// subject. The oracle reads that as a blind frame. The time 0.2
+        /// keeps the subject colored, as <see cref="PathingMapLook"/> does.
+        /// The default Loop type also reads time, so the path alpha of a
+        /// still frame is unreliable.
+        /// </summary>
         private static void PinPathFill(Material material)
         {
+            var fillTime = new Vector4(0.2f, 0.2f, 0.2f, 0.2f);
+            material.SetVector("_PathTime", fillTime);
             material.SetFloat("_PathTypeR", 0f);
             material.SetFloat("_PathTypeG", 0f);
             material.SetFloat("_PathTypeB", 0f);
