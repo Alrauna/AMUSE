@@ -160,7 +160,7 @@ Since 2026-11-30, `Get-LogFacts` reads the log in one streaming pass, and the lo
 
 ### The local gate
 
-`scripts/verify.ps1` runs the same checks on this machine, in a temporary clone of the committed state. Uncommitted changes are not in the clone. The script prints a warning only when the working tree holds uncommitted changes under `scripts/`, `.github/`, `Packages/com.alrauna.amuse/`, or in `Packages/vpm-manifest.json`. A full run does five steps: the lock check, the release exclusion check, the vendor package install, and the two test assemblies. `-CheckOnly` runs the two checks only. No download starts and no Editor starts. The local gate uses the license of the local Unity Hub. It creates no user and touches no license.
+`scripts/verify.ps1` runs the same checks on this machine, in a temporary clone of the committed state. Uncommitted changes are not in the clone. The script prints a warning only when the working tree holds uncommitted changes under `scripts/`, `.github/`, `Packages/com.alrauna.amuse/`, or in `Packages/vpm-manifest.json`. A full run does five steps: the lock check, the release exclusion check, the vendor package install, and the two test assemblies. `-CheckOnly` runs the two checks only. No download starts and no Editor starts. The local gate uses the license of the local Unity Hub. It creates no user and touches no license. Since 2026-12-01, step 4 gives the Editor 210 minutes for the product assembly, the same as the workflows. Step 5 keeps the default of 55 minutes for the research assembly.
 
 ### Bump the package lock
 

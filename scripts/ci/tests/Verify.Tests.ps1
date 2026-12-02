@@ -72,3 +72,44 @@ Describe 'Local gate Unity lookup' {
         $found | Should -Be $expected
     }
 }
+
+Describe 'Local gate time limits' {
+    BeforeAll {
+        # The local gate calls run-tests.ps1 from a temporary clone. The
+        # product assembly held 4828 tests on 2026-11-30, and a local batch
+        # run with the CI arguments took 130 to 150 minutes of test time. The
+        # default of run-tests.ps1 is 55 minutes. A silent return to that
+        # default must turn these tests red. The tests cut the step lines out
+        # of the script text, like the tests of the workflow limits.
+        $gateText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../verify.ps1') -Raw
+        $canaryText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../.github/workflows/canary.yml') -Raw
+
+        # Returns the one gate step line of the local gate that calls
+        # run-tests.ps1 for the assembly pattern. Zero or two lines are a
+        # defect.
+        function Get-GateStepLine([string]$assemblyPattern) {
+            $lines = @(
+                $gateText -split "`n" |
+                    Where-Object { $_ -match ('run-tests\.ps1.*' + $assemblyPattern) }
+            )
+            if ($lines.Count -ne 1) {
+                throw "Expected one run-tests.ps1 gate step line for '$assemblyPattern', found $($lines.Count)."
+            }
+            return $lines[0]
+        }
+    }
+
+    It 'TheLocalProductRunGetsTwoHundredAndTenMinutes' {
+        Get-GateStepLine 'Alrauna\.Amuse\.Tests\.Editor' | Should -Match "'-TimeoutMinutes', '210'"
+    }
+
+    It 'TheLocalProductRunGetsTheSameMinutesAsTheCanaryProductStep' {
+        $local = [int][regex]::Match((Get-GateStepLine 'Alrauna\.Amuse\.Tests\.Editor'), "-TimeoutMinutes', '(\d+)'").Groups[1].Value
+        $canary = [int][regex]::Match($canaryText, '(?m)^.*Alrauna\.Amuse\.Tests\.Editor.*-TimeoutMinutes (\d+)').Groups[1].Value
+        $local | Should -Be $canary
+    }
+
+    It 'TheLocalResearchRunKeepsTheDefaultOfTheRunner' {
+        Get-GateStepLine 'Alrauna\.Amuse\.Research\.Tests\.Editor' | Should -Not -Match '-TimeoutMinutes'
+    }
+}

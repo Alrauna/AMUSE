@@ -118,7 +118,8 @@ if ($MyInvocation.InvocationName -ne '.') {
         $unityExe = Find-LocalUnity $lockVersion $UnityPath @()
 
         Invoke-GateStep 3 'install the vendor packages' (Join-Path $cloneCi 'install-packages.ps1') @('-Mode', 'gate', '-ProjectPath', $clonePath)
-        Invoke-GateStep 4 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor')
+        # The 4828 product tests took 130 to 150 minutes on 2026-11-30. The run gets the same 210 minutes as the CI workflows.
+        Invoke-GateStep 4 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor', '-TimeoutMinutes', '210')
         Invoke-GateStep 5 'run the research tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-Assembly', 'Alrauna.Amuse.Research.Tests.Editor')
 
         Say 'local gate passed: all 5 steps passed in the temporary clone.'
