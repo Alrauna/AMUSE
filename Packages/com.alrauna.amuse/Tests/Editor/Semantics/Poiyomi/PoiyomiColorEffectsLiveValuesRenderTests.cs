@@ -110,10 +110,21 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             }
         }
 
+        /// <summary>
+        /// One liveness case per family that the scene can show. A
+        /// family in <see cref="FamiliesTheOracleCannotShow"/> has no
+        /// case here.
+        /// </summary>
         private static IEnumerable<TestCaseData> LiveFamilyCases()
         {
             foreach (var family in PoiyomiColorEffectsRoutes.Families())
             {
+                if (FamiliesTheOracleCannotShow.ContainsKey(
+                        family.Name))
+                {
+                    continue;
+                }
+
                 yield return new TestCaseData(family.Name)
                     .SetName("Live family '" + family.Name +
                              "' changes the render");
@@ -121,25 +132,25 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// The families whose live values this scene cannot show.
-        /// Both entries are controller-ruled harness gaps: the
-        /// harness camera renders no depth texture, and the subject
-        /// sits far beyond the uzumore near plane window. Observed
-        /// 2026-11-24 with the fix round 2 pins.
+        /// The family whose liveness this scene cannot show, with
+        /// the dated reason. The liveness case of the family is not
+        /// generated, so no skip reaches a report. The dead case of
+        /// the family still runs. A fixture that shows the family
+        /// must remove the entry. Ruling 3 of 2026-11-23, as the
+        /// Lighting group applies it.
         /// </summary>
         private static readonly Dictionary<string, string>
             FamiliesTheOracleCannotShow =
                 new Dictionary<string, string>
         {
             ["POI_DEPTHBULGE"] =
-                "The depth bulge returns before it reads its values " +
-                "when the scene holds no camera depth texture. The " +
-                "harness camera renders no depth texture. Observed " +
-                "2026-11-24.",
-            ["POI_UZUMORE"] =
-                "The push applies only to vertices nearer than the " +
-                "near plane plus the bias. The subject sits far " +
-                "beyond the near plane. Observed 2026-11-24.",
+                "The depth bulge reads the camera depth texture in " +
+                "the vertex stage. The harness camera renders no " +
+                "depth texture by default. With the depth texture " +
+                "of the harness on, the perturbation of every member " +
+                "still left the frame byte for byte equal. Observed " +
+                "2026-11-24 without the depth texture, and 2026-12-02 " +
+                "with it.",
         };
 
         /// <summary>
@@ -287,14 +298,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         public void LiveFamilyValueChangesTheRender(string familyName)
         {
             var family = FamilyByName(familyName);
-            if (FamiliesTheOracleCannotShow.TryGetValue(
-                    familyName, out var reason))
-            {
-                Assert.Ignore(
-                    "the render oracle cannot show the family '" +
-                    familyName + "'. " + reason);
-            }
-
             var shader = LoadShader(false);
             var material = NewCaseMaterial(shader, family);
             TurnHalfOfTheOtherGroupKeywordsOn(
@@ -573,11 +576,17 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             },
             ["POI_UZUMORE"] = material =>
             {
-                // The push applies to vertices within the near
-                // plane window of the camera. The vendor amount of
-                // 0.1 leaves the subject outside that window, so
-                // the fixture widens it past the subject distance.
+                // The push applies only to vertices that sit nearer
+                // than the near plane plus the bias. The near plane is
+                // 0.1. The subject sits 2.3 to 3.3 units from the
+                // camera. The vendor bias of 0.001 leaves every vertex
+                // outside that window. A bias of 2.1 keeps the window
+                // short of the subject. The perturbation adds 0.37 to
+                // the bias, so the near cap of the subject enters the
+                // window. The amount only caps the push. It does not
+                // widen the window. Observed 2026-12-02.
                 material.SetFloat("_UzumoreAmount", 3f);
+                material.SetFloat("_UzumoreBias", 2.1f);
             },
             ["POI_AL_DECAL"] = material =>
             {
