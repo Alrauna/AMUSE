@@ -144,7 +144,13 @@ function Stop-Tree([int]$processId) {
 }
 
 # Starts a program as the low user and waits for it. Output goes to files, so
-# the caller does not care about the console of the other user.
+# the caller does not care about the console of the other user. The function
+# returns Finished, ExitCode and Stopped. After a timeout the process tree
+# is stopped, the function waits up to ten seconds for the process to be
+# gone, and ExitCode is -1. Stopped is true when the process is gone at the
+# return. A process that is still there is a fact for the hang report, so
+# the function does not wait longer. Start-EditorProcess in run-tests.ps1
+# returns the same three values.
 function Start-AsLowUser([string]$file, [string]$arguments, [string]$stdoutPath, [string]$stderrPath, [int]$timeoutMs) {
     $paths = Get-RunPaths
     $baseEnvironment = @{}
@@ -166,7 +172,7 @@ function Start-AsLowUser([string]$file, [string]$arguments, [string]$stdoutPath,
     if ($finished) { $process.WaitForExit() } else { Stop-Tree $process.Id }
     $exitCode = -1
     if ($finished) { $exitCode = $process.ExitCode }
-    return @{ Finished = $finished; ExitCode = $exitCode }
+    return @{ Finished = $finished; ExitCode = $exitCode; Stopped = $process.WaitForExit(10000) }
 }
 
 # Stops every process that the low user left running.

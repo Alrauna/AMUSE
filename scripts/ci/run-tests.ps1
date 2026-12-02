@@ -12,7 +12,12 @@
 #
 # The verdict comes from Complete-TestRun in lib/Common.ps1 and from nothing
 # else. The raw Editor log is read for its counts and is then deleted. The
-# script never prints it.
+# script never prints it. One case prints safe lines from the log. A run
+# that does not end in -TimeoutMinutes minutes prints the hang report of
+# Complete-TimedOutRun. Then it fails with a named error before the
+# whole-log read. The Editor gets -automated, so the Unity Test Framework
+# writes one line per test start and per test end into the log. The hang
+# report reads those lines.
 #
 # With -AsLowUser the Editor runs as the low user through Start-AsLowUser,
 # and the log and the result file go into the output folder of the low user.
@@ -84,12 +89,18 @@ function Restore-OptInGateVariables($saved) {
 }
 
 # Builds the Editor arguments for one EditMode test run. The order and the
-# values follow the spike runs. Pure helper, so the tests can check every
-# argument without an Editor.
+# values follow the spike runs, with one addition. The Editor also gets
+# -automated. Together with -runTests, that switch makes the Unity Test
+# Framework write one line per test start and per test end into the Editor
+# log. The hang report reads those lines. The switch changes nothing else in
+# the run. It only sets one flag in one analytics event of the test
+# framework. Pure helper, so the tests can check every argument without an
+# Editor.
 function Get-UnityTestArguments([string]$projectPath, [string]$logPath, [string]$assembly, [string]$resultsPath) {
     return @(
         '-batchmode',
         '-force-d3d11',
+        '-automated',
         '-projectPath', $projectPath,
         '-logFile', $logPath,
         '-runTests', '-testPlatform', 'EditMode',
@@ -100,15 +111,22 @@ function Get-UnityTestArguments([string]$projectPath, [string]$logPath, [string]
 
 # Starts the Editor in this session and waits for it. The behavior follows
 # Start-Tool of the spike in its session mode. The output goes to files, so
-# no Editor text reaches the console. The function returns the exit code, or
-# -1 after a timeout, when the process tree is stopped.
+# no Editor text reaches the console. The function returns Finished,
+# ExitCode and Stopped. After a timeout the process tree is stopped, the
+# function waits up to ten seconds for the process to be gone, and ExitCode
+# is -1. Stopped is true when the process is gone at the return. A process
+# that is still there is a fact for the hang report, so the function does
+# not wait longer. Start-AsLowUser in lib/Isolation.ps1 returns the same
+# three values.
 function Start-EditorProcess([string]$file, [string]$arguments, [string]$stdoutPath, [string]$stderrPath, [int]$timeoutMs) {
     $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru -NoNewWindow `
         -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
     try { $null = $process.Handle } catch { }
     $finished = $process.WaitForExit($timeoutMs)
     if ($finished) { $process.WaitForExit() } else { Stop-Tree $process.Id }
-    return $(if ($finished) { $process.ExitCode } else { -1 })
+    $exitCode = -1
+    if ($finished) { $exitCode = $process.ExitCode }
+    return @{ Finished = $finished; ExitCode = $exitCode; Stopped = $process.WaitForExit(10000) }
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
@@ -148,14 +166,24 @@ if ($MyInvocation.InvocationName -ne '.') {
     try {
         $arguments = Get-UnityTestArguments $projectPath $logPath $Assembly $resultsPath
         Say (Redact "- runtests: EditMode run of $Assembly starts")
+        $runStartedUtc = [DateTime]::UtcNow
         if ($AsLowUser) {
             $run = Start-AsLowUser $unityExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
-            $unityExit = [int]$run.ExitCode
         }
         else {
-            $unityExit = Start-EditorProcess $unityExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
+            $run = Start-EditorProcess $unityExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
         }
+        $unityExit = [int]$run.ExitCode
         Say "- unity exit code: $unityExit"
+        if (-not $run.Finished) {
+            # A timed-out run fails here, before Get-LogFacts. That read
+            # passes over the whole log, and the log of a hang is larger than
+            # a normal log. The run failed already, so the counts of the log
+            # add nothing. The log is deleted after the report, as after a
+            # finished run.
+            try { Complete-TimedOutRun $logPath $TimeoutMinutes $run.Stopped $runStartedUtc }
+            finally { Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue }
+        }
         $logFacts = Get-LogFacts $logPath
         Say "- shader error lines: $($logFacts.Shader), compile error lines: $($logFacts.Compile)"
         Say "- log lines about licensing: $($logFacts.Licensing)"

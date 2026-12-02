@@ -172,6 +172,16 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             (Get-ArgumentValue $arguments '-logFile') | Should -Be '<log-path>'
             (Get-ArgumentValue $arguments '-testResults') | Should -Be '<results-path>'
         }
+
+        It 'PassesAutomatedSoTheTestFrameworkLogsTestStartsAndEnds' {
+            # The Unity Test Framework writes one ##utp line per test start and
+            # per test end into the Editor log, but only when the command line
+            # holds -automated and -runTests. The hang report reads those
+            # lines. Without the switch the report can never name a test.
+            $arguments = Get-UnityTestArguments '<project-path>' '<log-path>' $assembly '<results-path>'
+            $arguments | Should -Contain '-automated'
+            $arguments | Should -Contain '-runTests'
+        }
     }
 
     Context 'Log facts' {
@@ -211,6 +221,127 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
 
         It 'MissingLogThrows' {
             { Get-LogFacts (Join-Path $tempDir 'no-such-log.log') } | Should -Throw '*log is missing*'
+        }
+
+        # Characterization of Get-LogFacts before its streaming rewrite of
+        # 2026-11-30. These tests pin the output of the earlier code. They
+        # passed on that code first, so they are characterization tests and
+        # not RED tests.
+
+        It 'GetLogFactsCountsEachShapeOncePerLineWhateverTheCase' {
+            $logPath = Write-FixtureFile 'shapes.log' @(
+                'Shader error in Poiyomi/Toon: parse error'
+                'shader error in lilToon: another parse error'
+                'SHADER ERROR IN twice on one line, so Shader error in counts once'
+                'Assets\Thing.cs(3,7): error CS0246: The type or namespace name could not be found'
+                'scripts have compiler errors'
+                'compilation failed'
+                'error CS without a number is not a compile error line'
+                'Licensing: Code 10 while verifying Licensing Client signature: BAD, ignoring'
+                'license file found'
+                'licence file found'
+                'Shader error in the licensing step'
+                'Refresh completed in 0.01 seconds'
+                ''
+            )
+            $facts = Get-LogFacts $logPath
+            $facts.Shader | Should -Be 4
+            $facts.Compile | Should -Be 3
+            # The licensing shape needs the letter s. The British spelling
+            # does not count.
+            $facts.Licensing | Should -Be 3
+        }
+
+        It 'GetLogFactsReturnsAHashTableWithThreeInt32Counters' {
+            $logPath = Write-FixtureFile 'shape.log' @('Shader error in A')
+            $facts = Get-LogFacts $logPath
+            $facts | Should -BeOfType [hashtable]
+            ((@($facts.Keys) | Sort-Object) -join ',') | Should -Be 'Compile,Licensing,Shader'
+            $facts.Shader.GetType().FullName | Should -Be 'System.Int32'
+            $facts.Compile | Should -Be 0
+            $facts.Licensing | Should -Be 0
+        }
+
+        It 'GetLogFactsTreatsLineFeedAndCarriageReturnAsLineEnds' {
+            # The last line has no line end, and it counts.
+            $logPath = Join-Path $tempDir 'line-ends.log'
+            $utf8 = [Text.UTF8Encoding]::new($false)
+            foreach ($lineEnd in @("`r`n", "`n", "`r")) {
+                [IO.File]::WriteAllBytes($logPath, $utf8.GetBytes("Shader error in A${lineEnd}error CS1: x${lineEnd}Licensing: y"))
+                $facts = Get-LogFacts $logPath
+                $facts.Shader | Should -Be 1
+                $facts.Compile | Should -Be 1
+                $facts.Licensing | Should -Be 1
+            }
+        }
+
+        It 'GetLogFactsReadsUtf8AndUtf16WithABom' {
+            $logPath = Join-Path $tempDir 'encodings.log'
+            $text = "Shader error in A`r`nerror CS1: x`r`nLicensing: y`r`n"
+            $utf8 = [Text.UTF8Encoding]::new($false)
+            $utf8Bom = [Text.UTF8Encoding]::new($true)
+            # Each element is in brackets. The comma operator binds stronger
+            # than the plus operator. Without the brackets, PowerShell joins
+            # the four byte arrays into one.
+            foreach ($bytes in @(
+                    ($utf8Bom.GetPreamble() + $utf8.GetBytes($text)),
+                    ($utf8.GetBytes($text)),
+                    ([Text.Encoding]::Unicode.GetPreamble() + [Text.Encoding]::Unicode.GetBytes($text)),
+                    ([Text.Encoding]::BigEndianUnicode.GetPreamble() + [Text.Encoding]::BigEndianUnicode.GetBytes($text)))) {
+                [IO.File]::WriteAllBytes($logPath, [byte[]]$bytes)
+                $facts = Get-LogFacts $logPath
+                $facts.Shader | Should -Be 1
+                $facts.Compile | Should -Be 1
+                $facts.Licensing | Should -Be 1
+            }
+            # UTF-16 text without a byte order mark reads as UTF-8. No shape
+            # is found then.
+            [IO.File]::WriteAllBytes($logPath, [Text.Encoding]::Unicode.GetBytes($text))
+            $facts = Get-LogFacts $logPath
+            $facts.Shader | Should -Be 0
+            $facts.Compile | Should -Be 0
+            $facts.Licensing | Should -Be 0
+        }
+
+        It 'GetLogFactsReadsUtf8WithNonAsciiText' {
+            $logPath = Join-Path $tempDir 'non-ascii.log'
+            $nonAscii = -join [char[]](0x00DC, 0x00EF, 0x00F6, 0x30B7, 0x30A7, 0x30FC, 0x30C0, 0x2713)
+            $bytes = [Text.UTF8Encoding]::new($false).GetBytes("Shader error in $nonAscii`nLicensing: $nonAscii`n")
+            [IO.File]::WriteAllBytes($logPath, $bytes)
+            $facts = Get-LogFacts $logPath
+            $facts.Shader | Should -Be 1
+            $facts.Compile | Should -Be 0
+            $facts.Licensing | Should -Be 1
+        }
+
+        It 'GetLogFactsCountsAnEmptyLogAndABomAloneAsZero' {
+            $logPath = Join-Path $tempDir 'empty.log'
+            [IO.File]::WriteAllBytes($logPath, [byte[]]@())
+            $facts = Get-LogFacts $logPath
+            ($facts.Shader, $facts.Compile, $facts.Licensing -join ',') | Should -Be '0,0,0'
+            [IO.File]::WriteAllBytes($logPath, [Text.UTF8Encoding]::new($true).GetPreamble())
+            $facts = Get-LogFacts $logPath
+            ($facts.Shader, $facts.Compile, $facts.Licensing -join ',') | Should -Be '0,0,0'
+        }
+
+        It 'GetLogFactsReadsALogThatAWriterHoldsOpen' {
+            # Get-Content shares the log with its writer. The streaming
+            # rewrite keeps that reader, so a log that a writer still holds
+            # open stays readable.
+            $logPath = Join-Path $tempDir 'writer-open.log'
+            [IO.File]::WriteAllBytes($logPath, [Text.UTF8Encoding]::new($false).GetBytes("Shader error in A`r`nLicensing: y`r`n"))
+            $writer = [IO.FileStream]::new($logPath, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read)
+            try {
+                $facts = Get-LogFacts $logPath
+            }
+            finally { $writer.Dispose() }
+            $facts.Shader | Should -Be 1
+            $facts.Compile | Should -Be 0
+            $facts.Licensing | Should -Be 1
+        }
+
+        It 'MissingLogThrowsTheNamedMessage' {
+            { Get-LogFacts (Join-Path $tempDir 'no-such-log.log') } | Should -Throw 'The Unity log is missing.'
         }
     }
 
@@ -330,6 +461,281 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         }
     }
 
+    Context 'Editor process start' {
+        BeforeAll {
+            Get-Command 'Start-EditorProcess' -ErrorAction Stop | Out-Null
+            # The shell of this machine stands in for the Editor. Its path
+            # comes from the environment at run time, so no test holds a path.
+            $shellExe = $env:ComSpec
+            $processOut = Join-Path $tempDir 'process.stdout'
+            $processErr = Join-Path $tempDir 'process.stderr'
+        }
+
+        It 'AFinishedProcessReportsFinishedItsExitCodeAndThatItIsGone' {
+            $run = Start-EditorProcess $shellExe '/c exit 3' $processOut $processErr 30000
+            $run.Finished | Should -BeTrue
+            $run.ExitCode | Should -Be 3
+            $run.Stopped | Should -BeTrue
+        }
+
+        It 'ATimedOutProcessIsKilledAndTheFunctionReturnsAtOnce' {
+            # The sleeper stands for an Editor that does not exit. The kill,
+            # the wait after the kill and the return must all be short.
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $run = Start-EditorProcess $shellExe '/c ping -n 60 127.0.0.1' $processOut $processErr 1000
+            $timer.Elapsed.TotalSeconds | Should -BeLessThan 30
+            $run.Finished | Should -BeFalse
+            $run.ExitCode | Should -Be -1
+            $run.Stopped | Should -BeTrue
+        }
+
+        It 'TheTimedOutRunFailsBeforeTheWholeLogIsRead' {
+            # Get-LogFacts passes over the whole log, and the log of a hang is
+            # large. A timed-out run must fail before that pass.
+            $scriptText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../run-tests.ps1') -Raw
+            $timeoutCall = $scriptText.IndexOf('Complete-TimedOutRun $logPath')
+            $wholeLogRead = $scriptText.IndexOf('$logFacts = Get-LogFacts $logPath')
+            $timeoutCall | Should -BeGreaterThan 0
+            $wholeLogRead | Should -BeGreaterThan $timeoutCall
+        }
+    }
+
+    Context 'Safe log lines' {
+        BeforeAll {
+            foreach ($name in 'Protect-TestName', 'ConvertTo-SafeLogLine', 'Select-SafeLogLines') {
+                Get-Command $name -ErrorAction Stop | Out-Null
+            }
+        }
+
+        It 'KeepsAWholeTestNameAndCutsTheDoubleColon' {
+            (Protect-TestName 'Alrauna.Amuse.Tests.Editor.Build.ClassifierTests.SrgbMaskProofRefusesAnUnverifiedShaderRow') |
+                Should -Be 'Alrauna.Amuse.Tests.Editor.Build.ClassifierTests.SrgbMaskProofRefusesAnUnverifiedShaderRow'
+            (Protect-TestName 'Namespace.A test::name') | Should -Be 'Namespace.A test: :name'
+        }
+
+        It 'RedactsTheArgumentsOfAParameterizedTest' {
+            # The long token holds no hex letters, because the hex rule runs
+            # before the token rule.
+            $name = Protect-TestName 'Namespace.Class.Method(user@example.com, zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz)'
+            $name | Should -Be 'Namespace.Class.Method(<email>, <token>)'
+        }
+
+        It 'AStackFrameIntoTheAmusePackagesKeepsItsMethodAndItsPackagePathOnly' {
+            $unityShape = 'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+            $nunitShape = 'at Alrauna.Amuse.Editor.Semantics.Poiyomi.PoiyomiFrontend.Answer () [0x00000] in <machine-root>\AMUSE\Packages\com.alrauna.amuse\Editor\Semantics\Poiyomi\PoiyomiFrontend.cs:line 77'
+            $researchShape = 'Alrauna.Amuse.Research.Editor.Census.CensusCollector:Collect () (in <machine-root>\project\Packages\com.alrauna.amuse.research\Editor\Census\CensusCollector.cs:9)'
+            (ConvertTo-SafeLogLine $unityShape) |
+                Should -Be '      frame: Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () in Packages/com.alrauna.amuse/Editor/Build/AlphaSeparationApply.cs:77'
+            (ConvertTo-SafeLogLine $nunitShape) |
+                Should -Be '      frame: at Alrauna.Amuse.Editor.Semantics.Poiyomi.PoiyomiFrontend.Answer () [0x00000] in Packages/com.alrauna.amuse/Editor/Semantics/Poiyomi/PoiyomiFrontend.cs:line 77'
+            (ConvertTo-SafeLogLine $researchShape) |
+                Should -Be '      frame: Alrauna.Amuse.Research.Editor.Census.CensusCollector:Collect () in Packages/com.alrauna.amuse.research/Editor/Census/CensusCollector.cs:9'
+        }
+
+        It 'AMessageWithAPackagePathIsNotAFrame' {
+            # A plausible wrong implementation keeps every line that holds the
+            # package path. Such a line would print the text before the path,
+            # and that text can be a private name.
+            $lines = @(
+                'Start importing <machine-root>\project\Packages\com.alrauna.amuse\Tests\Editor\Fixtures\private marker beta.asset'
+                'Loading avatar private marker gamma from <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77'
+                'private marker delta () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs)'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\other.vendor\Editor\Build\AlphaSeparationApply.cs:77)'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                'UnityEngine.Debug:Log (object,UnityEngine.Object)'
+                'Nadena.Dev.Ndmf.Pass:Run () [0x00000] in <machine-root>\AMUSE\Packages\nadena.dev.ndmf\Editor\Pass.cs:line 10'
+                'Avatar private marker epsilon () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                ''
+                'Refresh completed in 0.01 seconds'
+            )
+            foreach ($line in $lines) {
+                (ConvertTo-SafeLogLine $line) | Should -Be ''
+            }
+        }
+
+        It 'AnExceptionLineKeepsItsTypeAndDropsItsMessage' {
+            (ConvertTo-SafeLogLine 'NullReferenceException: Object reference not set to an instance of the object private marker gamma') |
+                Should -Be '      exception: NullReferenceException'
+            (ConvertTo-SafeLogLine 'The type private marker alpha threw System.InvalidOperationException: at line 3') |
+                Should -Be ''
+        }
+
+        It 'PrintsTheLastDistinctSafeLinesWithTheirCountsAndCountsTheRest' {
+            $lines = @(
+                'private marker alpha first'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                'NullReferenceException: private marker gamma'
+                'Alrauna.Amuse.Editor.Build.AtlasPass:Run () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AtlasPass.cs:9)'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                'private marker alpha again'
+            )
+            $safe = Select-SafeLogLines $lines
+            $safe.Lines | Should -HaveCount 3
+            $safe.Lines[0] | Should -Be '      exception: NullReferenceException'
+            $safe.Lines[1] | Should -Be '      frame: Alrauna.Amuse.Editor.Build.AtlasPass:Run () in Packages/com.alrauna.amuse/Editor/Build/AtlasPass.cs:9'
+            $safe.Lines[2] | Should -Be '      frame: Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () in Packages/com.alrauna.amuse/Editor/Build/AlphaSeparationApply.cs:77 (3 times)'
+            $safe.Read | Should -Be 7
+            $safe.Safe | Should -Be 5
+        }
+
+        It 'AnOlderSafeLineIsCutWhenMoreThanTheMaximumAreDistinct' {
+            $lines = foreach ($i in 1..20) {
+                "Alrauna.Amuse.Editor.Build.Class${i}:Run () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\File$i.cs:$i)"
+            }
+            $safe = Select-SafeLogLines $lines
+            $safe.Lines | Should -HaveCount 12
+            $safe.Lines[0] | Should -BeLike '*Class9:Run ()*File9.cs:9'
+            $safe.Lines[11] | Should -BeLike '*Class20:Run ()*File20.cs:20'
+            $safe.Safe | Should -Be 20
+        }
+    }
+
+    Context 'Hang report' {
+        BeforeAll {
+            foreach ($name in 'Get-LogTail', 'Get-TestEvents', 'New-HangReport', 'Complete-TimedOutRun') {
+                Get-Command $name -ErrorAction Stop | Out-Null
+            }
+
+            # The Editor start time of the fixtures, as a UTC date. The ##utp
+            # lines below hold their times in milliseconds since the epoch.
+            $runStartedUtc = [DateTimeOffset]::FromUnixTimeMilliseconds(1764518400000).UtcDateTime
+
+            # A log tail in the shape that the Editor writes. The Unity Test
+            # Framework writes one ##utp line per test start and per test end
+            # when it gets -automated. The frames show the two stack shapes:
+            # the Unity shape with "(in ...)" and the NUnit shape with "at ...
+            # in ...". The last ##utp line is cut, because a kill can cut a
+            # line. The machine part of every path is a made-up shape.
+            $hangTailLines = @(
+                'Refresh completed in 0.01 seconds'
+                ''
+                '##utp:{"type":"TestPlan","time":1764518400000,"version":2,"processId":321,"tests":["Alrauna.Amuse.Tests.Editor.Build.FirstTests.FinishesFast"]}'
+                ''
+                '##utp:{"type":"TestStatus","phase":"Begin","time":1764518401000,"version":2,"processId":321,"name":"Alrauna.Amuse.Tests.Editor.Build.FirstTests.FinishesFast","state":"Inconclusive"}'
+                'The first test logged private marker alpha'
+                'UnityEngine.Debug:Log (object,UnityEngine.Object)'
+                'Alrauna.Amuse.Tests.Editor.Build.FirstTests:FinishesFast () (in <machine-root>\project\Packages\com.alrauna.amuse\Tests\Editor\Build\FirstTests.cs:20)'
+                '##utp:{"type":"TestStatus","phase":"End","time":1764518402000,"version":2,"processId":321,"name":"Alrauna.Amuse.Tests.Editor.Build.FirstTests.FinishesFast","duration":500,"durationMicroseconds":500000,"message":null,"state":"Success","stackTrace":null,"fileName":"","lineNumber":0}'
+                '##utp:{"type":"TestStatus","phase":"Begin","time":1764518500000,"version":2,"processId":321,"name":"Alrauna.Amuse.Tests.Editor.Build.SecondTests.HangsForever(True,False)","state":"Inconclusive"}'
+                'Start importing <machine-root>\project\Packages\com.alrauna.amuse\Tests\Editor\Fixtures\private marker beta.asset'
+                'NullReferenceException: Object reference not set to an instance of the object private marker gamma'
+                'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                'at Alrauna.Amuse.Editor.Build.AtlasPass.Run () [0x00000] in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AtlasPass.cs:line 12'
+                '##utp:{"type":"TestStatus","phase":"Begin","time":1764518505000,"version":2,"processId":321,"name":"Alrauna.Amuse.Tests.Editor.Build.ThirdT'
+            )
+            $hangTail = @{ Lines = $hangTailLines; SizeBytes = 1320702464; WholeLog = $false; ReadError = '' }
+        }
+
+        It 'TestEventsReadTheBeginAndTheEndLinesAndIgnoreAllOtherLines' {
+            $events = @(Get-TestEvents $hangTailLines)
+            $events | Should -HaveCount 3
+            ($events.Phase -join ',') | Should -Be 'Begin,End,Begin'
+            $events[1].Name | Should -Be 'Alrauna.Amuse.Tests.Editor.Build.FirstTests.FinishesFast'
+            $events[1].TimeMs | Should -Be 1764518402000
+            $events[2].Name | Should -Be 'Alrauna.Amuse.Tests.Editor.Build.SecondTests.HangsForever(True,False)'
+            $events[2].TimeMs | Should -Be 1764518500000
+        }
+
+        It 'TheReportNamesTheLastTestThatStartedAndDidNotEnd' {
+            $report = New-HangReport $hangTail 75 $true $runStartedUtc
+            $report[0] | Should -Be '- runtests: TIMEOUT. The Editor did not exit in 75 minutes.'
+            $report | Should -Contain '  - Editor process gone after the kill: yes'
+            $report | Should -Contain '  - Editor log: 1259 MB. The report read the last 15 lines.'
+            $report | Should -Contain '  - last test start: Alrauna.Amuse.Tests.Editor.Build.SecondTests.HangsForever(True,False) (minute 1 of the run)'
+            $report | Should -Contain '  - last test end: Alrauna.Amuse.Tests.Editor.Build.FirstTests.FinishesFast'
+            $report | Should -Contain '  - tests that started and did not end: 1'
+            $report | Should -Contain '    - open: Alrauna.Amuse.Tests.Editor.Build.SecondTests.HangsForever(True,False)'
+        }
+
+        It 'TheReportPrintsSafeLinesOnly' {
+            $report = New-HangReport $hangTail 75 $true $runStartedUtc
+            $report | Should -Contain '      frame: Alrauna.Amuse.Tests.Editor.Build.FirstTests:FinishesFast () in Packages/com.alrauna.amuse/Tests/Editor/Build/FirstTests.cs:20'
+            $report | Should -Contain '      exception: NullReferenceException'
+            $report | Should -Contain '      frame: Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () in Packages/com.alrauna.amuse/Editor/Build/AlphaSeparationApply.cs:77'
+            $report | Should -Contain '      frame: at Alrauna.Amuse.Editor.Build.AtlasPass.Run () [0x00000] in Packages/com.alrauna.amuse/Editor/Build/AtlasPass.cs:line 12'
+            $report | Should -Contain '  - log lines read: 15, printed as safe lines: 4, not printed: 11'
+            # No raw log line, no machine path and no message text prints.
+            $text = $report -join "`n"
+            $text | Should -Not -Match 'marker|machine-root|Start importing|Object reference|UnityEngine|##utp|processId|Refresh completed|ThirdT'
+            $text | Should -Not -Match '::'
+        }
+
+        It 'TheReportSaysWhenTheReadLinesHoldNoTestStartLine' {
+            # A log without one test start line must not make the report
+            # invent a test. The two safe facts still print.
+            $tail = @{
+                Lines = @(
+                    'Refresh completed in 0.01 seconds'
+                    'Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () (in <machine-root>\project\Packages\com.alrauna.amuse\Editor\Build\AlphaSeparationApply.cs:77)'
+                )
+                SizeBytes = 4096
+                WholeLog = $true
+                ReadError = ''
+            }
+            $report = New-HangReport $tail 55 $false $runStartedUtc
+            $report | Should -Contain '  - Editor process gone after the kill: no'
+            $report | Should -Contain '  - Editor log: 0 MB, 2 lines. The whole log was read.'
+            $report | Should -Contain '  - the read lines hold no test start line'
+            $report | Should -Contain '      frame: Alrauna.Amuse.Editor.Build.AlphaSeparationApply:Apply () in Packages/com.alrauna.amuse/Editor/Build/AlphaSeparationApply.cs:77'
+            @($report | Where-Object { $_ -like '*open:*' -or $_ -like '*last test*' }) | Should -HaveCount 0
+        }
+
+        It 'TheReportNamesAReadErrorAndStillPrintsTheFacts' {
+            $tail = @{ Lines = @(); SizeBytes = 0; WholeLog = $true; ReadError = 'IOException' }
+            $report = New-HangReport $tail 75 $true $runStartedUtc
+            $report[0] | Should -Be '- runtests: TIMEOUT. The Editor did not exit in 75 minutes.'
+            $report | Should -Contain '  - Editor log: not readable. IOException'
+            @($report | Where-Object { $_ -like '*last test*' -or $_ -like '*log lines read*' }) | Should -HaveCount 0
+        }
+
+        It 'TheArgumentsOfAnOpenTestAreRedacted' {
+            $lines = @(
+                '##utp:{"type":"TestStatus","phase":"Begin","time":1764518401000,"version":2,"processId":321,"name":"Alrauna.Amuse.Tests.Editor.Build.ParameterTests.Runs(user@example.com, zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz)","state":"Inconclusive"}'
+            )
+            $report = New-HangReport @{ Lines = $lines; SizeBytes = 300; WholeLog = $true; ReadError = '' } 75 $true $runStartedUtc
+            $report | Should -Contain '    - open: Alrauna.Amuse.Tests.Editor.Build.ParameterTests.Runs(<email>, <token>)'
+            ($report -join "`n") | Should -Not -Match 'example\.com|zzzzzz'
+        }
+
+        It 'TheLogTailHoldsTheLastLinesOnly' {
+            $logPath = Write-FixtureFile 'tail.log' (1..10 | ForEach-Object { "line $_" })
+            $tail = Get-LogTail $logPath 4
+            $tail.Lines | Should -HaveCount 4
+            $tail.Lines[0] | Should -Be 'line 7'
+            $tail.Lines[3] | Should -Be 'line 10'
+            $tail.WholeLog | Should -BeFalse
+            $tail.SizeBytes | Should -Be (Get-Item -LiteralPath $logPath).Length
+            $tail.ReadError | Should -Be ''
+            $whole = Get-LogTail $logPath 50
+            $whole.Lines | Should -HaveCount 10
+            $whole.WholeLog | Should -BeTrue
+        }
+
+        It 'AMissingLogIsAReadErrorAndNotAThrow' {
+            $tail = Get-LogTail (Join-Path $tempDir 'no-such-tail.log') 4
+            @($tail.Lines).Count | Should -Be 0
+            $tail.ReadError | Should -Be 'The log is missing.'
+        }
+
+        It 'ATimeoutPrintsTheReportAndFailsWithANamedError' {
+            $logPath = Write-FixtureFile 'hang.log' $hangTailLines
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            { Complete-TimedOutRun $logPath 75 $true $runStartedUtc } |
+                Should -Throw 'The Unity Editor did not exit within 75 minutes. The test run timed out.'
+            $printed[0] | Should -Be '- runtests: TIMEOUT. The Editor did not exit in 75 minutes.'
+            $printed | Should -Contain '    - open: Alrauna.Amuse.Tests.Editor.Build.SecondTests.HangsForever(True,False)'
+            (($printed -join "`n") -notmatch 'marker') | Should -BeTrue
+        }
+
+        It 'ATimeoutFailsWithTheNamedErrorAlsoWhenTheLogIsMissing' {
+            Mock Say { }
+            { Complete-TimedOutRun (Join-Path $tempDir 'no-such-hang.log') 75 $false $runStartedUtc } |
+                Should -Throw '*did not exit within 75 minutes*'
+        }
+    }
+
     Context 'Opt-in gate variables' {
         BeforeAll {
             # The four gate names of the repo, so a test can strip them
@@ -439,6 +845,75 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         It 'TheResearchStepsSetNoGate' {
             Get-RunTestsLine $releaseWorkflow 'Alrauna\.Amuse\.Research\.Tests\.Editor' | Should -Not -Match '-OptIn'
             Get-RunTestsLine $canaryWorkflow 'Alrauna\.Amuse\.Research\.Tests\.Editor' | Should -Not -Match '-OptIn'
+        }
+    }
+
+    Context 'Workflow time limits' {
+        BeforeAll {
+            # The product assembly held 4828 tests on 2026-11-30. A local
+            # batch run with the CI arguments took 130 to 150 minutes of test
+            # time. The canary of 2026-11-30 was killed at the earlier limit
+            # of 75 minutes. A silent return to a limit that is too short
+            # must turn these tests red. The tests cut the step blocks out of
+            # the workflow text.
+            $releaseLimitsText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../.github/workflows/release.yml') -Raw
+            $canaryLimitsText = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../../.github/workflows/canary.yml') -Raw
+
+            # Returns the text of one step, from its name up to the next
+            # step. Zero or two steps are a defect.
+            function Get-StepBlock([string]$workflowText, [string]$stepName) {
+                $blocks = @([regex]::Split($workflowText, '(?m)^      - name: ') | Where-Object { $_.StartsWith($stepName) })
+                if ($blocks.Count -ne 1) {
+                    throw "Expected one step '$stepName', found $($blocks.Count)."
+                }
+                return $blocks[0]
+            }
+
+            # Returns the limit of the step in minutes.
+            function Get-StepLimit([string]$stepBlock) {
+                return [int][regex]::Match($stepBlock, '(?m)^\s+timeout-minutes: (\d+)\s*$').Groups[1].Value
+            }
+
+            # Returns the minutes that the step gives the Editor.
+            function Get-EditorTimeout([string]$stepBlock) {
+                return [int][regex]::Match($stepBlock, '-TimeoutMinutes (\d+)').Groups[1].Value
+            }
+
+            # Returns the limit of the licensed job in minutes.
+            function Get-JobLimit([string]$workflowText) {
+                return [int][regex]::Match($workflowText, '(?m)^    timeout-minutes: (\d+)\s*$').Groups[1].Value
+            }
+        }
+
+        It 'TheCanaryProductStepHasRoomForTheSuite' {
+            $step = Get-StepBlock $canaryLimitsText 'Run the product tests'
+            Get-EditorTimeout $step | Should -Be 210
+            Get-StepLimit $step | Should -Be 225
+            Get-JobLimit $canaryLimitsText | Should -Be 360
+        }
+
+        It 'TheReleaseProductStepHasRoomForTheSuite' {
+            $step = Get-StepBlock $releaseLimitsText 'Run the product tests'
+            Get-EditorTimeout $step | Should -Be 210
+            Get-StepLimit $step | Should -Be 225
+            Get-JobLimit $releaseLimitsText | Should -Be 360
+        }
+
+        It 'TheProductStepLimitStaysAboveTheEditorTimeout' {
+            # A step limit at or below the Editor timeout kills the script
+            # before it can print the hang report.
+            foreach ($workflowText in $canaryLimitsText, $releaseLimitsText) {
+                $step = Get-StepBlock $workflowText 'Run the product tests'
+                Get-StepLimit $step | Should -BeGreaterThan (Get-EditorTimeout $step)
+            }
+        }
+
+        It 'TheResearchStepsKeepTheirLimits' {
+            foreach ($workflowText in $canaryLimitsText, $releaseLimitsText) {
+                $step = Get-StepBlock $workflowText 'Run the research tests'
+                Get-EditorTimeout $step | Should -Be 55
+                Get-StepLimit $step | Should -Be 60
+            }
         }
     }
 }

@@ -42,7 +42,9 @@ jobs:
     needs: config
     if: needs.config.outputs.config_package == 'true'
     runs-on: windows-2022
-    timeout-minutes: 300
+    # 360 is the maximum of a hosted runner. The product step alone can take
+    # 225 minutes of it.
+    timeout-minutes: 360
     environment: unity-main
     permissions:
       contents: read
@@ -108,10 +110,16 @@ jobs:
       # set. AMUSE_REAL_THRY_LOCK, AMUSE_DAO_INTEGRATION, and
       # AMUSE_PRODUCTION_ORDER_DISPATCH stay canary only. The research
       # assembly holds no gated test, so its step passes no -OptIn.
+      #
+      # The product assembly held 4828 tests on 2026-11-30. A local batch run
+      # with the CI arguments took 130 to 150 minutes of test time on a
+      # 12-core development machine, on the locked vendor set and on the
+      # canary vendor set. The earlier limit of 55 minutes did not fit that
+      # run. The step limit leaves room for the hang report after a timeout.
       - name: Run the product tests
-        timeout-minutes: 60
+        timeout-minutes: 225
         shell: pwsh
-        run: ${{ runner.temp }}/admin-scripts/run-tests.ps1 -AsLowUser -Assembly Alrauna.Amuse.Tests.Editor -OptIn AMUSE_REAL_LAC_PASS -TimeoutMinutes 55
+        run: ${{ runner.temp }}/admin-scripts/run-tests.ps1 -AsLowUser -Assembly Alrauna.Amuse.Tests.Editor -OptIn AMUSE_REAL_LAC_PASS -TimeoutMinutes 210
 
       - name: Run the research tests
         timeout-minutes: 60

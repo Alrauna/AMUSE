@@ -151,20 +151,27 @@ function Assert-SkipsAreKnown($result, [string[]]$optIn) {
     }
 }
 
-# Builds the printed line for one failed test. The name comes from our own
-# source, so it prints whole and the reader can see which test failed. The
+# Protects one test name before it prints. The name comes from our own
+# source, so it prints whole and the reader can see which test it is. The
 # long token rule is off for it, but the serial, email, GUID and hex shapes
 # still run, and a double colon still can not act as a workflow command. A
 # parameterized test carries its argument values in the name. Those values
 # can come from vendor data or the environment, so the part from the first
-# opening bracket passes through Redact in full.
-function Format-FailedTestLine([string]$fullName) {
+# opening bracket passes through Redact in full. Pure helper, so the tests
+# can check every shape without an Editor.
+function Protect-TestName([string]$fullName) {
     $name = $fullName.Replace('::', ': :')
     $argumentStart = $name.IndexOf('(')
     if ($argumentStart -ge 0) {
         $name = $name.Substring(0, $argumentStart) + (Redact $name.Substring($argumentStart))
     }
-    return Redact "  - FAILED $name" -AllowLongTokens
+    return Redact $name -AllowLongTokens
+}
+
+# Builds the printed line for one failed test. The name goes through
+# Protect-TestName.
+function Format-FailedTestLine([string]$fullName) {
+    return "  - FAILED $(Protect-TestName $fullName)"
 }
 
 # Builds the printed line for the message of one failed test. The text is cut
@@ -199,6 +206,70 @@ function Format-FailedStackTrace([string]$stackTrace, [int]$maxFrames = 8) {
     return @($frames)
 }
 
+# Turns one Editor log line into a line that is safe to print, or into an
+# empty string when the line is not safe. The rules are the rules of
+# Select-SafeLogLines. This function sends one line through them. Pure
+# helper, so the tests can check every line without an Editor.
+function ConvertTo-SafeLogLine([string]$line) {
+    $safe = Select-SafeLogLines @($line)
+    if (@($safe.Lines).Count -lt 1) { return '' }
+    return @($safe.Lines)[0]
+}
+
+# Reduces the lines of a log tail to the safe lines that print. The Editor
+# log holds machine paths, user names, host names and text from tests and
+# vendors. So a line prints only when the whole line has one of two shapes:
+# - A stack frame into the AMUSE packages. The line is a method call, then
+#   " in " or "(in ", then a path into Packages/com.alrauna.amuse or into
+#   Packages/com.alrauna.amuse.research, then a line number. Only the method
+#   and the package path print. The method is one ASCII name without a
+#   space, so a message with words can not pass as a frame. This holds also
+#   when the message holds a package path.
+# - The first line of an exception, such as "NullReferenceException: ...".
+#   Only the type name prints.
+# Each distinct safe line prints once, with the number of its occurrences.
+# So a line that repeats in a loop does not fill the report. At most
+# MaxLines distinct safe lines print, and they are the latest ones. The
+# other lines are counted only. The printed lines pass through Redact
+# without the long token rule, like a frame of a failed test. Returns the
+# printed lines, the number of lines that were read, and the number of safe
+# lines in them. The loop uses the -match operator, no string method, no
+# function call and no Redact. One string method call costs about 50 times
+# more than one -match on pwsh 7.7, a log tail has many lines, and Redact
+# runs only on the lines that print. Pure helper, so the tests can check
+# every line without an Editor.
+function Select-SafeLogLines([string[]]$lines, [int]$maxLines = 12) {
+    # The method part holds the characters of a C# name and of a name that
+    # the compiler makes: dots, colons, backticks, angle brackets and plus
+    # signs. The file part is a C# file inside one AMUSE package with a line
+    # number.
+    $framePattern = '^\s*(?<method>(?:at\s+)?[A-Za-z_][A-Za-z0-9_.:`<>+]*\s*\([^()]*\)(?:\s*\[0x[0-9a-fA-F]+\])?)\s*[\( ]in\s+(?:.*[/\\])?(?<file>Packages[/\\]com\.alrauna\.amuse(?:\.research)?[/\\][A-Za-z0-9_./\\ +-]+?\.cs:(?:line )?\d+)\)?\s*$'
+    $exceptionPattern = '^\s*(?<type>[A-Z][A-Za-z0-9_]*Exception)\s*:'
+    # Ordinal tables, because two frames that differ only in case are two
+    # frames.
+    $counts = [hashtable]::new([StringComparer]::Ordinal)
+    $lastSeen = [hashtable]::new([StringComparer]::Ordinal)
+    $read = 0
+    $safe = 0
+    foreach ($line in $lines) {
+        $read++
+        if ($line -match $framePattern) { $text = "      frame: $($Matches.method) in $($Matches.file)" }
+        elseif ($line -match $exceptionPattern) { $text = "      exception: $($Matches.type)" }
+        else { continue }
+        $safe++
+        $counts[$text] = 1 + [int]$counts[$text]
+        $lastSeen[$text] = $read
+    }
+    $latest = @($lastSeen.Keys | Sort-Object { $lastSeen[$_] } | Select-Object -Last $maxLines)
+    $printed = @(foreach ($raw in $latest) {
+        # The backslashes of the path become slashes, like in a frame of a
+        # failed test.
+        $text = Redact ($raw -replace '\\', '/') -AllowLongTokens
+        if ($counts[$raw] -gt 1) { "$text ($($counts[$raw]) times)" } else { $text }
+    })
+    return @{ Lines = $printed; Read = $read; Safe = $safe }
+}
+
 # Fails closed on a run that proves nothing. Zero tests, an assembly whose
 # leaf name is not in the result file, any failed test, any inconclusive
 # test, zero passed tests, or a non-zero Editor exit code stops the run.
@@ -217,17 +288,57 @@ function Assert-TestRun($result, [string]$assembly, [int]$unityExit) {
 # benign kind holds none of the shader or compile shapes, so it never counts
 # there. The function throws when the log is missing, because a run without
 # a log proves nothing.
+#
+# The function reads the log in one streaming pass. Get-Content hands out the
+# lines in blocks, and one loop counts every shape. The log is never loaded
+# whole. The earlier code loaded the whole log and then ran three more passes
+# over it. That cost about 30 microseconds per line, so a finished product
+# run paid 5 to 10 minutes for its counts. The reader stays Get-Content, so
+# the encodings, the line ends, the file sharing and the error cases are the
+# same as before. The loop is the pipeline and not a foreach statement over
+# the output, because such a statement collects the whole output first. The
+# loop uses the -match operator and no string method, because one string
+# method call costs about 50 times more on pwsh 7.7.
 function Get-LogFacts([string]$logPath) {
     if (-not (Test-Path -LiteralPath $logPath)) { throw 'The Unity log is missing.' }
-    $lines = @(Get-Content -LiteralPath $logPath)
-    $shader = @($lines | Where-Object { $_ -match 'Shader error in' })
-    $compile = @($lines | Where-Object { $_ -match 'error CS\d+|Scripts have compiler errors|Compilation failed' })
-    $licensing = @($lines | Where-Object { $_ -match 'icens' })
-    return @{
-        Shader = $shader.Count
-        Compile = $compile.Count
-        Licensing = $licensing.Count
+    $shader = 0
+    $compile = 0
+    $licensing = 0
+    Get-Content -LiteralPath $logPath -ReadCount 10000 | ForEach-Object {
+        foreach ($line in $_) {
+            if ($line -match 'Shader error in') { $shader++ }
+            if ($line -match 'error CS\d+|Scripts have compiler errors|Compilation failed') { $compile++ }
+            if ($line -match 'icens') { $licensing++ }
+        }
     }
+    return @{
+        Shader = $shader
+        Compile = $compile
+        Licensing = $licensing
+    }
+}
+
+# Reads the last lines of one Unity log without reading the whole file. A
+# pass over the whole log, as Get-LogFacts makes it, grows with the log, and
+# the log of a hang is large. So a timed-out run reads only this tail. The
+# time of the read grows with LineCount and not with the log.
+# Returns the lines, the size of the log in bytes, a flag that is true when
+# the log is shorter than the window, and a ReadError text. A missing log or
+# a log that can not be opened gives no lines and a ReadError text. The
+# function does not throw then, because the run failed already.
+function Get-LogTail([string]$logPath, [int]$lineCount) {
+    if (-not (Test-Path -LiteralPath $logPath)) {
+        return @{ Lines = @(); SizeBytes = 0; WholeLog = $true; ReadError = 'The log is missing.' }
+    }
+    try {
+        $size = (Get-Item -LiteralPath $logPath).Length
+        $lines = @(Get-Content -LiteralPath $logPath -Tail $lineCount -ErrorAction Stop)
+    }
+    catch [IO.IOException], [UnauthorizedAccessException] {
+        # Only the type of the error prints. Its message holds the path.
+        return @{ Lines = @(); SizeBytes = 0; WholeLog = $true; ReadError = $_.Exception.GetType().Name }
+    }
+    return @{ Lines = $lines; SizeBytes = $size; WholeLog = ($lines.Count -lt $lineCount); ReadError = '' }
 }
 
 # Prints the counters, the failed test names, the messages and the stack
@@ -267,6 +378,102 @@ function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$unityExit, 
         Assert-SkipsAreKnown $result $optIn
     }
     if ($logFacts.Shader -gt 0 -or $logFacts.Compile -gt 0) { throw 'The log holds shader or compile errors.' }
+}
+
+# Reads the test start and the test end events out of Editor log lines. The
+# Unity Test Framework writes one line per event when the Editor command
+# line holds -automated and -runTests. The line is "##utp:" and then a JSON
+# object. A test start has the phase Begin. A test end has the phase End.
+# NUnit reports the start of a test case before its set-up, its method and
+# its tear-down, and its end after them. The name is the full name of the
+# test, the same name that the result file holds. Every other line is
+# ignored. A line that is not complete JSON is ignored too, because a kill
+# can cut the last line. Returns one object per event in the order of the
+# log, with Phase, Name and TimeMs. TimeMs is the time of the event in
+# milliseconds since the epoch, or 0 when the line holds no time. Pure
+# helper, so the tests can check every event without an Editor.
+function Get-TestEvents([string[]]$lines) {
+    $events = [System.Collections.Generic.List[object]]::new()
+    foreach ($line in $lines) {
+        if ($line -notmatch '^##utp:\{.*\}\s*$') { continue }
+        try {
+            $message = ConvertFrom-Json -InputObject $line.Trim().Substring(6) -AsHashtable -ErrorAction Stop
+        }
+        catch [ArgumentException] { continue }
+        if ($message['type'] -ne 'TestStatus') { continue }
+        $phase = [string]$message['phase']
+        if ($phase -ne 'Begin' -and $phase -ne 'End') { continue }
+        $time = 0L
+        if ($message['time']) { $time = [long]$message['time'] }
+        $events.Add([pscustomobject]@{ Phase = $phase; Name = [string]$message['name']; TimeMs = $time })
+    }
+    return $events.ToArray()
+}
+
+# Builds the lines of the hang report of a timed-out run. The report names
+# the last test that started and did not end, when the read lines hold its
+# start line. The report also names the last test that ended. So a hang
+# between two tests, for example in the set-up of a fixture, still shows
+# its place. The names go through Protect-TestName. The log tail prints only
+# through Select-SafeLogLines. The other lines are counted only. The
+# function prints nothing. Pure helper, so the tests can check every line
+# without an Editor.
+function New-HangReport($tail, [int]$timeoutMinutes, [bool]$stopped, [DateTime]$runStartedUtc) {
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("- runtests: TIMEOUT. The Editor did not exit in $timeoutMinutes minutes.")
+    $lines.Add("  - Editor process gone after the kill: $(if ($stopped) { 'yes' } else { 'no' })")
+    if ($tail.ReadError) {
+        $lines.Add("  - Editor log: not readable. $(Redact $tail.ReadError)")
+        return $lines.ToArray()
+    }
+    $read = @($tail.Lines)
+    $sizeMb = [long][Math]::Floor($tail.SizeBytes / 1MB)
+    if ($tail.WholeLog) { $lines.Add("  - Editor log: $sizeMb MB, $($read.Count) lines. The whole log was read.") }
+    else { $lines.Add("  - Editor log: $sizeMb MB. The report read the last $($read.Count) lines.") }
+    $open = [System.Collections.Generic.List[string]]::new()
+    $lastStart = $null
+    $lastStartTime = 0L
+    $lastEnd = $null
+    foreach ($event in @(Get-TestEvents $read)) {
+        if ($event.Phase -eq 'Begin') {
+            $open.Add($event.Name)
+            $lastStart = $event.Name
+            $lastStartTime = $event.TimeMs
+        }
+        else {
+            $null = $open.Remove($event.Name)
+            $lastEnd = $event.Name
+        }
+    }
+    if ($null -eq $lastStart) {
+        $lines.Add('  - the read lines hold no test start line')
+    }
+    else {
+        $minute = ''
+        if ($lastStartTime -gt 0) {
+            $startedMs = [DateTimeOffset]::new($runStartedUtc).ToUnixTimeMilliseconds()
+            $minutes = [int][Math]::Max(0, [Math]::Floor(($lastStartTime - $startedMs) / 60000))
+            $minute = " (minute $minutes of the run)"
+        }
+        $lines.Add("  - last test start: $(Protect-TestName $lastStart)$minute")
+        if ($null -ne $lastEnd) { $lines.Add("  - last test end: $(Protect-TestName $lastEnd)") }
+        $lines.Add("  - tests that started and did not end: $($open.Count)")
+        foreach ($name in $open) { $lines.Add("    - open: $(Protect-TestName $name)") }
+    }
+    $safe = Select-SafeLogLines $read
+    foreach ($text in $safe.Lines) { $lines.Add($text) }
+    $lines.Add("  - log lines read: $($safe.Read), printed as safe lines: $(@($safe.Lines).Count), not printed: $($safe.Read - $safe.Safe)")
+    return $lines.ToArray()
+}
+
+# Prints the hang report of a timed-out run and then fails with a named
+# error. The function always throws. So no code after it runs, and the
+# whole-log read of Get-LogFacts never runs on the log of a hang. The report
+# reads only the last TailLines lines of the log.
+function Complete-TimedOutRun([string]$logPath, [int]$timeoutMinutes, [bool]$stopped, [DateTime]$runStartedUtc, [int]$tailLines = 200000) {
+    $tail = Get-LogTail $logPath $tailLines
+    foreach ($line in (New-HangReport $tail $timeoutMinutes $stopped $runStartedUtc)) { Say $line }
+    throw "The Unity Editor did not exit within $timeoutMinutes minutes. The test run timed out."
 }
 
 # Says whether an error is a short network fault that can pass on its own.
