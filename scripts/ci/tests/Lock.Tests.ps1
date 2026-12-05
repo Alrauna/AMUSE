@@ -33,6 +33,7 @@ Describe 'Lock check' {
         $hashOne = 'aa11bb22cc33dd44ee55ff6600112233445566778899aabbccddeeff00112233'
         $baseLock = [ordered]@{
             unity = [ordered]@{ version = '2022.3.22f1'; installerSha256 = 'e42d3637666483009c16fee551ca083ba17f4f1b36055c4ca62c552f124dfb01'; signerSubject = 'CN=Unity Technologies SF' }
+            cli = [ordered]@{ version = '1.3.0'; sha256 = '30842a29752a182fc618106bf376385659cb1b64b1fc295da4a2ca047df0d107'; signerSubject = 'CN=Unity Technologies SF' }
             licensingClientSubject = 'CN=Unity Technologies SF'
             packages = [ordered]@{
                 'test.pkg.one' = [ordered]@{ version = '1.0.0'; sha256 = $hashOne }
@@ -149,6 +150,32 @@ Describe 'Lock check' {
             $differences = @(Invoke-Check $baseLock $baseManifest $baseSources -UnityVersion '2022.3.30f1')
             $differences | Should -HaveCount 1
             $differences[0] | Should -Match '2022\.3\.30f1'
+        }
+    }
+
+    Context 'Unity CLI' {
+        It 'MissingCliBlockIsReported' {
+            $lock = Copy-Lock $baseLock
+            $lock.PSObject.Properties.Remove('cli')
+            $differences = @(Invoke-Check $lock $baseManifest $baseSources)
+            $differences | Should -HaveCount 1
+            $differences[0] | Should -Match 'cli'
+        }
+
+        It 'CliHashThatIsNotSixtyFourLowerHexIsReported' {
+            $lock = Copy-Lock $baseLock
+            $lock.cli.sha256 = ('A' * 64)
+            $differences = @(Invoke-Check $lock $baseManifest $baseSources)
+            $differences | Should -HaveCount 1
+            $differences[0] | Should -Match 'cli\.sha256'
+        }
+
+        It 'EmptyCliSignerSubjectIsReported' {
+            $lock = Copy-Lock $baseLock
+            $lock.cli.signerSubject = ''
+            $differences = @(Invoke-Check $lock $baseManifest $baseSources)
+            $differences | Should -HaveCount 1
+            $differences[0] | Should -Match 'cli\.signerSubject'
         }
     }
 }

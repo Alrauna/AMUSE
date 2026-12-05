@@ -13,9 +13,13 @@
 # therefore stores the installer signer subject for both subject values, and
 # the maintainer confirms the client subject after an Editor install.
 #
+# The cli block pins the Unity CLI binary that runs the tests. -CliVersion
+# names its version. The default is the cli version of the committed lock.
+#
 # Run it directly. Dot-sourcing it runs nothing and gives no run behavior.
 param(
-    [string]$Out
+    [string]$Out,
+    [string]$CliVersion = ''
 )
 
 Set-StrictMode -Version Latest
@@ -59,6 +63,37 @@ function New-UnityLock {
     return [ordered]@{
         version = $version
         installerSha256 = $actualSha256
+        signerSubject = $signature.SignerCertificate.Subject
+    }
+}
+
+# Builds the cli part. Reads the vendor manifest of one CLI version, takes
+# the Windows x64 binary, checks the downloaded SHA-256 against the
+# manifest, and reads the signer subject.
+function New-CliLock([string]$version) {
+    $base = "https://public-cdn.cloud.unity3d.com/hub/prod/cli/$version"
+    $manifest = Invoke-RestMethod -Uri "$base/latest.json"
+    if ([string]$manifest.version -ne $version) {
+        throw "The CLI manifest names version $($manifest.version), not $version."
+    }
+    $binary = $manifest.binaries.'win32-x64'
+    if (-not $binary) { throw 'The CLI manifest has no win32-x64 binary.' }
+    $file = Join-Path $work 'unity-windows-x64.exe'
+    Invoke-WebRequest -Uri "$base/$($binary.filename)" -OutFile $file
+    $actualSha256 = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+    $signature = Get-AuthenticodeSignature -FilePath $file
+    Remove-Item -Force $file
+
+    Say "unity cli $version"
+    Say "- sha256 equals the manifest value: $($actualSha256 -eq ([string]$binary.sha256).ToLowerInvariant())"
+    Say "- observed cli sha256: $actualSha256"
+    Say "- Authenticode status: $($signature.Status)"
+    Say "- cli signer subject: $($signature.SignerCertificate.Subject)"
+    if ($actualSha256 -ne ([string]$binary.sha256).ToLowerInvariant()) { throw 'CLI sha256 mismatch.' }
+    if ($signature.Status -ne 'Valid') { throw 'The CLI signature is not valid.' }
+    return [ordered]@{
+        version = $version
+        sha256 = $actualSha256
         signerSubject = $signature.SignerCertificate.Subject
     }
 }
@@ -154,6 +189,14 @@ function Show-LockDiff($newLock, $committedLock) {
     if ([string]$newLock.licensingClientSubject -ne [string]$committedLock.licensingClientSubject) {
         $changes += 'licensingClientSubject changed'
     }
+    $oldCli = $null
+    if ($committedLock.PSObject.Properties['cli']) { $oldCli = $committedLock.cli }
+    foreach ($field in @('version', 'sha256', 'signerSubject')) {
+        $oldValue = if ($oldCli) { [string](Get-MapValue $oldCli $field) } else { '' }
+        if ([string](Get-MapValue $newLock.cli $field) -ne $oldValue) {
+            $changes += "cli.$field changed"
+        }
+    }
     $newNames = @(Get-MapNames $newLock.packages)
     $oldNames = @(Get-MapNames $committedLock.packages)
     foreach ($name in $newNames) {
@@ -192,19 +235,26 @@ if ($MyInvocation.InvocationName -ne '.') {
     New-Item -ItemType Directory -Path $work -Force | Out-Null
 
     try {
-        $unity = New-UnityLock
-        $packages = New-PackageLock
-        $newLock = [ordered]@{
-            unity = $unity
-            licensingClientSubject = $unity.signerSubject
-            packages = $packages
-        }
-
         $committedPath = Join-Path $PSScriptRoot 'lock.json'
         $committedLock = $null
         if (Test-Path $committedPath) {
             $committedLock = Get-Content -Path $committedPath -Raw | ConvertFrom-Json
         }
+        if (-not $CliVersion -and $committedLock -and $committedLock.PSObject.Properties['cli']) {
+            $CliVersion = [string]$committedLock.cli.version
+        }
+        if (-not $CliVersion) { throw 'No Unity CLI version is known. Pass -CliVersion.' }
+
+        $unity = New-UnityLock
+        $cli = New-CliLock $CliVersion
+        $packages = New-PackageLock
+        $newLock = [ordered]@{
+            unity = $unity
+            cli = $cli
+            licensingClientSubject = $unity.signerSubject
+            packages = $packages
+        }
+
         Show-LockDiff $newLock $committedLock
 
         if ($Out) {

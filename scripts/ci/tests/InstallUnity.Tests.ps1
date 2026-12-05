@@ -9,7 +9,8 @@ Describe 'Unity install' {
         # The tests below must fail when a function is missing. They must not
         # pass because a throw test silently swallowed the error.
         foreach ($name in 'Select-UnityDownload', 'Get-UnityDownload', 'Assert-UnityInstaller',
-            'Invoke-UnityInstaller', 'Install-Unity') {
+            'Invoke-UnityInstaller', 'Install-Unity', 'Assert-UnityCliUrl', 'Assert-UnityCliBinary',
+            'Install-UnityCli') {
             Get-Command $name -ErrorAction Stop | Out-Null
         }
 
@@ -22,10 +23,21 @@ Describe 'Unity install' {
         $fileSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $installerPath).Hash.ToLowerInvariant()
         $fileMd5 = (Get-FileHash -Algorithm MD5 -LiteralPath $installerPath).Hash.ToLowerInvariant()
 
+        # A second real file stands in for the CLI binary. The install tests
+        # overwrite the installer file, so the CLI checks need their own file.
+        $cliBinaryPath = Join-Path $tempDir 'cli-fixture.exe'
+        Set-Content -LiteralPath $cliBinaryPath -Value 'cli bytes for the gate tests'
+        $cliSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $cliBinaryPath).Hash.ToLowerInvariant()
+
         $lockFixture = @{
             unity = @{
                 version = '2022.3.22f1'
                 installerSha256 = $fileSha256
+                signerSubject = 'CN=Unity Technologies SF, O=Unity Technologies SF'
+            }
+            cli = @{
+                version = '1.3.0'
+                sha256 = $cliSha256
                 signerSubject = 'CN=Unity Technologies SF, O=Unity Technologies SF'
             }
         }
@@ -216,5 +228,68 @@ Describe 'Unity install' {
         $targetDir = Join-Path $tempDir 'target-fail'
         { Install-Unity -Lock $lockFixture -TargetDir $targetDir -WorkDir $tempDir } |
             Should -Throw '*exited with code 1*'
+    }
+
+    It 'CliWrongSha256Throws' {
+        $badLock = @{ cli = @{
+            version = '1.3.0'
+            sha256 = ('f' * 64)
+            signerSubject = $lockFixture.cli.signerSubject
+        } }
+        { Assert-UnityCliBinary -Path $cliBinaryPath -Lock $badLock } |
+            Should -Throw '*SHA-256*'
+    }
+
+    It 'CliInvalidSignatureThrows' {
+        Mock Get-AuthenticodeSignature {
+            New-Signature 'HashMismatch' 'CN=Unity Technologies SF, O=Unity Technologies SF'
+        }
+        { Assert-UnityCliBinary -Path $cliBinaryPath -Lock $lockFixture } |
+            Should -Throw '*not valid*'
+    }
+
+    It 'CliSubstringOfSubjectIsNotEnough' {
+        $shortLock = @{ cli = @{
+            version = '1.3.0'
+            sha256 = $cliSha256
+            signerSubject = 'CN=Unity Technologies SF'
+        } }
+        { Assert-UnityCliBinary -Path $cliBinaryPath -Lock $shortLock } |
+            Should -Throw '*signer subject*'
+    }
+
+    It 'CliValidBinaryPasses' {
+        { Assert-UnityCliBinary -Path $cliBinaryPath -Lock $lockFixture } | Should -Not -Throw
+    }
+
+    It 'CliForeignHostUrlThrows' {
+        { Assert-UnityCliUrl 'https://malicious.example.net/hub/prod/cli/1.3.0/unity-windows-x64.exe' } |
+            Should -Throw '*host*'
+    }
+
+    It 'CliInstallDownloadsTheLockedVersionAndPlacesItInTheEditorFolder' {
+        Mock Invoke-WebRequest {
+            param($Uri, $OutFile)
+            Set-Content -LiteralPath $OutFile -Value 'downloaded cli bytes'
+        }
+        Mock Assert-UnityCliBinary { }
+        $targetDir = Join-Path $tempDir 'cli-target'
+        Install-UnityCli -Lock $lockFixture -TargetDir $targetDir -WorkDir $tempDir
+        Test-Path -LiteralPath (Join-Path $targetDir 'cli\unity.exe') | Should -BeTrue
+        Should -Invoke Invoke-WebRequest -Exactly -Times 1 -Scope It -ParameterFilter {
+            [string]$Uri -ceq 'https://public-cdn.cloud.unity3d.com/hub/prod/cli/1.3.0/unity-windows-x64.exe'
+        }
+    }
+
+    It 'CliFailedCheckNeverPlacesTheBinary' {
+        Mock Invoke-WebRequest {
+            param($Uri, $OutFile)
+            Set-Content -LiteralPath $OutFile -Value 'downloaded cli bytes'
+        }
+        Mock Assert-UnityCliBinary { throw 'Unity CLI SHA-256 does not match the lock.' }
+        $targetDir = Join-Path $tempDir 'cli-target-fail'
+        { Install-UnityCli -Lock $lockFixture -TargetDir $targetDir -WorkDir $tempDir } |
+            Should -Throw '*SHA-256*'
+        Test-Path -LiteralPath (Join-Path $targetDir 'cli\unity.exe') | Should -BeFalse
     }
 }

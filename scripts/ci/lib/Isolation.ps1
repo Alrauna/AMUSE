@@ -27,6 +27,7 @@ function Get-RunPaths {
         Work = $work
         UnityHome = $unityHome
         UnityExe = (Join-Path $unityHome 'Editor\Unity.exe')
+        UnityCli = (Join-Path $unityHome 'cli\unity.exe')
         LicenseDir = $licenseDir
         LicensePath = (Join-Path $licenseDir 'Unity_lic.ulf')
         LowUser = 'amuseci'

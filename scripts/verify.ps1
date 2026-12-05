@@ -22,11 +22,15 @@
 #   check before a push.
 # - -KeepClone: the temporary clone stays for reading afterwards.
 #
+# The tests start through the Unity CLI command unity test. The script finds
+# the CLI on PATH, unless -CliPath names it.
+#
 # Dot-source this file to get Find-LocalUnity. Run it directly to run the
 # gate:
-#   pwsh -NoProfile -File scripts/verify.ps1 [-CheckOnly] [-KeepClone] [-UnityPath <path>]
+#   pwsh -NoProfile -File scripts/verify.ps1 [-CheckOnly] [-KeepClone] [-UnityPath <path>] [-CliPath <path>]
 param(
     [string]$UnityPath = '',
+    [string]$CliPath = '',
     [switch]$CheckOnly,
     [switch]$KeepClone
 )
@@ -114,13 +118,14 @@ if ($MyInvocation.InvocationName -ne '.') {
             return
         }
 
-        # The Editor must be found before anything is downloaded.
+        # The Editor and the CLI must be found before anything is downloaded.
         $unityExe = Find-LocalUnity $lockVersion $UnityPath @()
+        $cliExe = if ($CliPath) { $CliPath } else { (Get-Command unity -ErrorAction Stop).Source }
 
         Invoke-GateStep 3 'install the vendor packages' (Join-Path $cloneCi 'install-packages.ps1') @('-Mode', 'gate', '-ProjectPath', $clonePath)
         # The 4828 product tests took 130 to 150 minutes on 2026-11-30. The run gets the same 210 minutes as the CI workflows.
-        Invoke-GateStep 4 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor', '-TimeoutMinutes', '210')
-        Invoke-GateStep 5 'run the research tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-Assembly', 'Alrauna.Amuse.Research.Tests.Editor')
+        Invoke-GateStep 4 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor', '-TimeoutMinutes', '210')
+        Invoke-GateStep 5 'run the research tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Research.Tests.Editor')
 
         Say 'local gate passed: all 5 steps passed in the temporary clone.'
     }
