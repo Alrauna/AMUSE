@@ -924,70 +924,127 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             RunGroupCase(
                 false, property,
                 (material, textures) =>
-                {
-                    material.SetTexture(property, textures.Companion("single"));
-                    material.SetFloat("_ShadowBorderMapToggle", 1f);
-                    material.SetFloat("_ShadowMaskType", 0f);
-                    // The lighting family starts from the lighting group base:
-                    // the border map toggle, the mask type, and multilayer math.
-                    // Other families keep their own pins.
-                    if (!LightingFamily.Contains(property))
-                    {
-                        material.SetFloat("_ShadowStrength", 1f);
-                        material.SetFloat("_RimStyle", 0f);
-                        material.EnableKeyword("_RIMSTYLE_POIYOMI");
-                        material.SetFloat("_PathPointSampling", 1f);
-                        material.SetFloat("_ColorGradingToggle", 1f);
-                    }
-                    SetMultilayerLighting(material);
-                    switch (keyword)
-                    {
-                        case "POI_MATCAP0": material.SetFloat("_MatcapEnable", 1f); break;
-                        case "_EMISSION":
-                            material.SetFloat("_EnableEmission", 1f);
-                            material.SetFloat("_EmissionStrength", 1f);
-                            material.SetColor("_EmissionColor", Color.white);
-                            break;
-                        case "_GLOSSYREFLECTIONS_OFF":
-                            material.SetFloat("_EnableRimLighting", 1f);
-                            material.SetFloat("_RimStrength", 1f);
-                            material.SetFloat("_RimBrightness", 0.4f);
-                            material.SetFloat("_RimShadowToggle", 1f);
-                            break;
-                        case "COLOR_GRADING_HDR":
-                            material.SetFloat("_MainColorAdjustToggle", 1f);
-                            material.SetFloat("_MainGradationStrength", 0.5f);
-                            material.SetFloat("_MainBrightness", 0.5f);
-                            break;
-                        case "FINALPASS":
-                            material.SetFloat("_DetailEnabled", 1f);
-                            material.SetFloat("_DetailTexIntensity", 1f);
-                            break;
-                        case "POSTPROCESS":
-                            material.SetFloat("_PostProcess", 1f);
-                            material.SetFloat("_PPBrightness", 1.5f);
-                            // The mask texture keyword is on when the texture
-                            // is assigned, as the drawer sets it.
-                            material.EnableKeyword("PROP_PPMASK");
-                            break;
-                        case "POI_VORONOI":
-                            SetVoronoi(material);
-                            break;
-                        case "POI_BACKFACE":
-                            material.SetFloat("_BackFaceEnabled", 1f);
-                            // The back face companions show only from behind,
-                            // and the back face feature is double sided. Its
-                            // vendor note requires Cull Off.
-                            material.SetFloat("_Cull", 0f);
-                            break;
-                        case "POI_PATHING":
-                            material.SetFloat("_EnablePathing", 1f);
-                            PinPathFill(material);
-                            break;
-                    }
-                    material.EnableKeyword(keyword);
-                },
+                    SetOneCompanion(material, textures, property, keyword),
                 property);
+        }
+
+        /// <summary>
+        /// The setup of one companion case. The source frame of the case
+        /// renders from this material.
+        /// </summary>
+        private static void SetOneCompanion(
+            Material material,
+            PoiyomiReviewedEndToEndTextures textures,
+            string property,
+            string keyword)
+        {
+            material.SetTexture(property, textures.Companion("single"));
+            material.SetFloat("_ShadowBorderMapToggle", 1f);
+            material.SetFloat("_ShadowMaskType", 0f);
+            // The lighting family starts from the lighting group base:
+            // the border map toggle, the mask type, and multilayer math.
+            // Other families keep their own pins.
+            if (!LightingFamily.Contains(property))
+            {
+                material.SetFloat("_ShadowStrength", 1f);
+                material.SetFloat("_RimStyle", 0f);
+                material.EnableKeyword("_RIMSTYLE_POIYOMI");
+                material.SetFloat("_PathPointSampling", 1f);
+                material.SetFloat("_ColorGradingToggle", 1f);
+            }
+            SetMultilayerLighting(material);
+            switch (keyword)
+            {
+                case "POI_MATCAP0": material.SetFloat("_MatcapEnable", 1f); break;
+                case "_EMISSION":
+                    material.SetFloat("_EnableEmission", 1f);
+                    material.SetFloat("_EmissionStrength", 1f);
+                    material.SetColor("_EmissionColor", Color.white);
+                    break;
+                case "_GLOSSYREFLECTIONS_OFF":
+                    material.SetFloat("_EnableRimLighting", 1f);
+                    material.SetFloat("_RimStrength", 1f);
+                    material.SetFloat("_RimBrightness", 0.4f);
+                    material.SetFloat("_RimShadowToggle", 1f);
+                    break;
+                case "COLOR_GRADING_HDR":
+                    material.SetFloat("_MainColorAdjustToggle", 1f);
+                    material.SetFloat(
+                        "_MainGradationStrength", ColorAdjustGradationStrength);
+                    material.SetFloat("_MainBrightness", 0.5f);
+                    break;
+                case "FINALPASS":
+                    material.SetFloat("_DetailEnabled", 1f);
+                    material.SetFloat("_DetailTexIntensity", 1f);
+                    break;
+                case "POSTPROCESS":
+                    material.SetFloat("_PostProcess", 1f);
+                    material.SetFloat("_PPBrightness", 1.5f);
+                    // The mask texture keyword is on when the texture
+                    // is assigned, as the drawer sets it.
+                    material.EnableKeyword("PROP_PPMASK");
+                    break;
+                case "POI_VORONOI":
+                    SetVoronoi(material);
+                    break;
+                case "POI_BACKFACE":
+                    material.SetFloat("_BackFaceEnabled", 1f);
+                    // The back face companions show only from behind,
+                    // and the back face feature is double sided. Its
+                    // vendor note requires Cull Off.
+                    material.SetFloat("_Cull", 0f);
+                    break;
+                case "POI_PATHING":
+                    material.SetFloat("_EnablePathing", 1f);
+                    PinPathFill(material);
+                    break;
+            }
+            material.EnableKeyword(keyword);
+        }
+
+        /// <summary>
+        /// The gradation strength of the color adjust case. The gradation
+        /// moves the base color toward white, and the brightness of 0.5
+        /// then saturates it. At a strength of 0.5 the source frame kept
+        /// 10 colored pixels with a largest channel spread of 31. The blind
+        /// check needs 8 pixels with a spread above 30. A hosted CI run
+        /// rendered it blind on 2026-12-05. At 0.25 the frame keeps 4834
+        /// colored pixels with a spread of 57. Measured in the dev editor
+        /// on 2026-12-05.
+        /// </summary>
+        private const float ColorAdjustGradationStrength = 0.25f;
+
+        /// <summary>
+        /// The fewest colored pixels that the source frame of the color
+        /// adjust case must keep. The blind check needs only 8. A wash
+        /// toward grey that leaves the frame near that edge turns into
+        /// a failure on another renderer. The unadjusted subject shows
+        /// 9412 colored pixels.
+        /// </summary>
+        private const int ColorAdjustSourceMargin = 1000;
+
+        [Test]
+        public void ColorAdjustSourceFrameKeepsItsColorMargin()
+        {
+            var textures = new PoiyomiReviewedEndToEndTextures(
+                this, false, "color adjust margin");
+            var material = textures.Material;
+            SetOneCompanion(
+                material, textures, "_MainColorAdjustTexture",
+                "COLOR_GRADING_HDR");
+            var mesh = NewSubjectMesh();
+
+            using var harness = new PoiyomiRenderHarness(EndToEndFrameSize);
+            RenderSettings.ambientLight =
+                new Color(0.35f, 0.35f, 0.35f);
+            // The first render compiles the variants.
+            harness.Render(material, mesh);
+            var frame = harness.Render(material, mesh);
+            Assert.That(
+                VisibleSubjectPixels(frame),
+                Is.GreaterThanOrEqualTo(ColorAdjustSourceMargin),
+                "the color adjust setup must leave the source frame far" +
+                " from a grey wash");
         }
 
         /// <summary>
