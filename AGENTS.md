@@ -60,7 +60,7 @@ dotnet tool install --global vrchat.vpm.cli
 vpm list repos                                    # check NDMF repo registration
 vpm add repo https://vpm.nadena.dev/vpm.json      # only when missing
 vpm resolve project .                             # restores Packages/nadena.dev.ndmf
-# then open the project in Unity 2022.3.22f1
+# then open the project in Unity 6000.0.67f1
 ```
 
 `vpm resolve` can exit 0 without resolving. Confirm `Packages/nadena.dev.ndmf/package.json` exists afterward. Any NDMF 1.14.x or newer 1.x version inside the package range works. The VRChat SDK supplies the Harmony and immutable-collection assemblies, so NDMF needs no extra bootstrap step.
@@ -115,7 +115,7 @@ vpm resolve project .                             # restores Packages/nadena.dev
 
 ## Runtime/Tooling Preferences
 
-- Dev environment: Unity 2022.3.22f1 (`ProjectSettings/ProjectVersion.txt`). The package declares `unity: "2022.3"`.
+- Dev environment: Unity 6000.0.67f1 since 2026-12-05 (`ProjectSettings/ProjectVersion.txt`). The package declares `unity: "2022.3"`. The product gate admits 2022.3.22f1 and newer 2022.3 releases, and 6000.0.67f1 and newer 6000.0 releases. CI tests only 6000.0.67f1.
 - Compilation happens inside Unity. There is no dotnet build, no Node, no Bun. `dotnet` appears only as the VPM CLI prerequisite.
 - Generated `*.csproj` and `*.sln` files are gitignored. Never commit or hand-edit them.
 - `Packages/nadena.dev.ndmf/` and every other vendor package directory are intentionally untracked. `Packages/vpm-manifest.json` pins their exact versions. A fresh clone restores them with `vpm resolve project .` after their VPM repositories are registered. A new embedded package needs a whitelist line in `Packages/.gitignore`.

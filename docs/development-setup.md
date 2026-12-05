@@ -61,7 +61,7 @@ The restore leaves the working tree clean. `Packages/.gitignore` already contain
 
 ## Open Unity
 
-Open the project root in Unity 2022.3.22f1. At this point, NDMF is already resolved. Thus, the VPM resolver has nothing to fetch when Unity loads. The VRChat SDK supplies the Harmony and immutable-collection assemblies that NDMF needs, so no extra step is required.
+Open the project root in Unity 6000.0.67f1. The project moved from Unity 2022.3.22f1 on 2026-12-05. At this point, NDMF is already resolved. Thus, the VPM resolver has nothing to fetch when Unity loads. The VRChat SDK supplies the Harmony and immutable-collection assemblies that NDMF needs, so no extra step is required.
 
 ## Tests
 

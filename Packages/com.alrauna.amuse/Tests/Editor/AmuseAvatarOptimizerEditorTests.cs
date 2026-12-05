@@ -1872,6 +1872,11 @@ namespace Alrauna.Amuse.Tests.Editor
             _window.CompletionProbe = completionProbe ?? (() => true);
             ((Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor)_hostedEditor)
                 .HostRepaintOverride = () => _window.Repaint();
+            // A second call in one test reuses the open window. Its flag
+            // still says painted, so the reset makes the loop wait for a
+            // real pass. On 2026-12-05 a test with two calls passed on
+            // Unity 2022.3.22f1 without the reset and failed on 6000.0.67f1.
+            _window.Painted = false;
             _window.Repaint();
             for (var frame = 0;
                  frame < 60 && !_window.Painted;
