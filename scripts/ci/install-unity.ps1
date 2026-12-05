@@ -18,8 +18,10 @@ Set-StrictMode -Version Latest
 function Select-UnityDownload($releaseResponse) {
     $results = @($releaseResponse.results)
     if ($results.Count -lt 1) { throw 'The release API returned no release.' }
-    $downloads = @($results[0].downloads | Where-Object { $_.platform -eq 'WINDOWS' -and $_.type -eq 'EXE' })
-    if ($downloads.Count -lt 1) { throw 'The release API returned no Windows installer download.' }
+    $downloads = @($results[0].downloads | Where-Object {
+        $_.platform -eq 'WINDOWS' -and $_.type -eq 'EXE' -and $_.architecture -eq 'X86_64'
+    })
+    if ($downloads.Count -lt 1) { throw 'The release API returned no Windows x64 installer download.' }
     $download = $downloads[0]
     if (-not ([string]$download.url).StartsWith('https://download.unity3d.com/')) {
         throw (Redact "Unexpected installer host: $($download.url)")
