@@ -13,8 +13,9 @@
 # manifest. It runs in the admin copy, after the activation step.
 #
 # Version rules:
-# - Only stable versions count. A stable version is digits and dots only,
-#   with no suffix after a dash.
+# - Only stable versions count, except a package whose locked version is a
+#   prerelease. The canary holds that package at its locked version. A
+#   stable version is digits and dots only, with no suffix after a dash.
 # - Versions compare per segment as numbers. 10.0.29 beats 2.4.1.
 # - A release that is younger than the cooldown of 48 hours is skipped and
 #   named. The next lower stable version is then considered.
@@ -172,6 +173,41 @@ function Get-CanaryChoice($listing, [string]$name, $stableNames, [datetimeoffset
     }
 }
 
+# Builds the plan row of one package. A locked version that is a stable
+# version floats to the newest stable version past the cooldown. A locked
+# prerelease stays at its locked version, and the row says held. The row
+# holds Name, Old, New, Url, DateSource, SkippedYounger and ListingEntry.
+function Get-CanaryRow($listing, [string]$name, [string]$old, $stableNames, [datetimeoffset]$now, [int]$cooldownHours) {
+    if ($old -notmatch '^\d+(\.\d+)*$') {
+        $entry = Resolve-ListingEntry $listing $name $old
+        if (-not $entry) { throw (Redact "The locked prerelease $old of $name is not in its listing.") }
+        $new = $old
+        $dateSource = 'held'
+        $skippedYounger = @()
+    } else {
+        if (@($stableNames).Count -lt 1) { throw (Redact "The package $name has no stable version in its listing.") }
+        $outcome = Get-CanaryChoice $listing $name $stableNames $now $cooldownHours
+        $entry = $outcome.Entry
+        $new = [string]$outcome.Choice.Version
+        $dateSource = $outcome.DateSource
+        $skippedYounger = @($outcome.Choice.Skipped)
+    }
+
+    $urlProperty = $entry.PSObject.Properties['url']
+    if (-not $urlProperty -or -not ([string]$urlProperty.Value)) {
+        throw (Redact "The chosen version of $name has no download url in its listing entry.")
+    }
+    return @{
+        Name = $name
+        Old = $old
+        New = $new
+        Url = [string]$urlProperty.Value
+        DateSource = $dateSource
+        SkippedYounger = $skippedYounger
+        ListingEntry = $entry
+    }
+}
+
 # Stops the run when a chosen version needs a package that is not in the
 # plan. The message names the package and the dependency. The check runs
 # before the plan file and the manifest are written, so nothing is half
@@ -290,30 +326,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         $sourceKey = Get-PackageSourceKey $name $sources
         $listing = Get-ListingFromCache $sourceKey $sources $listings
         $stableNames = @(Get-StableVersions (Get-VersionNames $listing $name))
-        if ($stableNames.Count -lt 1) { throw (Redact "The package $name has no stable version in its listing.") }
 
-        $outcome = Get-CanaryChoice $listing $name $stableNames $now $cooldownHours
-        $new = [string]$outcome.Choice.Version
-        $skippedYounger = @($outcome.Choice.Skipped)
-        $skippedText = if ($skippedYounger.Count -gt 0) { $skippedYounger -join ', ' } else { 'none' }
-
-        $urlProperty = $outcome.Entry.PSObject.Properties['url']
-        if (-not $urlProperty -or -not ([string]$urlProperty.Value)) {
-            throw (Redact "The chosen version of $name has no download url in its listing entry.")
-        }
-        $url = [string]$urlProperty.Value
-
-        $plan += @{
-            Name = $name
-            Old = $old
-            New = $new
-            Url = $url
-            DateSource = $outcome.DateSource
-            SkippedYounger = $skippedYounger
-            ListingEntry = $outcome.Entry
-        }
-        $versionsByName[$name] = $new
-        Say (Redact "| $name | $old | $new | $($outcome.DateSource) | $skippedText |")
+        $row = Get-CanaryRow $listing $name $old $stableNames $now $cooldownHours
+        $skippedText = if (@($row.SkippedYounger).Count -gt 0) { @($row.SkippedYounger) -join ', ' } else { 'none' }
+        $plan += $row
+        $versionsByName[$name] = $row.New
+        Say (Redact "| $name | $old | $($row.New) | $($row.DateSource) | $skippedText |")
     }
 
     # Nothing is written before the dependency check. A new transitive

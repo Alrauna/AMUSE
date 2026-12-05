@@ -38,7 +38,7 @@ Describe 'Unity install' {
         function New-ReleaseResponse([string]$url, [string]$integrity) {
             return @{
                 results = @(@{
-                    downloads = @(@{ platform = 'WINDOWS'; type = 'EXE'; url = $url; integrity = $integrity })
+                    downloads = @(@{ platform = 'WINDOWS'; type = 'EXE'; architecture = 'X86_64'; url = $url; integrity = $integrity })
                 })
             }
         }
@@ -109,6 +109,33 @@ Describe 'Unity install' {
         $download = Select-UnityDownload (New-ReleaseResponse 'https://download.unity3d.com/UnitySetup64.exe' $fixtureIntegrity)
         $download.Url | Should -Be 'https://download.unity3d.com/UnitySetup64.exe'
         $download.Md5 | Should -Be $fixtureMd5
+    }
+
+    It 'PicksTheX64InstallerWhenArm64IsListedFirst' {
+        # On 2026-12-05 the release API listed the ARM64 installer of
+        # 6000.0.67f1 before the x64 installer. A pick of the first Windows
+        # EXE would download the ARM64 installer.
+        $response = @{
+            results = @(@{
+                downloads = @(
+                    @{ platform = 'WINDOWS'; type = 'EXE'; architecture = 'ARM64'
+                        url = 'https://download.unity3d.com/arm64/UnitySetupArm64.exe'; integrity = $fixtureIntegrity },
+                    @{ platform = 'WINDOWS'; type = 'EXE'; architecture = 'X86_64'
+                        url = 'https://download.unity3d.com/UnitySetup64.exe'; integrity = $fixtureIntegrity }
+                )
+            })
+        }
+        (Select-UnityDownload $response).Url | Should -Be 'https://download.unity3d.com/UnitySetup64.exe'
+    }
+
+    It 'NoX64InstallerThrows' {
+        $response = @{
+            results = @(@{
+                downloads = @(@{ platform = 'WINDOWS'; type = 'EXE'; architecture = 'ARM64'
+                    url = 'https://download.unity3d.com/arm64/UnitySetupArm64.exe'; integrity = $fixtureIntegrity })
+            })
+        }
+        { Select-UnityDownload $response } | Should -Throw '*Windows x64 installer*'
     }
 
     It 'ParsesTheRawDigestForm' {

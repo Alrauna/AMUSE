@@ -123,17 +123,16 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// Owner decision 2026-11-06: the SDK consent ceiling is 3.11.0,
-        /// so the installed 3.10.6 stream and every newer 3.10 patch run
-        /// without a consent subject.
+        /// Owner decision 2026-12-05: the SDK consent ceiling is 3.12.0.
+        /// So the 3.11 stream runs without a consent subject.
         /// </summary>
         [Test]
         public void SdkBelowConsentCeilingRunsSilent()
         {
             var result = HostLifecycleCapability.Evaluate(
                 SupportedFacts(
-                    vrchatSdkBaseVersion: "3.10.6",
-                    vrchatSdkAvatarsVersion: "3.10.6"));
+                    vrchatSdkBaseVersion: "3.11.0",
+                    vrchatSdkAvatarsVersion: "3.11.0"));
 
             Assert.That(result.ConsentRequired, Is.False);
             Assert.That(result.ConsentSubjects, Is.Empty);
@@ -143,14 +142,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void SdkAtConsentCeilingRequiresConsent()
         {
             var result = HostLifecycleCapability.Evaluate(
-                SupportedFacts(
-                    vrchatSdkBaseVersion: "3.11.0",
-                    vrchatSdkAvatarsVersion: "3.11.0"));
+                SupportedFacts(vrchatSdkBaseVersion: "3.12.0"));
 
             Assert.That(result.ConsentRequired, Is.True);
-            Assert.That(result.ConsentSubjects.Count, Is.EqualTo(2));
+            Assert.That(result.ConsentSubjects.Count, Is.EqualTo(1));
             Assert.That(
-                result.ConsentSubjects[0], Does.Contain("3.11.0"));
+                result.ConsentSubjects[0], Does.Contain("3.12.0"));
+        }
+
+        [Test]
+        public void SdkBetaAtConsentCeilingRequiresConsent()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(vrchatSdkAvatarsVersion: "3.12.0-beta.1"));
+
+            Assert.That(result.ConsentRequired, Is.True);
+            Assert.That(result.ConsentSubjects.Count, Is.EqualTo(1));
+            Assert.That(
+                result.ConsentSubjects[0], Does.Contain("3.12.0-beta.1"));
         }
 
         [Test]

@@ -11,7 +11,7 @@ Describe 'Canary resolver' {
         # pass because a throw test silently swallowed the error.
         foreach ($name in 'Get-StableVersions', 'Compare-StableVersion', 'Select-CanaryVersion',
             'Get-ReleaseDate', 'Assert-PlanDependencies', 'Update-LockedVersions',
-            'Update-LockedManifest') {
+            'Update-LockedManifest', 'Get-CanaryRow') {
             Get-Command $name -ErrorAction Stop | Out-Null
         }
 
@@ -37,6 +37,19 @@ Describe 'Canary resolver' {
     "1.0.0": { "url": "https://vendor.example/1.0.0.zip" },
     "2.0.0": { "url": "https://vendor.example/2.0.0.zip" },
     "3.0.0": { "url": "https://vendor.example/3.0.0.zip" }
+  }
+}
+'@ | ConvertFrom-Json)
+        $listingPackages = (@'
+{
+  "packages": {
+    "com.example.alpha": {
+      "versions": {
+        "1.0.0": { "url": "https://vendor.example/1.0.0.zip" },
+        "2.0.0": { "url": "https://vendor.example/2.0.0.zip" },
+        "3.0.0": { "url": "https://vendor.example/3.0.0.zip" }
+      }
+    }
   }
 }
 '@ | ConvertFrom-Json)
@@ -147,6 +160,42 @@ Describe 'Canary resolver' {
         $second = Select-CanaryVersion @($listingLowestFirst.versions.PSObject.Properties.Name) $now
         $first.Version | Should -Be '3.0.0'
         $second.Version | Should -Be '3.0.0'
+    }
+
+    It 'HoldsAPrereleaseLock' {
+        # On 2026-12-05 the VRChat SDK for Unity 6 existed only as a beta.
+        # A float to the newest stable version would install 3.10.6, which
+        # needs Unity 2022. So the canary holds a prerelease lock.
+        $listing = (@'
+{
+  "packages": {
+    "com.example.sdk": {
+      "versions": {
+        "3.10.6": { "url": "https://vendor.example/3.10.6.zip" },
+        "3.11.0-beta.2": { "url": "https://vendor.example/3.11.0-beta.2.zip" }
+      }
+    }
+  }
+}
+'@ | ConvertFrom-Json)
+        $row = Get-CanaryRow $listing 'com.example.sdk' '3.11.0-beta.2' @('3.10.6') $now 48
+        $row.New | Should -Be '3.11.0-beta.2'
+        $row.Old | Should -Be '3.11.0-beta.2'
+        $row.Url | Should -Be 'https://vendor.example/3.11.0-beta.2.zip'
+        $row.DateSource | Should -Be 'held'
+        @($row.SkippedYounger).Count | Should -Be 0
+    }
+
+    It 'StableLockStillFloats' {
+        $row = Get-CanaryRow $listingPackages 'com.example.alpha' '1.0.0' @('1.0.0', '2.0.0', '3.0.0') $now 48
+        $row.New | Should -Be '3.0.0'
+        $row.Url | Should -Be 'https://vendor.example/3.0.0.zip'
+        $row.DateSource | Should -Be 'none'
+    }
+
+    It 'MissingLockedPrereleaseThrows' {
+        { Get-CanaryRow $listingPackages 'com.example.alpha' '3.1.0-beta.1' @('1.0.0', '2.0.0', '3.0.0') $now 48 } |
+            Should -Throw '*locked prerelease 3.1.0-beta.1 of com.example.alpha is not in its listing*'
     }
 
     It 'NewTransitiveDependencyOutsideThePlanFailsClosed' {
