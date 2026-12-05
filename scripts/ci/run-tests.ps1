@@ -115,6 +115,22 @@ function Get-UnityCliTestArguments([string]$projectPath, [string]$unityExe, [str
     )
 }
 
+# Joins arguments into one Windows command line. An argument with white
+# space gets double quotes, so a path under Program Files stays one
+# argument. An argument with a double quote, or one that needs quotes and
+# ends in a backslash, cannot be passed safely, so it throws. Pure helper,
+# so the tests can check the quoting without a process.
+function Join-ProcessArguments([string[]]$arguments) {
+    $parts = foreach ($argument in $arguments) {
+        $needsQuotes = $argument -match '\s' -or $argument.Length -eq 0
+        if ($argument.Contains('"') -or ($needsQuotes -and $argument.EndsWith('\'))) {
+            throw (Redact "This argument cannot be passed on a command line: $argument")
+        }
+        if ($needsQuotes) { '"' + $argument + '"' } else { $argument }
+    }
+    return ($parts -join ' ')
+}
+
 # Starts the unity test process in this session and waits for it. The
 # behavior follows Start-Tool of the spike in its session mode. The output
 # goes to files, so no CLI or Editor text reaches the console. The function
@@ -180,11 +196,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         $env:UNITY_NO_CRASH_REPORT = '1'
         Say (Redact "- runtests: EditMode run of $Assembly starts")
         $runStartedUtc = [DateTime]::UtcNow
+        $commandLine = Join-ProcessArguments $arguments
         if ($AsLowUser) {
-            $run = Start-AsLowUser $cliExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
+            $run = Start-AsLowUser $cliExe $commandLine $stdoutPath $stderrPath $timeoutMs
         }
         else {
-            $run = Start-EditorProcess $cliExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
+            $run = Start-EditorProcess $cliExe $commandLine $stdoutPath $stderrPath $timeoutMs
         }
         $testExit = [int]$run.ExitCode
         Say "- unity test exit code: $testExit"

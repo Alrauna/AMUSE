@@ -11,7 +11,7 @@ Describe 'Test runner' {
 
         # The tests below must fail when a function is missing. They must not
         # pass because a throw test silently swallowed the error.
-        foreach ($name in 'Get-LogFacts', 'Complete-TestRun', 'Get-UnityCliTestArguments',
+        foreach ($name in 'Get-LogFacts', 'Complete-TestRun', 'Get-UnityCliTestArguments', 'Join-ProcessArguments',
             'Save-OptInGateVariables', 'Restore-OptInGateVariables') {
             Get-Command $name -ErrorAction Stop | Out-Null
         }
@@ -178,6 +178,19 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             $arguments = Get-UnityCliTestArguments '<project-path>' '<unity-exe>' '<log-path>' $assembly '<results-path>'
             $separator = [array]::IndexOf($arguments, '--')
             [array]::IndexOf($arguments, '-automated') | Should -BeGreaterThan $separator
+        }
+
+        It 'QuotesAnArgumentWithASpaceWhenItJoinsTheCommandLine' {
+            # On 2026-12-05 a local Editor path under Program Files reached
+            # unity test unquoted, and the CLI read the path as two
+            # arguments. It exited 6 with no Editor log.
+            Join-ProcessArguments @('-e', 'C:\Program Files\Unity\Editor\Unity.exe', '--no-banner') |
+                Should -BeExactly '-e "C:\Program Files\Unity\Editor\Unity.exe" --no-banner'
+        }
+
+        It 'RefusesAnArgumentWithAQuoteOrATrailingBackslash' {
+            { Join-ProcessArguments @('a"b') } | Should -Throw '*cannot be passed*'
+            { Join-ProcessArguments @('C:\some folder\') } | Should -Throw '*cannot be passed*'
         }
     }
 
