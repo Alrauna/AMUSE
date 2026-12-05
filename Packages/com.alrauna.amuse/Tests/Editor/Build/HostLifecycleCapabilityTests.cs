@@ -132,6 +132,68 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.UnsupportedUnityVersion));
         }
 
+        /// <summary>
+        /// Owner decision 2026-12-05: the 6000.0 stream joins at patch 67.
+        /// A gate that knows only the 2022.3 stream refuses this input.
+        /// </summary>
+        [Test]
+        public void UnitySixThousandZeroAtFloorPermitsWithoutConsent()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(unityVersion: "6000.0.67f1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.True);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.None));
+            Assert.That(result.ConsentRequired, Is.False);
+        }
+
+        [Test]
+        public void UnitySixThousandZeroBelowFloorRefuses()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(unityVersion: "6000.0.66f1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.UnsupportedUnityVersion));
+        }
+
+        /// <summary>
+        /// A patch above the verified 6000.0 patch needs consent. The
+        /// subject names the verified version of the same stream, not the
+        /// 2022.3 version.
+        /// </summary>
+        [Test]
+        public void UnitySixThousandZeroAboveFloorRequiresConsent()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(unityVersion: "6000.0.68f1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.True);
+            Assert.That(result.ConsentRequired, Is.True);
+            Assert.That(result.ConsentSubjects.Count, Is.EqualTo(1));
+            Assert.That(result.ConsentSubjects[0], Does.Contain("6000.0.67f1"));
+        }
+
+        [Test]
+        public void UnitySixThousandOneRefuses()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(unityVersion: "6000.1.0f1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.UnsupportedUnityVersion));
+        }
+
+        [Test]
+        public void UnitySixThousandZeroBetaRefuses()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(unityVersion: "6000.0.67b1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.UnsupportedUnityVersion));
+        }
+
         [Test]
         public void DifferentNdmfVersionRefusesWithNdmfReason()
         {
@@ -364,6 +426,71 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Is.EqualTo(HostLifecycleRefusal.UnsupportedVrchatSdkBaseVersion));
         }
 
+        /// <summary>
+        /// Owner decision 2026-12-05: an SDK of the form <c>M.m.p-beta.N</c>
+        /// compares by its core version. VRChat SDK 3.11 for Unity 6 ships
+        /// only as such a beta.
+        /// </summary>
+        [Test]
+        public void VrchatSdkBaseBetaNumberedPrereleasePermits()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(vrchatSdkBaseVersion: "3.11.0-beta.2"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.True);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.None));
+            Assert.That(result.ConsentRequired, Is.False);
+        }
+
+        [Test]
+        public void VrchatSdkAvatarsBetaNumberedPrereleasePermits()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(vrchatSdkAvatarsVersion: "3.11.0-beta.2"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.True);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.None));
+            Assert.That(result.ConsentRequired, Is.False);
+        }
+
+        [Test]
+        public void VrchatSdkBaseRcPrereleaseRefusesWithBaseReason()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(vrchatSdkBaseVersion: "3.11.0-rc.1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(
+                result.Refusal,
+                Is.EqualTo(HostLifecycleRefusal.UnsupportedVrchatSdkBaseVersion));
+        }
+
+        /// <summary>
+        /// The beta rule is for the SDK only. NDMF keeps the strict grammar.
+        /// A shared parser that admits the beta form fails this test.
+        /// </summary>
+        [Test]
+        public void NdmfBetaNumberedPrereleaseStillRefuses()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(ndmfVersion: "1.15.2-beta.1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.UnsupportedNdmfVersion));
+        }
+
+        [Test]
+        public void VrchatSdkBetaBelowFloorRefuses()
+        {
+            var result = HostLifecycleCapability.Evaluate(
+                SupportedFacts(vrchatSdkBaseVersion: "3.10.3-beta.1"));
+
+            Assert.That(result.MayUsePositiveMutation, Is.False);
+            Assert.That(
+                result.Refusal,
+                Is.EqualTo(HostLifecycleRefusal.UnsupportedVrchatSdkBaseVersion));
+        }
+
         [Test]
         public void DifferentVrchatSdkAvatarsVersionRefusesWithAvatarsReason()
         {
@@ -473,6 +600,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         // "2022.3.22f1": admitted; unparseable on the package grammar
         // (the release-type suffix is a foreign character there).
         [TestCase("2022.3.22f1", true)]
+        // "6000.0.67f1": admitted since 2026-12-05 (the 6000.0 floor).
+        [TestCase("6000.0.67f1", true)]
+        // "6000.0.66f1": below the 6000.0 floor.
+        [TestCase("6000.0.66f1", false)]
         // "2022.3.22f1 junk": nothing may follow the revision digits.
         [TestCase("2022.3.22f1 junk", false)]
         // "1.14.4-pre.2+build.meta": '-' and '+' are foreign characters

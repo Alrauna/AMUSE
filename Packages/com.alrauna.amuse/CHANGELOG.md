@@ -28,6 +28,8 @@ All notable changes to AMUSE are documented in this file.
 - 2026-11-28. The host lifecycle gate reads the registered package list once per build, not once per package.
 - 2026-11-28. The alpha consent check walks the assigned and curve-swapped materials once, not twice.
 - 2026-11-29. NDMF 1.15.1 is now a verified version. A source review of NDMF 1.15.0 and 1.15.1 and a Unity run of the vendor test classes on NDMF 1.15.1 verified it. Builds on NDMF 1.15.0 and 1.15.1 no longer ask for consent. A version above 1.15.1 still asks.
+- 2026-12-05. AMUSE admits Unity 6000.0.67f1 and newer 6000.0 releases. Unity 2022.3.22f1 and newer 2022.3 releases stay admitted. A 6000.0 release above patch 67 asks for consent.
+- 2026-12-05. AMUSE admits a VRChat SDK version of the form `M.m.p-beta.N`, such as 3.11.0-beta.2. The gate compares it by its core version `M.m.p`. Other prerelease forms still refuse. The SDK consent ceiling moves from 3.11.0 to 3.12.0, so the 3.11 line runs without consent.
 
 ### Fixed
 - 2026-11-20. An NDMF manual bake now gives the same AMUSE result as an upload build. The manual bake holds an asset editing batch open, and the readable copy of a streaming texture did not import inside it. So alpha separation refused the textures that needed that copy, and the bake left an empty `Assets/Amuse.StreamingReadback` folder. The copy now leaves the batch and restores it after the copy.

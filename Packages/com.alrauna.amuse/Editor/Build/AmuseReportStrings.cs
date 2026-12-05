@@ -255,8 +255,8 @@ namespace Alrauna.Amuse.Editor.Build
                 "This Unity version is not supported.",
             ["amuse.host.UnsupportedUnityVersion:description"] =
                 "AMUSE supports Unity 2022.3.22f1 or a newer 2022.3 " +
-                "release. This build ran on a different version, so AMUSE " +
-                "did nothing.",
+                "release, and Unity 6000.0.67f1 or a newer 6000.0 release. " +
+                "This build ran on a different version, so AMUSE did nothing.",
             ["amuse.host.UnsupportedUnityVersion:hint"] =
                 "Open the project in a supported Unity version.",
 

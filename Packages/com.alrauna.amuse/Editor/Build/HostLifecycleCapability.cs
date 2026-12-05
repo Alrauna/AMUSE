@@ -74,14 +74,16 @@ namespace Alrauna.Amuse.Editor.Build
 
     internal sealed class HostLifecycleCapability
     {
-        /// <summary>The admitted Unity stream major (design D1).</summary>
-        private const int SupportedUnityMajor = 2022;
-
-        /// <summary>The admitted Unity stream minor (design D1).</summary>
-        private const int SupportedUnityMinor = 3;
-
-        /// <summary>The lowest admitted Unity 2022.3 patch (design D1).</summary>
-        private const int SupportedUnityPatchFloor = 22;
+        /// <summary>
+        /// The admitted Unity streams (design D1). Each row names the stream
+        /// major and minor, the lowest admitted patch, and the last patch
+        /// that a characterization verified. Owner decision 2026-12-05:
+        /// Unity 6000.0 joins at patch 67, the version of VRChat SDK 3.11.
+        /// The 2022.3 stream stays admitted. CI tests only 6000.0.67f1 from
+        /// the move on.
+        /// </summary>
+        private static readonly (int Major, int Minor, int PatchFloor, int AttestedPatchMax)[]
+            AdmittedUnityStreams = { (2022, 3, 22, 22), (6000, 0, 67, 67) };
 
         /// <summary>The only admitted Unity release type: final releases.</summary>
         private const char UnityFReleaseType = 'f';
@@ -102,25 +104,25 @@ namespace Alrauna.Amuse.Editor.Build
         /// The highest re-attested versions (D8 consent layer). The
         /// 2026-11-29 source re-attestation verified NDMF 1.15.1
         /// (docs/superpowers/investigations/2026-11-29-ndmf-1.15-reattestation.md).
-        /// The task-6 re-attestation verified NDMF 1.14.8. The last Unity
-        /// characterization ran on patch 22. Each per-release
-        /// re-attestation moves these forward and retires consent
-        /// subjects. The SDK row retired on 2026-11-06. Owner decision:
-        /// SDK consent uses the fixed ceiling 3.11.0 instead of a
-        /// verified maximum, so this list no longer tracks the SDK.
+        /// The task-6 re-attestation verified NDMF 1.14.8. The verified Unity
+        /// patch of each stream is in <see cref="AdmittedUnityStreams"/>.
+        /// Each per-release re-attestation moves these forward and retires
+        /// consent subjects. The SDK row retired on 2026-11-06. Owner
+        /// decision: SDK consent uses a fixed ceiling instead of a verified
+        /// maximum, so this list does not track the SDK.
         /// </summary>
-        private const int AttestedUnityPatchMax = 22;
         private static readonly int[] AttestedNdmfMax = { 1, 15, 1 };
 
         /// <summary>
-        /// Owner decision 2026-11-06: every SDK release below 3.11.0 runs
-        /// without a consent subject, so minor and patch updates inside
-        /// the 3.10 stream stay silent. The subject returns at 3.11.0 and
-        /// newer. The declared 3.10.4 floor and the 4.0.0 range bound
-        /// keep their shared handling, so range refusals and the range
-        /// consent subjects never change.
+        /// Owner decision 2026-12-05: CI tests the 3.11 line, so the ceiling
+        /// moves to 3.12.0. A <c>-beta.N</c> SDK compares by its core
+        /// version. Every SDK release below the ceiling runs without a
+        /// consent subject. The subject returns at 3.12.0 and newer. The
+        /// declared 3.10.4 floor and the 4.0.0 range bound keep their shared
+        /// handling, so range refusals and the range consent subjects never
+        /// change.
         /// </summary>
-        private static readonly int[] VrchatSdkConsentFloor = { 3, 11, 0 };
+        private static readonly int[] VrchatSdkConsentFloor = { 3, 12, 0 };
 
         private const string SupportedPlatform = "nadena.dev.ndmf.vrchat.avatar3";
 
@@ -186,20 +188,16 @@ namespace Alrauna.Amuse.Editor.Build
                     facts.BuildPath);
             }
 
-            if (!PackageVersionAdmitted(
-                    facts.VrchatSdkBaseVersion, VrchatSdkFloor, VrchatSdkUpperBound)
-                && !PackageVersionBeyondMajorBound(
-                    facts.VrchatSdkBaseVersion, VrchatSdkFloor, VrchatSdkUpperBound))
+            if (!SdkVersionAdmitted(facts.VrchatSdkBaseVersion)
+                && !SdkVersionBeyondMajorBound(facts.VrchatSdkBaseVersion))
             {
                 return Refused(
                     HostLifecycleRefusal.UnsupportedVrchatSdkBaseVersion,
                     facts.BuildPath);
             }
 
-            if (!PackageVersionAdmitted(
-                    facts.VrchatSdkAvatarsVersion, VrchatSdkFloor, VrchatSdkUpperBound)
-                && !PackageVersionBeyondMajorBound(
-                    facts.VrchatSdkAvatarsVersion, VrchatSdkFloor, VrchatSdkUpperBound))
+            if (!SdkVersionAdmitted(facts.VrchatSdkAvatarsVersion)
+                && !SdkVersionBeyondMajorBound(facts.VrchatSdkAvatarsVersion))
             {
                 return Refused(
                     HostLifecycleRefusal.UnsupportedVrchatSdkAvatarsVersion,
@@ -319,21 +317,33 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// Unity admission policy: admits the 2022.3 stream at or above patch
-        /// 22 with release type f. Another stream, patch, or release type
-        /// refuses, as does input the grammar cannot parse or a null input.
-        /// The Windows StandaloneWindows64 default-format tables and the GPU
-        /// blit and readback route were characterized on this stream; the
-        /// per-domain latch re-measures the readback half on the live host.
+        /// Unity admission policy: admits release type f on each stream of
+        /// <see cref="AdmittedUnityStreams"/> at or above its patch floor.
+        /// Since 2026-12-05 these are 2022.3 from patch 22 and 6000.0 from
+        /// patch 67. Another stream, patch, or release type refuses, as does
+        /// input the grammar cannot parse or a null input. The Windows
+        /// StandaloneWindows64 default-format tables and the GPU blit and
+        /// readback route were characterized on 2022.3; the per-domain latch
+        /// re-measures the readback half on the live host.
         /// </summary>
         private static bool UnityVersionAdmitted(string version)
         {
-            return TryParseUnityVersion(
-                version, out var major, out var minor, out var patch, out var releaseType)
-                && major == SupportedUnityMajor
-                && minor == SupportedUnityMinor
-                && patch >= SupportedUnityPatchFloor
-                && releaseType == UnityFReleaseType;
+            if (!TryParseUnityVersion(
+                    version, out var major, out var minor, out var patch, out var releaseType)
+                || releaseType != UnityFReleaseType)
+            {
+                return false;
+            }
+
+            foreach (var stream in AdmittedUnityStreams)
+            {
+                if (stream.Major == major && stream.Minor == minor)
+                {
+                    return patch >= stream.PatchFloor;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>
@@ -409,11 +419,12 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// NDMF and VRChat SDK admission policy, one rule applied twice:
-        /// admits when the parsed version sits in
+        /// NDMF admission policy: admits when the parsed version sits in
         /// <c>[floor, exclusiveUpperBound)</c>. Unparseable input and null
-        /// refuse with the caller's named cause; a prerelease suffix
-        /// parses as unparseable input and refuses the same way.
+        /// refuse with the caller's named cause; for NDMF a prerelease
+        /// suffix parses as unparseable input and refuses the same way. The
+        /// VRChat SDK takes <c>-beta.N</c> through
+        /// <see cref="SdkVersionAdmitted"/>.
         /// </summary>
         private static bool PackageVersionAdmitted(
             string version, int[] floor, int[] exclusiveUpperBound)
@@ -423,12 +434,24 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// VRChat SDK Base and Avatars admission policy: the core version of
+        /// <see cref="TryParseSdkVersion"/> sits in
+        /// <c>[VrchatSdkFloor, VrchatSdkUpperBound)</c>.
+        /// </summary>
+        private static bool SdkVersionAdmitted(string version)
+        {
+            return TryParseSdkVersion(version, out var components)
+                && PackageVersionInRange(components, VrchatSdkFloor, VrchatSdkUpperBound);
+        }
+
+        /// <summary>
         /// Parses the package grammar <c>M.m.p</c>. Exactly three
         /// dot-separated digit runs are valid; one component, a fourth
         /// component, a missing separator, an empty part, a prerelease
         /// suffix, and any foreign character (including <c>+</c>) are
-        /// unparseable, and a prerelease suffix refuses with that same
-        /// named cause as any other unparseable input.
+        /// unparseable. For NDMF a prerelease suffix refuses with that same
+        /// named cause as any other unparseable input. The VRChat SDK takes
+        /// <c>-beta.N</c> through <see cref="TryParseSdkVersion"/>.
         /// </summary>
         private static bool TryParsePackageVersion(
             string version, out int[] components)
@@ -464,6 +487,38 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// Parses a VRChat SDK version: the package grammar <c>M.m.p</c>,
+        /// optionally followed by exactly <c>-beta.N</c> with one or more
+        /// ASCII digits as N. The out value is the core components, so a
+        /// beta compares by its core version (owner decision 2026-12-05).
+        /// Every other suffix, such as <c>-beta</c> or <c>-rc.1</c>, is
+        /// unparseable.
+        /// </summary>
+        private static bool TryParseSdkVersion(string version, out int[] components)
+        {
+            components = null;
+            var dash = version?.IndexOf('-') ?? -1;
+            if (dash < 0)
+            {
+                return TryParsePackageVersion(version, out components);
+            }
+
+            const string BetaPrefix = "-beta.";
+            if (string.CompareOrdinal(version, dash, BetaPrefix, 0, BetaPrefix.Length) != 0)
+            {
+                return false;
+            }
+
+            var pos = dash + BetaPrefix.Length;
+            if (!TryReadDigitRun(version, ref pos, out _) || pos != version.Length)
+            {
+                return false;
+            }
+
+            return TryParsePackageVersion(version.Substring(0, dash), out components);
+        }
+
+        /// <summary>
         /// The parsed version sits in <c>[floor, exclusiveUpperBound)</c>:
         /// at or above the floor and strictly below the exclusive bound.
         /// </summary>
@@ -496,14 +551,30 @@ namespace Alrauna.Amuse.Editor.Build
         /// True when the version parses cleanly and has reached or passed
         /// the declared exclusive upper bound: the untested-major
         /// territory that V8 routes through user consent instead of a
-        /// hard refusal. A prerelease suffix parses as unparseable input
-        /// and never reaches consent.
+        /// hard refusal. For NDMF a prerelease suffix parses as unparseable
+        /// input and never reaches consent.
         /// </summary>
         private static bool PackageVersionBeyondMajorBound(
             string version, int[] floor, int[] exclusiveUpperBound)
         {
             return TryParsePackageVersion(version, out var components)
-                && CompareComponents(components, floor) >= 0
+                && ComponentsBeyondMajorBound(components, floor, exclusiveUpperBound);
+        }
+
+        /// <summary>
+        /// The SDK form of <see cref="PackageVersionBeyondMajorBound"/>. A
+        /// <c>-beta.N</c> version compares by its core version.
+        /// </summary>
+        private static bool SdkVersionBeyondMajorBound(string version)
+        {
+            return TryParseSdkVersion(version, out var components)
+                && ComponentsBeyondMajorBound(components, VrchatSdkFloor, VrchatSdkUpperBound);
+        }
+
+        private static bool ComponentsBeyondMajorBound(
+            int[] components, int[] floor, int[] exclusiveUpperBound)
+        {
+            return CompareComponents(components, floor) >= 0
                 && CompareComponents(components, exclusiveUpperBound) >= 0;
         }
 
@@ -523,18 +594,22 @@ namespace Alrauna.Amuse.Editor.Build
         {
             if (!TryParseUnityVersion(
                 version, out var major, out var minor,
-                out var patch, out var releaseType))
+                out var patch, out var releaseType)
+                || releaseType != UnityFReleaseType)
             {
                 return null;
             }
 
-            if (major == SupportedUnityMajor && minor == SupportedUnityMinor
-                && releaseType == UnityFReleaseType
-                && patch > AttestedUnityPatchMax)
+            foreach (var stream in AdmittedUnityStreams)
             {
-                return "Unity " + version + " is newer than the last " +
-                    "verified 2022.3." + AttestedUnityPatchMax + "f1. " +
-                    "Its texture import behavior is unverified.";
+                if (stream.Major == major && stream.Minor == minor
+                    && patch > stream.AttestedPatchMax)
+                {
+                    return "Unity " + version + " is newer than the last " +
+                        "verified " + stream.Major + "." + stream.Minor + "." +
+                        stream.AttestedPatchMax + "f1. " +
+                        "Its texture import behavior is unverified.";
+                }
             }
 
             return null;
@@ -542,14 +617,19 @@ namespace Alrauna.Amuse.Editor.Build
 
         private static string NdmfConsentSubject(string version)
         {
+            if (!TryParsePackageVersion(version, out var components))
+            {
+                return null;
+            }
+
             return PackageConsentSubject(
-                version, NdmfFloor, NdmfUpperBound, AttestedNdmfMax,
+                version, components, NdmfFloor, NdmfUpperBound, AttestedNdmfMax,
                 "NDMF");
         }
 
         private static string SdkConsentSubject(string version)
         {
-            if (!TryParsePackageVersion(version, out var components))
+            if (!TryParseSdkVersion(version, out var components))
             {
                 return null;
             }
@@ -558,11 +638,11 @@ namespace Alrauna.Amuse.Editor.Build
                 CompareComponents(components, VrchatSdkUpperBound) < 0)
             {
                 return "VRChat SDK " + version + " is at or above the " +
-                    "consent ceiling 3.11.0. Its behavior is unverified.";
+                    "consent ceiling 3.12.0. Its behavior is unverified.";
             }
 
             return PackageConsentSubject(
-                version, VrchatSdkFloor, VrchatSdkUpperBound,
+                version, components, VrchatSdkFloor, VrchatSdkUpperBound,
                 VrchatSdkConsentFloor, "VRChat SDK");
         }
 
@@ -577,16 +657,12 @@ namespace Alrauna.Amuse.Editor.Build
         /// </summary>
         private static string PackageConsentSubject(
             string version,
+            int[] components,
             int[] floor,
             int[] exclusiveUpperBound,
             int[] attestedMax,
             string displayName)
         {
-            if (!TryParsePackageVersion(version, out var components))
-            {
-                return null;
-            }
-
             if (CompareComponents(components, floor) < 0)
             {
                 return null;
