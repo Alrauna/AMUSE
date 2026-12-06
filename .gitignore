@@ -88,3 +88,7 @@ Assets/_pi_
 Assets/_pi_.meta
 /Poi/
 /Thry/
+
+# Local tool files. Each machine keeps its own copy.
+/.omp/mcp.json
+/lac_vpm.json
