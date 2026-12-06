@@ -680,6 +680,16 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     "_MainColorAdjustTexture", StaticNoiseTexture());
                 material.SetFloat("_MainColorAdjustTextureUV", 7f);
                 material.SetFloat("_MainBrightness", 1.5f);
+                // The shader gives both flow textures a real
+                // distortion map by default. Their default pans add
+                // a sample offset that grows with the clock. A full
+                // run reaches this case at another clock than an
+                // isolated run, so the case started from another
+                // frame. The full and isolated runs of 2026-12-06 on
+                // Unity 6000.0.67f1 showed this. The zero pans pin the
+                // frame. The perturbation still moves both pans.
+                material.SetVector("_DistortionFlowTexturePan", Vector4.zero);
+                material.SetVector("_DistortionFlowTexture1Pan", Vector4.zero);
             },
             ["POI_MIRROR_TEXTURE"] = material =>
             {
