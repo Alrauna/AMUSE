@@ -10,6 +10,8 @@ Set-StrictMode -Version Latest
 # The check compares:
 # - every locked package name and version,
 # - the Unity version from the project version file,
+# - the shape of the cli block: a 64 character lowercase hex hash and a
+#   signer subject,
 # - the null rule: a null hash needs a reason, and only com.vrcfury.vrcfury
 #   may hold one (spec O3),
 # - that every locked name maps to a source key that exists in sources.json,
@@ -34,6 +36,25 @@ function Test-LockMatchesManifest {
     $projectVersion = $versionLine.Matches[0].Groups[1].Value.Trim()
     if ([string]$lock.unity.version -ne $projectVersion) {
         $differences += "unity version differs: lock $($lock.unity.version), project $projectVersion"
+    }
+
+    # The Unity CLI runs the tests, so its binary is pinned like the
+    # installer. A missing block, a hash that is not 64 lowercase hex
+    # characters, or an empty signer subject is a difference.
+    $cliProperty = $lock.PSObject.Properties['cli']
+    if (-not $cliProperty -or -not $cliProperty.Value) {
+        $differences += 'the lock has no cli block'
+    }
+    else {
+        $cli = $cliProperty.Value
+        $cliHash = $cli.PSObject.Properties['sha256']
+        if (-not $cliHash -or ([string]$cliHash.Value) -cnotmatch '^[0-9a-f]{64}$') {
+            $differences += 'cli.sha256 is not 64 lowercase hexadecimal characters'
+        }
+        $cliSubject = $cli.PSObject.Properties['signerSubject']
+        if (-not $cliSubject -or [string]::IsNullOrWhiteSpace([string]$cliSubject.Value)) {
+            $differences += 'cli.signerSubject is empty'
+        }
     }
 
     $lockNames = @($lock.packages.PSObject.Properties | ForEach-Object { $_.Name })

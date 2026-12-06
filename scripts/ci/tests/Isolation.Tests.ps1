@@ -38,11 +38,14 @@ Describe 'Isolation library' {
             $env:GITHUB_WORKSPACE = $fakeRoot
             $env:RUNNER_TEMP = $fakeWork
             $runPaths = Get-RunPaths
-            ($runPaths.Keys | Sort-Object) -join ',' | Should -Be 'AdminScripts,LicenseDir,LicensePath,LowRoot,LowSecretFile,LowUser,Out,ProjectPath,Root,UnityExe,UnityHome,Work'
+            ($runPaths.Keys | Sort-Object) -join ',' | Should -Be 'AdminScripts,LicenseDir,LicensePath,LowRoot,LowSecretFile,LowUser,Out,ProjectPath,Root,UnityCli,UnityExe,UnityHome,Work'
             $runPaths.Root | Should -Be $fakeRoot
             $runPaths.Work | Should -Be $fakeWork
             $runPaths.UnityHome | Should -Be (Join-Path $fakeWork 'UnityEditor')
             $runPaths.UnityExe | Should -Be (Join-Path $fakeWork 'UnityEditor\Editor\Unity.exe')
+            # The CLI sits inside the Editor install, so it inherits the read
+            # and execute grant of the low user and needs no new right.
+            $runPaths.UnityCli | Should -Be (Join-Path $fakeWork 'UnityEditor\cli\unity.exe')
             $runPaths.LicenseDir | Should -Be (Join-Path $env:ProgramData 'Unity')
             $runPaths.LicensePath | Should -Be (Join-Path $env:ProgramData 'Unity\Unity_lic.ulf')
             $runPaths.LowUser | Should -Be 'amuseci'

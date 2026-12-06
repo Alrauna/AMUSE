@@ -272,14 +272,14 @@ function Select-SafeLogLines([string[]]$lines, [int]$maxLines = 12) {
 
 # Fails closed on a run that proves nothing. Zero tests, an assembly whose
 # leaf name is not in the result file, any failed test, any inconclusive
-# test, zero passed tests, or a non-zero Editor exit code stops the run.
-function Assert-TestRun($result, [string]$assembly, [int]$unityExit) {
+# test, zero passed tests, or a non-zero unity test exit code stops the run.
+function Assert-TestRun($result, [string]$assembly, [int]$testExit) {
     if ($result.Total -lt 1) { throw 'The test run has zero tests.' }
     if (@($result.Assemblies) -notcontains $assembly) { throw "The assembly is not in the result file: $assembly" }
     if ($result.Failed -gt 0) { throw "The test run has failed tests: $($result.Failed)" }
     if ($result.Inconclusive -gt 0) { throw "The test run has inconclusive tests: $($result.Inconclusive)" }
     if ($result.Passed -lt 1) { throw 'The test run has no passed test.' }
-    if ($unityExit -ne 0) { throw "The Unity exit code was not zero: $unityExit" }
+    if ($testExit -ne 0) { throw "The unity test exit code was not zero: $testExit" }
 }
 
 # Counts the allowlisted shapes of one Unity log without printing the log.
@@ -347,12 +347,12 @@ function Get-LogTail([string]$logPath, [int]$lineCount) {
 # and names the place of each failure. The log check runs after the run
 # checks, so shader and compile errors fail the run even when every test
 # passed. A missing result file, zero tests, a missing assembly, a failed
-# test, an inconclusive test or a non-zero Editor exit code stops the run
+# test, an inconclusive test or a non-zero unity test exit code stops the run
 # through Assert-TestRun. The skip audit runs even when Assert-TestRun
 # throws, so a red run still audits every skip and prints the count for each
 # unset gate. A skip that the gates of the run do not explain stops the run
 # through Assert-SkipsAreKnown.
-function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$unityExit, $logFacts, [string[]]$optIn = @()) {
+function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$testExit, $logFacts, [string[]]$optIn = @()) {
     $result = Read-NUnitResult $xmlPath
     Say "- tests: total $($result.Total), passed $($result.Passed), failed $($result.Failed), skipped $($result.Skipped), inconclusive $($result.Inconclusive)"
     $names = @($result.FailedNames)
@@ -368,7 +368,7 @@ function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$unityExit, 
         }
     }
     try {
-        Assert-TestRun $result $assembly $unityExit
+        Assert-TestRun $result $assembly $testExit
     }
     finally {
         # A throw inside a finally replaces the first error. So a red run

@@ -1,14 +1,16 @@
 # Runs one EditMode test assembly in the Unity Editor. The gate, the canary
 # and the local check all use this script.
 #
-# The Editor arguments, the wait time and the printed facts follow the spike
-# runs that passed on the hosted runner. The Editor always gets -force-d3d11
-# and never -nographics, because the tests need a Direct3D 11 device. The
-# four opt-in fixture variables of the repo stay unset, so this script
-# removes them from the environment before the Editor starts and restores
-# them after the run. -OptIn names one or more of the four gates. The named
-# gates go to the Editor child process with the value 1. Every other name
-# is an error.
+# The Editor starts through the Unity CLI command unity test. The CLI adds
+# -batchmode, -runTests, -testPlatform and -testResults, and it forwards the
+# Editor arguments after the -- separator. The Editor always gets
+# -force-d3d11 and never -nographics, because the tests need a Direct3D 11
+# device. The CLI gets no --timeout. This script keeps its own deadline,
+# tree stop and hang report. The four opt-in fixture variables of the repo
+# stay unset, so this script removes them from the environment before the
+# Editor starts and restores them after the run. -OptIn names one or more of
+# the four gates. The named gates go to the Editor child process with the
+# value 1. Every other name is an error.
 #
 # The verdict comes from Complete-TestRun in lib/Common.ps1 and from nothing
 # else. The raw Editor log is read for its counts and is then deleted. The
@@ -26,7 +28,8 @@
 # result file go into a temp folder under the system temp folder. The script
 # deletes that folder at the end. The default project is then the checkout
 # root. -ProjectPath overrides both defaults, so the local check can name
-# its own clone. -UnityPath points at another Editor install.
+# its own clone. -UnityPath points at another Editor install. -CliPath
+# points at another Unity CLI executable.
 #
 # Dot-source this file to get its functions. Run it directly to run tests.
 param(
@@ -34,6 +37,7 @@ param(
     [string]$ProjectPath = '',
     [switch]$AsLowUser,
     [string]$UnityPath = '',
+    [string]$CliPath = '',
     [string[]]$OptIn = @(),
     [int]$TimeoutMinutes = 55
 )
@@ -88,36 +92,54 @@ function Restore-OptInGateVariables($saved) {
     }
 }
 
-# Builds the Editor arguments for one EditMode test run. The order and the
-# values follow the spike runs, with one addition. The Editor also gets
-# -automated. Together with -runTests, that switch makes the Unity Test
-# Framework write one line per test start and per test end into the Editor
-# log. The hang report reads those lines. The switch changes nothing else in
-# the run. It only sets one flag in one analytics event of the test
-# framework. Pure helper, so the tests can check every argument without an
-# Editor.
-function Get-UnityTestArguments([string]$projectPath, [string]$logPath, [string]$assembly, [string]$resultsPath) {
+# Builds the unity test arguments for one EditMode run. The CLI owns
+# -batchmode, -runTests, -testPlatform and -testResults. The Editor
+# arguments after -- follow the spike runs. The Editor also gets -automated.
+# In a test run, that switch makes the Unity Test Framework write one line
+# per test start and per test end into the Editor log. The hang report reads
+# those lines. The switch changes nothing else in the run. It only sets one
+# flag in one analytics event of the test framework. Pure helper, so the
+# tests can check every argument without an Editor.
+function Get-UnityCliTestArguments([string]$projectPath, [string]$unityExe, [string]$logPath, [string]$assembly, [string]$resultsPath) {
     return @(
-        '-batchmode',
+        'test', $projectPath,
+        '--mode', 'EditMode',
+        '--output', $resultsPath,
+        '-e', $unityExe,
+        '--non-interactive', '--no-banner',
+        '--',
         '-force-d3d11',
         '-automated',
-        '-projectPath', $projectPath,
         '-logFile', $logPath,
-        '-runTests', '-testPlatform', 'EditMode',
-        '-assemblyNames', $assembly,
-        '-testResults', $resultsPath
+        '-assemblyNames', $assembly
     )
 }
 
-# Starts the Editor in this session and waits for it. The behavior follows
-# Start-Tool of the spike in its session mode. The output goes to files, so
-# no Editor text reaches the console. The function returns Finished,
-# ExitCode and Stopped. After a timeout the process tree is stopped, the
-# function waits up to ten seconds for the process to be gone, and ExitCode
-# is -1. Stopped is true when the process is gone at the return. A process
-# that is still there is a fact for the hang report, so the function does
-# not wait longer. Start-AsLowUser in lib/Isolation.ps1 returns the same
-# three values.
+# Joins arguments into one Windows command line. An argument with white
+# space gets double quotes, so a path under Program Files stays one
+# argument. An argument with a double quote, or one that needs quotes and
+# ends in a backslash, cannot be passed safely, so it throws. Pure helper,
+# so the tests can check the quoting without a process.
+function Join-ProcessArguments([string[]]$arguments) {
+    $parts = foreach ($argument in $arguments) {
+        $needsQuotes = $argument -match '\s' -or $argument.Length -eq 0
+        if ($argument.Contains('"') -or ($needsQuotes -and $argument.EndsWith('\'))) {
+            throw (Redact "This argument cannot be passed on a command line: $argument")
+        }
+        if ($needsQuotes) { '"' + $argument + '"' } else { $argument }
+    }
+    return ($parts -join ' ')
+}
+
+# Starts the unity test process in this session and waits for it. The
+# behavior follows Start-Tool of the spike in its session mode. The output
+# goes to files, so no CLI or Editor text reaches the console. The function
+# returns Finished, ExitCode and Stopped. After a timeout the process tree,
+# with the Editor in it, is stopped, the function waits up to ten seconds
+# for the process to be gone, and ExitCode is -1. Stopped is true when the
+# process is gone at the return. A process that is still there is a fact for
+# the hang report, so the function does not wait longer. Start-AsLowUser in
+# lib/Isolation.ps1 returns the same three values.
 function Start-EditorProcess([string]$file, [string]$arguments, [string]$stdoutPath, [string]$stderrPath, [int]$timeoutMs) {
     $process = Start-Process -FilePath $file -ArgumentList $arguments -PassThru -NoNewWindow `
         -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
@@ -143,6 +165,9 @@ if ($MyInvocation.InvocationName -ne '.') {
     $unityExe = $paths.UnityExe
     if ($UnityPath) { $unityExe = $UnityPath }
     if (-not (Test-Path -LiteralPath $unityExe)) { throw 'The Unity Editor executable is missing at the expected path.' }
+    $cliExe = $paths.UnityCli
+    if ($CliPath) { $cliExe = $CliPath }
+    if (-not (Test-Path -LiteralPath $cliExe)) { throw 'The Unity CLI executable is missing at the expected path.' }
 
     $projectPath = $paths.Root
     $out = $paths.Out
@@ -164,17 +189,22 @@ if ($MyInvocation.InvocationName -ne '.') {
     $savedFixtures = Save-OptInGateVariables $OptIn
 
     try {
-        $arguments = Get-UnityTestArguments $projectPath $logPath $Assembly $resultsPath
+        $arguments = Get-UnityCliTestArguments $projectPath $unityExe $logPath $Assembly $resultsPath
+        # The CLI must not check for updates or send crash reports. Start-AsLowUser
+        # copies this environment to the low user process.
+        $env:UNITY_NO_UPDATE_CHECK = '1'
+        $env:UNITY_NO_CRASH_REPORT = '1'
         Say (Redact "- runtests: EditMode run of $Assembly starts")
         $runStartedUtc = [DateTime]::UtcNow
+        $commandLine = Join-ProcessArguments $arguments
         if ($AsLowUser) {
-            $run = Start-AsLowUser $unityExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
+            $run = Start-AsLowUser $cliExe $commandLine $stdoutPath $stderrPath $timeoutMs
         }
         else {
-            $run = Start-EditorProcess $unityExe ($arguments -join ' ') $stdoutPath $stderrPath $timeoutMs
+            $run = Start-EditorProcess $cliExe $commandLine $stdoutPath $stderrPath $timeoutMs
         }
-        $unityExit = [int]$run.ExitCode
-        Say "- unity exit code: $unityExit"
+        $testExit = [int]$run.ExitCode
+        Say "- unity test exit code: $testExit"
         if (-not $run.Finished) {
             # A timed-out run fails here, before Get-LogFacts. That read
             # passes over the whole log, and the log of a hang is larger than
@@ -188,7 +218,7 @@ if ($MyInvocation.InvocationName -ne '.') {
         Say "- shader error lines: $($logFacts.Shader), compile error lines: $($logFacts.Compile)"
         Say "- log lines about licensing: $($logFacts.Licensing)"
         Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
-        Complete-TestRun $resultsPath $Assembly $unityExit $logFacts $OptIn
+        Complete-TestRun $resultsPath $Assembly $testExit $logFacts $OptIn
         Say '- runtests: the run is green'
     }
     finally {

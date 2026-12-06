@@ -11,7 +11,7 @@ Describe 'Test runner' {
 
         # The tests below must fail when a function is missing. They must not
         # pass because a throw test silently swallowed the error.
-        foreach ($name in 'Get-LogFacts', 'Complete-TestRun', 'Get-UnityTestArguments',
+        foreach ($name in 'Get-LogFacts', 'Complete-TestRun', 'Get-UnityCliTestArguments', 'Join-ProcessArguments',
             'Save-OptInGateVariables', 'Restore-OptInGateVariables') {
             Get-Command $name -ErrorAction Stop | Out-Null
         }
@@ -149,38 +149,48 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
-    Context 'Unity test arguments' {
-        It 'PassesForceD3D11AndNeverNographics' {
-            $arguments = Get-UnityTestArguments '<project-path>' '<log-path>' $assembly '<results-path>'
-            $arguments | Should -Contain '-batchmode'
-            $arguments | Should -Contain '-force-d3d11'
+    Context 'Unity CLI test arguments' {
+        It 'BuildsTheExactUnityTestCommandLine' {
+            # The CLI owns -batchmode, -runTests, -testPlatform and
+            # -testResults. It forwards the rest after the separator. The
+            # order is part of the contract, so a stray or a reordered
+            # argument fails here.
+            $arguments = Get-UnityCliTestArguments '<project-path>' '<unity-exe>' '<log-path>' $assembly '<results-path>'
+            $arguments | Should -Be @(
+                'test', '<project-path>', '--mode', 'EditMode', '--output', '<results-path>',
+                '-e', '<unity-exe>', '--non-interactive', '--no-banner', '--',
+                '-force-d3d11', '-automated', '-logFile', '<log-path>', '-assemblyNames', $assembly)
+        }
+
+        It 'NeverPassesNographicsOrACliTimeout' {
+            # The tests need a Direct3D 11 device. The script keeps its own
+            # deadline, tree stop and hang report, so the CLI gets no timeout.
+            $arguments = Get-UnityCliTestArguments '<project-path>' '<unity-exe>' '<log-path>' $assembly '<results-path>'
             $arguments | Should -Not -Contain '-nographics'
-        }
-
-        It 'RunsTheNamedAssemblyInEditMode' {
-            $arguments = Get-UnityTestArguments '<project-path>' '<log-path>' $assembly '<results-path>'
-            $arguments | Should -Contain '-runTests'
-            (Get-ArgumentValue $arguments '-testPlatform') | Should -Be 'EditMode'
-            # The value after -assemblyNames must be the assembly and nothing
-            # else, so a stray name can never widen the run.
-            (Get-ArgumentValue $arguments '-assemblyNames') | Should -Be $assembly
-        }
-
-        It 'PointsProjectLogAndResultsAtTheGivenPaths' {
-            $arguments = Get-UnityTestArguments '<project-path>' '<log-path>' $assembly '<results-path>'
-            (Get-ArgumentValue $arguments '-projectPath') | Should -Be '<project-path>'
-            (Get-ArgumentValue $arguments '-logFile') | Should -Be '<log-path>'
-            (Get-ArgumentValue $arguments '-testResults') | Should -Be '<results-path>'
+            $arguments | Should -Not -Contain '--timeout'
         }
 
         It 'PassesAutomatedSoTheTestFrameworkLogsTestStartsAndEnds' {
             # The Unity Test Framework writes one ##utp line per test start and
             # per test end into the Editor log, but only when the command line
-            # holds -automated and -runTests. The hang report reads those
-            # lines. Without the switch the report can never name a test.
-            $arguments = Get-UnityTestArguments '<project-path>' '<log-path>' $assembly '<results-path>'
-            $arguments | Should -Contain '-automated'
-            $arguments | Should -Contain '-runTests'
+            # holds -automated and the run is a test run. The hang report reads
+            # those lines. Without the switch the report can never name a test.
+            $arguments = Get-UnityCliTestArguments '<project-path>' '<unity-exe>' '<log-path>' $assembly '<results-path>'
+            $separator = [array]::IndexOf($arguments, '--')
+            [array]::IndexOf($arguments, '-automated') | Should -BeGreaterThan $separator
+        }
+
+        It 'QuotesAnArgumentWithASpaceWhenItJoinsTheCommandLine' {
+            # On 2026-12-05 a local Editor path under Program Files reached
+            # unity test unquoted, and the CLI read the path as two
+            # arguments. It exited 6 with no Editor log.
+            Join-ProcessArguments @('-e', 'C:\Program Files\Unity\Editor\Unity.exe', '--no-banner') |
+                Should -BeExactly '-e "C:\Program Files\Unity\Editor\Unity.exe" --no-banner'
+        }
+
+        It 'RefusesAnArgumentWithAQuoteOrATrailingBackslash' {
+            { Join-ProcessArguments @('a"b') } | Should -Throw '*cannot be passed*'
+            { Join-ProcessArguments @('C:\some folder\') } | Should -Throw '*cannot be passed*'
         }
     }
 
@@ -430,6 +440,14 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             { Complete-TestRun $passingXmlPath $assembly 0 $greenFacts } | Should -Not -Throw
             $printed | Should -Contain '- tests: total 3, passed 3, failed 0, skipped 0, inconclusive 0'
             @($printed | Where-Object { $_ -like '  - FAILED *' }) | Should -HaveCount 0
+        }
+
+        It 'NonzeroUnityTestExitFailsAGreenResultFile' {
+            # unity test exits 8 on failed tests and 6 with no verdict. A
+            # green result file never outweighs a nonzero exit code.
+            Mock Say { }
+            { Complete-TestRun $passingXmlPath $assembly 6 $greenFacts } |
+                Should -Throw '*unity test exit code was not zero: 6*'
         }
 
         It 'ARedRunPrintsTheWholeNameAndPackageFramesAndStillAuditsSkips' {
