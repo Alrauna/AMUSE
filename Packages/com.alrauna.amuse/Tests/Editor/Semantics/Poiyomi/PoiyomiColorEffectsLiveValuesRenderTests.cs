@@ -356,6 +356,151 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Describe(before) + ".");
         }
 
+        // --- Falsifier 1: the RGB channel liveness reads the clock ---
+
+        /// <summary>
+        /// How many steps each clock phase of the sweep takes.
+        /// </summary>
+        private const int ClockPhaseSteps = 12;
+
+        /// <summary>
+        /// The RGB channel families, each with the texture whose
+        /// sample offset the clock moves through the pan member of
+        /// the family.
+        /// </summary>
+        private static readonly Dictionary<string, string>
+            RgbChannelTextures = new Dictionary<string, string>
+        {
+            ["PROP_REDTEXTURE"] = "_RedTexture",
+            ["PROP_GREENTEXTURE"] = "_GreenTexture",
+            ["PROP_BLUETEXTURE"] = "_BlueTexture",
+            ["PROP_ALPHATEXTURE"] = "_AlphaTexture",
+            ["PROP_RGBNORMALR"] = "_RgbNormalR",
+            ["PROP_RGBNORMALG"] = "_RgbNormalG",
+            ["PROP_RGBNORMALB"] = "_RgbNormalB",
+            ["PROP_RGBNORMALA"] = "_RgbNormalA",
+        };
+
+        private static IEnumerable<TestCaseData> RgbChannelFamilyCases()
+        {
+            foreach (var pair in RgbChannelTextures)
+            {
+                yield return new TestCaseData(pair.Key, pair.Value)
+                    .SetName("Live family '" + pair.Key +
+                             "' moves the render at every clock phase");
+            }
+        }
+
+        /// <summary>
+        /// The live frame of an RGB channel family reads the clock
+        /// twice. The path fill takes its phase from the clock while
+        /// the path time holds its vendor default. The pan member of
+        /// the family adds a sample offset that grows with the clock.
+        /// A full run reaches the liveness case at an unknown clock
+        /// phase. This case sweeps both phases. The path offset
+        /// stands for the fill phase, and the offset of the family
+        /// texture stands for the pan offset. The perturbation of
+        /// the liveness case must move the render in every cell. A
+        /// mask with a constant dark green or blue channel fails
+        /// here, because the green and blue signals vanish in some
+        /// cells. The full runs of 2026-12-05 on Unity 6000.0.67f1
+        /// met such cells.
+        /// </summary>
+        [Test]
+        [TestCaseSource(nameof(RgbChannelFamilyCases))]
+        public void LiveRgbFamilyMovesTheRenderAtEveryClockPhase(
+            string familyName, string textureName)
+        {
+            var family = FamilyByName(familyName);
+            var shader = LoadShader(false);
+            var material = NewCaseMaterial(shader, family);
+            TurnHalfOfTheOtherGroupKeywordsOn(
+                material, family, HalfA.Contains(familyName) ? "A" : "B");
+            TurnTheFamilyOff(material, family);
+            var perturbed = PerturbedNamesOf(
+                material, family, shader.name);
+            TurnTheFamilyOn(material, family);
+            var unperturbed = Track(new Material(material));
+            foreach (var name in perturbed)
+            {
+                PerturbOneValue(material, name);
+            }
+
+            var offsetName = textureName + "_ST";
+            Assert.That(
+                perturbed, Does.Contain(offsetName),
+                "no-op guard: the liveness case of the family '" +
+                familyName + "' must perturb " + offsetName);
+
+            using var harness = new PoiyomiRenderHarness();
+            Render(harness, unperturbed, null);
+            Color32[] firstBefore = null;
+            var fillPhaseMoves = false;
+            var sampleOffsetMoves = false;
+            var deadCells = new List<string>();
+            for (var fillStep = 0; fillStep < ClockPhaseSteps; fillStep++)
+            {
+                var phase = fillStep / (float)ClockPhaseSteps;
+                var pathOffset = new Vector4(phase, phase, phase, phase);
+                unperturbed.SetVector("_PathOffset", pathOffset);
+                var before = Render(harness, unperturbed, null);
+                if (firstBefore == null)
+                {
+                    firstBefore = before;
+                }
+                else if (!BytesEqual(firstBefore, before))
+                {
+                    fillPhaseMoves = true;
+                }
+
+                Color32[] firstAfter = null;
+                for (var offsetStep = 0; offsetStep < ClockPhaseSteps; offsetStep++)
+                {
+                    var shift = offsetStep / (float)ClockPhaseSteps;
+                    var shifted = Track(new Material(material));
+                    shifted.SetVector("_PathOffset", pathOffset);
+                    var offset = material.GetVector(offsetName);
+                    shifted.SetVector(
+                        offsetName,
+                        new Vector4(
+                            offset.x, offset.y,
+                            offset.z + shift, offset.w + shift));
+                    var after = Render(harness, shifted, null);
+                    if (firstAfter == null)
+                    {
+                        firstAfter = after;
+                    }
+                    else if (!BytesEqual(firstAfter, after))
+                    {
+                        sampleOffsetMoves = true;
+                    }
+
+                    if (BytesEqual(before, after))
+                    {
+                        deadCells.Add(phase.ToString("0.00") + "/" +
+                                      shift.ToString("0.00"));
+                    }
+                }
+            }
+
+            Assert.That(
+                fillPhaseMoves, Is.True,
+                "no-op guard: the path offset must move the frame of " +
+                "the family '" + familyName + "', or the sweep never " +
+                "reaches another fill phase");
+            Assert.That(
+                sampleOffsetMoves, Is.True,
+                "no-op guard: the offset of " + textureName +
+                " must move the perturbed frame, or the sweep never " +
+                "reaches another pan offset");
+            Assert.That(
+                deadCells, Is.Empty,
+                "liveness guard: the perturbation of the family '" +
+                familyName + "' did not move the render in these " +
+                "cells of fill phase and sample offset: " +
+                string.Join(", ", deadCells));
+        }
+
         private static bool NeedsUv1(string familyName)
         {
             return familyName == "EFFECT_BUMP" ||
@@ -690,8 +835,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// A deterministic near black mask with a varying red
-        /// channel. Created once per run.
+        /// A deterministic dark mask. The red and blue channels vary
+        /// along x, and the green channel varies along y. A constant
+        /// dark green or blue channel gave the green and blue
+        /// families a signal of one step on a few pixels, and the
+        /// clock phase of a full run could hide it. Falsifier 1
+        /// holds the margin. Created once per run.
         /// </summary>
         private static Texture2D StaticDarkMaskTexture()
         {
@@ -709,7 +858,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 var x = index % size;
                 var y = index / size;
                 pixels[index] = new Color32(
-                    (byte)(20 + x * 2), (byte)10, (byte)10, 64);
+                    (byte)(20 + x * 2), (byte)(20 + y * 2),
+                    (byte)(20 + x * 2), 64);
             }
 
             texture.SetPixels32(pixels);
