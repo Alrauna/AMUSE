@@ -392,19 +392,19 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// The live frame of an RGB channel family reads the clock
-        /// twice. The path fill takes its phase from the clock while
-        /// the path time holds its vendor default. The pan member of
-        /// the family adds a sample offset that grows with the clock.
-        /// A full run reaches the liveness case at an unknown clock
-        /// phase. This case sweeps both phases. The path offset
-        /// stands for the fill phase, and the offset of the family
-        /// texture stands for the pan offset. The perturbation of
-        /// the liveness case must move the render in every cell. A
-        /// mask with a constant dark green or blue channel fails
-        /// here, because the green and blue signals vanish in some
-        /// cells. The full runs of 2026-12-05 on Unity 6000.0.67f1
-        /// met such cells.
+        /// The pan member of an RGB channel family adds a sample
+        /// offset that grows with the clock. A full run reaches the
+        /// liveness case at an unknown clock phase. The path fill
+        /// read the clock too until the fixture pinned the path
+        /// time. This case sweeps both phases. The offset of the
+        /// family texture stands for the pan offset. The path offset
+        /// stands for the fill phase, so a change of the pinned path
+        /// time cannot hide the signal. The perturbation of the
+        /// liveness case must move the render in every cell. A mask
+        /// with a constant dark green or blue channel fails here,
+        /// because the green and blue signals vanish in some cells.
+        /// The full runs of 2026-12-05 on Unity 6000.0.67f1 met such
+        /// cells.
         /// </summary>
         [Test]
         [TestCaseSource(nameof(RgbChannelFamilyCases))]
@@ -622,6 +622,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_PathTypeG", 0f);
             material.SetFloat("_PathTypeB", 0f);
             material.SetFloat("_PathTypeA", 0f);
+            // The path fill takes its phase from the clock while the
+            // path time holds its vendor default. A full run reaches
+            // a case at an unknown clock phase, so the frame under
+            // test moved from run to run. The pin holds the phase
+            // that a run at clock zero sees.
+            material.SetVector("_PathTime", Vector4.zero);
             // The voronoi color and emission mode replaces the base
             // color with the voronoi cell pattern. The mask of the
             // pattern reads one with the mask texture unassigned, so
