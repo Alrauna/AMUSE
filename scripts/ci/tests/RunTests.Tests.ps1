@@ -142,7 +142,22 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
 </test-run>
 '@
         $inertXmlPath = Write-FixtureFile 'inert-results.xml' $xmlInertRun
-        $greenFacts = @{ Shader = 0; Compile = 0; Licensing = 0 }
+        # Twelve passing tests with durations of 1 to 12 seconds, one test
+        # without a duration, and one test with a duration that is not a
+        # number. The list of the longest tests holds ten of the twelve.
+        $timedCases = @(1..12 | ForEach-Object {
+            "  <test-case fullname=""Alrauna.Amuse.Tests.Editor.TimedTests.Case$($_)"" result=""Passed"" duration=""$($_).0"" />"
+        })
+        $xmlTimedRun = @(
+            '<test-run total="14" passed="14" failed="0" skipped="0" inconclusive="0">'
+            '  <test-suite type="Assembly" name="Alrauna.Amuse.Tests.Editor.dll" fullname="Alrauna.Amuse.Tests.Editor.dll" />'
+            $timedCases
+            '  <test-case fullname="Alrauna.Amuse.Tests.Editor.TimedTests.NoDuration" result="Passed" />'
+            '  <test-case fullname="Alrauna.Amuse.Tests.Editor.TimedTests.BadDuration" result="Passed" duration="abc" />'
+            '</test-run>'
+        )
+        $timedXmlPath = Write-FixtureFile 'timed-results.xml' $xmlTimedRun
+        $greenFacts = @{ Shader = 0; Compile = 0; Licensing = 0; Windows = @{} }
     }
 
     AfterAll {
@@ -266,10 +281,11 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             $logPath = Write-FixtureFile 'shape.log' @('Shader error in A')
             $facts = Get-LogFacts $logPath
             $facts | Should -BeOfType [hashtable]
-            ((@($facts.Keys) | Sort-Object) -join ',') | Should -Be 'Compile,Licensing,Shader'
+            ((@($facts.Keys) | Sort-Object) -join ',') | Should -Be 'Compile,Licensing,Shader,Windows'
             $facts.Shader.GetType().FullName | Should -Be 'System.Int32'
             $facts.Compile | Should -Be 0
             $facts.Licensing | Should -Be 0
+            $facts.Windows.Count | Should -Be 0
         }
 
         It 'GetLogFactsTreatsLineFeedAndCarriageReturnAsLineEnds' {
@@ -353,6 +369,46 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         It 'MissingLogThrowsTheNamedMessage' {
             { Get-LogFacts (Join-Path $tempDir 'no-such-log.log') } | Should -Throw 'The Unity log is missing.'
         }
+
+        It 'GetLogFactsCollectsTheRefreshAndReloadFactsOfEachTestWindow' {
+            # The line shapes are the shapes of a Unity 6000.0 Editor log. The
+            # refresh before the first test start counts in no window.
+            $nameA = 'Alrauna.Amuse.Tests.Editor.Semantics.SlowTests.A'
+            $nameB = 'Alrauna.Amuse.Tests.Editor.Semantics.SlowTests.B'
+            $logPath = Write-FixtureFile 'windows.log' @(
+                'Asset Pipeline Refresh (id=0a1b2c): Total: 2.000 seconds - Initiated by RefreshV2(NoUpdateAssetOptions)'
+                "##utp:{""type"":""TestStatus"",""phase"":""Begin"",""time"":1764518401000,""version"":2,""processId"":321,""name"":""$nameA"",""state"":""Inconclusive""}"
+                'Asset Pipeline Refresh (id=3d4e5f): Total: 0.250 seconds - Initiated by RefreshV2(AllowForceSynchronousImport)'
+                'Asset Pipeline Refresh (id=6a7b8c): Total: 175.000 seconds - Initiated by StopAssetImportingV2(NoUpdateAssetOptions)'
+                'Begin MonoManager ReloadAssembly'
+                "##utp:{""type"":""TestStatus"",""phase"":""End"",""time"":1764518582200,""version"":2,""processId"":321,""name"":""$nameA"",""state"":""Failure""}"
+                "##utp:{""type"":""TestStatus"",""phase"":""Begin"",""time"":1764518600000,""version"":2,""processId"":321,""name"":""$nameB"",""state"":""Inconclusive""}"
+                'Asset Pipeline Refresh (id=9d0e1f): Total: 1.500 seconds - Initiated by RefreshV2(AllowForceSynchronousImport)'
+            )
+            $facts = Get-LogFacts $logPath
+            $facts.Windows.Count | Should -Be 2
+            $a = $facts.Windows[$nameA]
+            $a.Refreshes | Should -Be 2
+            $a.RefreshSeconds | Should -Be 175.25
+            $a.LongestRefreshSeconds | Should -Be 175
+            $a.LongestRefreshBy | Should -BeExactly 'StopAssetImportingV2(NoUpdateAssetOptions)'
+            $a.DomainReloads | Should -Be 1
+            ($a.EndMs - $a.StartMs) | Should -Be 181200
+            $b = $facts.Windows[$nameB]
+            $b.Refreshes | Should -Be 1
+            $b.EndMs | Should -Be 0
+        }
+
+        It 'GetLogFactsIgnoresARefreshLineOutsideTheFullShape' {
+            $name = 'Alrauna.Amuse.Tests.Editor.Semantics.SlowTests.C'
+            $logPath = Write-FixtureFile 'bad-refresh.log' @(
+                "##utp:{""type"":""TestStatus"",""phase"":""Begin"",""time"":1764518401000,""version"":2,""processId"":321,""name"":""$name"",""state"":""Inconclusive""}"
+                'Asset Pipeline Refresh (id=ab12): Total: soon seconds - Initiated by X'
+                "##utp:{""type"":""TestStatus"",""phase"":""End"",""time"":1764518402000,""version"":2,""processId"":321,""name"":""$name"",""state"":""Success""}"
+            )
+            $facts = Get-LogFacts $logPath
+            $facts.Windows[$name].Refreshes | Should -Be 0
+        }
     }
 
     Context 'Test run verdict' {
@@ -362,7 +418,7 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         }
 
         It 'CompleteTestRunThrowsOnShaderErrorLinesWithAllTestsPassing' {
-            { Complete-TestRun $passingXmlPath $assembly 0 @{ Shader = 1; Compile = 0; Licensing = 0 } } |
+            { Complete-TestRun $passingXmlPath $assembly 0 @{ Shader = 1; Compile = 0; Licensing = 0; Windows = @{} } } |
                 Should -Throw '*shader or compile errors*'
         }
 
@@ -397,7 +453,7 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         }
 
         It 'CompleteTestRunThrowsOnCompileErrorLinesWithAllTestsPassing' {
-            { Complete-TestRun $passingXmlPath $assembly 0 @{ Shader = 0; Compile = 2; Licensing = 0 } } |
+            { Complete-TestRun $passingXmlPath $assembly 0 @{ Shader = 0; Compile = 2; Licensing = 0; Windows = @{} } } |
                 Should -Throw '*shader or compile errors*'
         }
 
@@ -476,6 +532,47 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             Mock Say { }
             { Complete-TestRun $failedBadSkipXmlPath $assembly 0 $greenFacts } |
                 Should -Throw '*no gate explains*not installed*'
+        }
+
+        It 'CompleteTestRunPrintsTheLongestTestsInOrder' {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            { Complete-TestRun $timedXmlPath $assembly 0 $greenFacts } | Should -Not -Throw
+            $printed | Should -Contain '- longest tests:'
+            $timedLines = @($printed | Where-Object { $_ -like '  - * s *' })
+            $timedLines | Should -HaveCount 10
+            $timedLines[0] | Should -BeExactly '  - 12.0 s Alrauna.Amuse.Tests.Editor.TimedTests.Case12'
+            $timedLines[9] | Should -BeExactly '  - 3.0 s Alrauna.Amuse.Tests.Editor.TimedTests.Case3'
+            @($printed | Where-Object { $_ -match 'NoDuration|BadDuration' }) | Should -HaveCount 0
+        }
+
+        It 'CompleteTestRunSaysWhenNoTestCaseHoldsADuration' {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            { Complete-TestRun $passingXmlPath $assembly 0 $greenFacts } | Should -Not -Throw
+            $printed | Should -Contain '- longest tests: no test case holds a duration'
+        }
+
+        It 'CompleteTestRunPrintsTheLogWindowOfAFailedTest' {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            $window = [pscustomobject]@{
+                StartMs = 1000L; EndMs = 182200L; Refreshes = 34; RefreshSeconds = 179.8
+                LongestRefreshSeconds = 175.0; LongestRefreshBy = 'RefreshV2(AllowForceSynchronousImport)'; DomainReloads = 0
+            }
+            $facts = @{
+                Shader = 0; Compile = 0; Licensing = 0
+                Windows = @{ 'Namespace.A test with user@example.com and a::colon fails' = $window }
+            }
+            { Complete-TestRun $failedXmlPath $assembly 0 $facts } | Should -Throw '*failed tests*'
+            $printed | Should -Contain '      log window: 181.2 s, asset refreshes 34 taking 179.8 s, longest 175.0 s by RefreshV2(AllowForceSynchronousImport), domain reloads 0'
+        }
+
+        It 'CompleteTestRunSaysWhenAFailedTestHasNoWindow' {
+            $printed = [System.Collections.Generic.List[string]]::new()
+            Mock Say { param($text) $printed.Add([string]$text) }
+            { Complete-TestRun $failedXmlPath $assembly 0 $greenFacts } | Should -Throw '*failed tests*'
+            $printed | Should -Contain '      log window: no test start line in the Editor log'
         }
     }
 

@@ -13,9 +13,11 @@
 # value 1. Every other name is an error.
 #
 # The verdict comes from Complete-TestRun in lib/Common.ps1 and from nothing
-# else. The raw Editor log is read for its counts and is then deleted. The
-# script never prints it. One case prints safe lines from the log. A run
-# that does not end in -TimeoutMinutes minutes prints the hang report of
+# else. The raw Editor log is read for its counts and for the refresh and
+# reload facts of each test window, and it is then deleted. The result file
+# gives the longest tests of the run. The script never prints the raw log.
+# One case prints safe lines from the log. A run that does not end in
+# -TimeoutMinutes minutes prints the hang report of
 # Complete-TimedOutRun. Then it fails with a named error before the
 # whole-log read. The Editor gets -automated, so the Unity Test Framework
 # writes one line per test start and per test end into the log. The hang
