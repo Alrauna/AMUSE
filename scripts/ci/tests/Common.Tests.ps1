@@ -199,6 +199,7 @@ Describe 'Common library' {
             $result.Skipped | Should -Be 1
             $result.Inconclusive | Should -Be 0
             @($result.FailedNames) | Should -Be @('AMUSE.Product.Tests.OrderTests.Keeps_Ledger')
+            @($result.Longest).Count | Should -Be 0
         }
 
         It 'ReadNUnitResultThrowsOnMissingFile' {

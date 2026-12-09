@@ -67,10 +67,11 @@ function ConvertTo-LicensingArguments([string]$email, [string]$password) {
 }
 
 # Reads a NUnit 3 result file. The root element is test-run. Returns the
-# counters, the full names of the failed tests, and the leaf names of the
-# assembly suites without the .dll suffix. Unity can write the assembly
-# suite name as a full path with forward or back separators, so only the
-# part after the last separator stays. Throws when the file is missing.
+# counters, the full names of the failed tests, the leaf names of the
+# assembly suites without the .dll suffix, and the longest test cases. Unity
+# can write the assembly suite name as a full path with forward or back
+# separators, so only the part after the last separator stays. Throws when
+# the file is missing.
 function Read-NUnitResult([string]$xmlPath) {
     if (-not (Test-Path $xmlPath)) { throw 'The result file is missing.' }
     [xml]$xml = Get-Content -Path $xmlPath -Raw
@@ -103,6 +104,20 @@ function Read-NUnitResult([string]$xmlPath) {
             Reason = $(if ($node) { [string]$node.InnerText } else { '' })
         }
     })
+    # The longest test cases of the run, at most ten, the longest first. They
+    # show where the time of a run went, also on a green run. A case whose
+    # duration does not parse as a number is left out. It does not count as
+    # zero. GetAttribute gives empty text for a missing attribute, so a case
+    # without a duration does not throw under strict mode.
+    $timed = [System.Collections.Generic.List[object]]::new()
+    foreach ($node in $xml.SelectNodes('//test-case')) {
+        $seconds = 0.0
+        if ([double]::TryParse($node.GetAttribute('duration'), [Globalization.NumberStyles]::Float,
+                [Globalization.CultureInfo]::InvariantCulture, [ref]$seconds)) {
+            $timed.Add([pscustomobject]@{ Name = $node.GetAttribute('fullname'); Seconds = $seconds })
+        }
+    }
+    $longest = @($timed | Sort-Object -Property Seconds -Descending -Stable | Select-Object -First 10)
     return [pscustomobject]@{
         Total = [int]$run.total
         Passed = [int]$run.passed
@@ -114,6 +129,7 @@ function Read-NUnitResult([string]$xmlPath) {
         FailedStackTraces = $stackTraces
         Skips = $skips
         Assemblies = $assemblies
+        Longest = $longest
     }
 }
 
@@ -180,6 +196,29 @@ function Format-FailedMessageLine([string]$message) {
     $text = $message.Trim()
     if ($text.Length -gt 300) { $text = $text.Substring(0, 300) + '...' }
     return Redact "      message: $text"
+}
+
+# Builds the printed line with the Editor log facts of one failed test. The
+# window is the time from the test start line to the test end line. Inside
+# it, the line counts the asset refreshes, their time, the longest refresh
+# with its cause, and the domain reloads. So a failed test that waited on
+# the asset pipeline or on a script reload shows it. The line holds only
+# numbers and the cause name that Unity writes. It passes through Redact
+# like the message line. Pure helper, so the tests can check every shape
+# without an Editor.
+function Format-LogWindowLine($windows, [string]$fullName) {
+    $w = $windows[$fullName]
+    if ($null -eq $w) { return '      log window: no test start line in the Editor log' }
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
+    if ($w.EndMs -eq 0) { $window = 'no end line' }
+    elseif ($w.StartMs -gt 0 -and $w.EndMs -ge $w.StartMs) { $window = "$((($w.EndMs - $w.StartMs) / 1000).ToString('F1', $invariant)) s" }
+    else { $window = 'no time' }
+    $refresh = ([double]$w.RefreshSeconds).ToString('F1', $invariant)
+    $longest = ''
+    if ($w.Refreshes -gt 0) {
+        $longest = ", longest $(([double]$w.LongestRefreshSeconds).ToString('F1', $invariant)) s by $($w.LongestRefreshBy)"
+    }
+    return Redact "      log window: $window, asset refreshes $($w.Refreshes) taking $refresh s$longest, domain reloads $($w.DomainReloads)"
 }
 
 # Builds the printed frame lines of one failed test. A frame only helps when
@@ -289,6 +328,15 @@ function Assert-TestRun($result, [string]$assembly, [int]$testExit) {
 # there. The function throws when the log is missing, because a run without
 # a log proves nothing.
 #
+# The same pass also collects the facts of each test window. A window starts
+# at the ##utp start line of a test and ends at its end line. Inside it, the
+# pass counts the asset refreshes with their time and their longest cause,
+# and the domain reloads. The key of the Windows table is the full name of
+# the test. A later start line of the same name replaces its window. A line
+# outside every window counts in no window. The id of a refresh is never
+# kept. The line shapes are the shapes of a Unity 6000.0.67f1 Editor log of
+# 2026-12-09.
+#
 # The function reads the log in one streaming pass. Get-Content hands out the
 # lines in blocks, and one loop counts every shape. The log is never loaded
 # whole. The earlier code loaded the whole log and then ran three more passes
@@ -304,17 +352,55 @@ function Get-LogFacts([string]$logPath) {
     $shader = 0
     $compile = 0
     $licensing = 0
+    $windows = [hashtable]::new([StringComparer]::Ordinal)
+    $current = $null
+    $currentName = $null
+    $refreshPattern = '^Asset Pipeline Refresh \(id=[0-9a-fA-F]+\): Total: (?<seconds>[0-9]+(?:\.[0-9]+)?) seconds - Initiated by (?<by>\S+)'
+    $invariant = [Globalization.CultureInfo]::InvariantCulture
     Get-Content -LiteralPath $logPath -ReadCount 10000 | ForEach-Object {
         foreach ($line in $_) {
             if ($line -match 'Shader error in') { $shader++ }
             if ($line -match 'error CS\d+|Scripts have compiler errors|Compilation failed') { $compile++ }
             if ($line -match 'icens') { $licensing++ }
+            # Most lines stop here, so the window facts cost one more match
+            # per line.
+            if ($line -notmatch '^(?:##utp:|Asset Pipeline Refresh |Begin MonoManager ReloadAssembly)') { continue }
+            if ($line -match '^##utp:') {
+                foreach ($testEvent in @(Get-TestEvents @($line))) {
+                    if ($testEvent.Phase -eq 'Begin') {
+                        $current = [pscustomobject]@{
+                            StartMs = $testEvent.TimeMs; EndMs = 0L; Refreshes = 0; RefreshSeconds = 0.0
+                            LongestRefreshSeconds = 0.0; LongestRefreshBy = ''; DomainReloads = 0
+                        }
+                        $windows[$testEvent.Name] = $current
+                        $currentName = $testEvent.Name
+                    }
+                    elseif ($null -ne $current -and $testEvent.Name -ceq $currentName) {
+                        $current.EndMs = $testEvent.TimeMs
+                        $current = $null
+                        $currentName = $null
+                    }
+                }
+                continue
+            }
+            if ($null -eq $current) { continue }
+            if ($line -match $refreshPattern) {
+                $seconds = [double]::Parse($Matches.seconds, $invariant)
+                $current.Refreshes++
+                $current.RefreshSeconds += $seconds
+                if ($seconds -gt $current.LongestRefreshSeconds) {
+                    $current.LongestRefreshSeconds = $seconds
+                    $current.LongestRefreshBy = $Matches.by
+                }
+            }
+            elseif ($line -match '^Begin MonoManager ReloadAssembly') { $current.DomainReloads++ }
         }
     }
     return @{
         Shader = $shader
         Compile = $compile
         Licensing = $licensing
+        Windows = $windows
     }
 }
 
@@ -341,20 +427,29 @@ function Get-LogTail([string]$logPath, [int]$lineCount) {
     return @{ Lines = $lines; SizeBytes = $size; WholeLog = ($lines.Count -lt $lineCount); ReadError = '' }
 }
 
-# Prints the counters, the failed test names, the messages and the stack
-# frames of one run and then fails closed. The counters and the failure
-# details print before every check, so a failed run still reports its numbers
-# and names the place of each failure. The log check runs after the run
-# checks, so shader and compile errors fail the run even when every test
-# passed. A missing result file, zero tests, a missing assembly, a failed
-# test, an inconclusive test or a non-zero unity test exit code stops the run
-# through Assert-TestRun. The skip audit runs even when Assert-TestRun
-# throws, so a red run still audits every skip and prints the count for each
-# unset gate. A skip that the gates of the run do not explain stops the run
-# through Assert-SkipsAreKnown.
+# Prints the counters, the longest tests, the failed test names, the
+# messages, the stack frames and the log window facts of one run and then
+# fails closed. The longest tests come from the result file. The log window
+# facts come from Get-LogFacts. The counters and the failure details print
+# before every check, so a failed run still reports its numbers and names the
+# place of each failure. The log check runs after the run checks, so shader
+# and compile errors fail the run even when every test passed. A missing
+# result file, zero tests, a missing assembly, a failed test, an inconclusive
+# test or a non-zero unity test exit code stops the run through
+# Assert-TestRun. The skip audit runs even when Assert-TestRun throws, so a
+# red run still audits every skip and prints the count for each unset gate.
+# A skip that the gates of the run do not explain stops the run through
+# Assert-SkipsAreKnown.
 function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$testExit, $logFacts, [string[]]$optIn = @()) {
     $result = Read-NUnitResult $xmlPath
     Say "- tests: total $($result.Total), passed $($result.Passed), failed $($result.Failed), skipped $($result.Skipped), inconclusive $($result.Inconclusive)"
+    $longest = @($result.Longest)
+    if ($longest.Count -lt 1) { Say '- longest tests: no test case holds a duration' }
+    else {
+        Say '- longest tests:'
+        $invariant = [Globalization.CultureInfo]::InvariantCulture
+        foreach ($case in $longest) { Say "  - $($case.Seconds.ToString('F1', $invariant)) s $(Protect-TestName $case.Name)" }
+    }
     $names = @($result.FailedNames)
     $messages = @($result.FailedMessages)
     $stacks = @($result.FailedStackTraces)
@@ -366,6 +461,7 @@ function Complete-TestRun([string]$xmlPath, [string]$assembly, [int]$testExit, $
             if ($frames.Count -lt 1) { Say '      frame: none inside the AMUSE packages' }
             foreach ($frame in $frames) { Say $frame }
         }
+        Say (Format-LogWindowLine $logFacts['Windows'] $names[$i])
     }
     try {
         Assert-TestRun $result $assembly $testExit
