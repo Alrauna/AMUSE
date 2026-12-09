@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using NUnit.Framework;
 using UnityEditor;
@@ -37,13 +38,63 @@ namespace Alrauna.Amuse.Tests.Editor.Shared
             string properties)
         {
             return WriteTestShader(
-                path,
-                "Shader \"" + shaderName + "\"\n" +
-                "{\n" +
-                (properties == null
-                    ? ""
-                    : "    Properties\n    {" + properties + "\n    }\n") +
-                "    SubShader { Pass {} }\n}\n");
+                path, StandInShaderText(shaderName, properties));
+        }
+
+        /// <summary>
+        /// Writes and imports many stand-in shaders of the shared shape in
+        /// one import batch, and returns them in input order. Each single
+        /// import runs one asset refresh, and a refresh can stall on a CI
+        /// runner. One batch gives a test with many stand-ins one refresh
+        /// window and not one window per shader. The canary of 2026-12-07
+        /// timed out in a test with 34 single imports.
+        /// </summary>
+        internal static Shader[] WriteStandInShaders(
+            IReadOnlyList<(string Path, string ShaderName, string Properties)>
+                standIns)
+        {
+            foreach (var entry in standIns)
+            {
+                File.WriteAllText(
+                    entry.Path,
+                    StandInShaderText(entry.ShaderName, entry.Properties));
+            }
+
+            AssetDatabase.StartAssetEditing();
+            try
+            {
+                foreach (var entry in standIns)
+                {
+                    AssetDatabase.ImportAsset(
+                        entry.Path, ImportAssetOptions.ForceSynchronousImport);
+                }
+            }
+            finally
+            {
+                AssetDatabase.StopAssetEditing();
+            }
+
+            var shaders = new Shader[standIns.Count];
+            for (var i = 0; i < standIns.Count; i++)
+            {
+                shaders[i] =
+                    AssetDatabase.LoadAssetAtPath<Shader>(standIns[i].Path);
+                Assert.That(shaders[i], Is.Not.Null, standIns[i].Path);
+            }
+
+            return shaders;
+        }
+
+        private static string StandInShaderText(
+            string shaderName,
+            string properties)
+        {
+            return "Shader \"" + shaderName + "\"\n" +
+                   "{\n" +
+                   (properties == null
+                       ? ""
+                       : "    Properties\n    {" + properties + "\n    }\n") +
+                   "    SubShader { Pass {} }\n}\n";
         }
 
         /// <summary>

@@ -676,49 +676,50 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         [Test]
         public void SelectionRefusesNearCutoutLilToonShaderNames()
         {
-            foreach (var shaderName in new[]
-                     {
-                         "Hidden/lilToonCutoutOutlineX",
-                         "Hidden/lilToonOnePassTransparentX",
-                         "Hidden/lilToonTwoPassTransparentX",
-                         "Hidden/lilToonTransparentOutlineX",
-                         "Hidden/lilToonOnePassTransparentOutlineX",
-                         "Hidden/lilToonTwoPassTransparentOutlineX",
-                         "Hidden/lilToonOutlineCutout",
-                         "Hidden/lilToonOutlineTransparent",
-                         "Hidden/lilToonOutlineX",
-                         "_lil/[Optional] lilToonOutlineOnly",
-                         "_lil/[Optional] lilToonOutlineOnlyCutout",
-                         "_lil/[Optional] lilToonOutlineOnlyTransparent",
-                         "Hidden/lilToonLite",
-                         "Hidden/lilToonLiteCutout",
-                         "_lil/[Optional] lilToonLiteOverlay",
-                         "_lil/[Optional] lilToonLiteOverlayOnePass",
-                         "Hidden/lilToonTessellation",
-                         "Hidden/lilToonTessellationCutout",
-                         "Hidden/lilToonRefraction",
-                         "Hidden/lilToonRefractionBlur",
-                         "Hidden/lilToonFur",
-                         "Hidden/lilToonFurCutout",
-                         "Hidden/lilToonFurTwoPass",
-                         "_lil/[Optional] lilToonFurOnlyTransparent",
-                         "_lil/[Optional] lilToonFurOnlyCutout",
-                         "_lil/[Optional] lilToonFurOnlyTwoPass",
-                         "Hidden/lilToonGem",
-                         "_lil/[Optional] lilToonFakeShadow",
-                         "_lil/[Optional] lilToonOverlay",
-                         "_lil/[Optional] lilToonOverlayOnePass",
-                         "Hidden/lilToonMultiRefraction",
-                         "Hidden/lilToonMultiFur",
-                         "Hidden/lilToonMultiGem",
-                         "Custom/GeneratedLilToonContainer",
-                     })
+            var shaderNames = new[]
             {
-                var material = NewMaterial(
-                    "refused-" + shaderName.Replace('/', '-') + ".shader",
-                    shaderName,
-                    CutoutProperties());
+                "Hidden/lilToonCutoutOutlineX",
+                "Hidden/lilToonOnePassTransparentX",
+                "Hidden/lilToonTwoPassTransparentX",
+                "Hidden/lilToonTransparentOutlineX",
+                "Hidden/lilToonOnePassTransparentOutlineX",
+                "Hidden/lilToonTwoPassTransparentOutlineX",
+                "Hidden/lilToonOutlineCutout",
+                "Hidden/lilToonOutlineTransparent",
+                "Hidden/lilToonOutlineX",
+                "_lil/[Optional] lilToonOutlineOnly",
+                "_lil/[Optional] lilToonOutlineOnlyCutout",
+                "_lil/[Optional] lilToonOutlineOnlyTransparent",
+                "Hidden/lilToonLite",
+                "Hidden/lilToonLiteCutout",
+                "_lil/[Optional] lilToonLiteOverlay",
+                "_lil/[Optional] lilToonLiteOverlayOnePass",
+                "Hidden/lilToonTessellation",
+                "Hidden/lilToonTessellationCutout",
+                "Hidden/lilToonRefraction",
+                "Hidden/lilToonRefractionBlur",
+                "Hidden/lilToonFur",
+                "Hidden/lilToonFurCutout",
+                "Hidden/lilToonFurTwoPass",
+                "_lil/[Optional] lilToonFurOnlyTransparent",
+                "_lil/[Optional] lilToonFurOnlyCutout",
+                "_lil/[Optional] lilToonFurOnlyTwoPass",
+                "Hidden/lilToonGem",
+                "_lil/[Optional] lilToonFakeShadow",
+                "_lil/[Optional] lilToonOverlay",
+                "_lil/[Optional] lilToonOverlayOnePass",
+                "Hidden/lilToonMultiRefraction",
+                "Hidden/lilToonMultiFur",
+                "Hidden/lilToonMultiGem",
+                "Custom/GeneratedLilToonContainer",
+            };
+            var materials = NewMaterials(
+                "refused-", shaderNames, CutoutProperties());
 
+            for (var i = 0; i < shaderNames.Length; i++)
+            {
+                var shaderName = shaderNames[i];
+                var material = materials[i];
                 var selected =
                     UnityMaterialSemantics.TrySelectAlphaMaterialRequests(
                         material,
@@ -1902,6 +1903,36 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             var material = new Material(shader);
             _batchMaterials.Add(material);
             return material;
+        }
+
+        // Imports all stand-ins in one batch. See
+        // TestShaderWriter.WriteStandInShaders for the reason.
+        private Material[] NewMaterials(
+            string filePrefix,
+            IReadOnlyList<string> shaderNames,
+            string properties)
+        {
+            var standIns =
+                new (string Path, string ShaderName, string Properties)[
+                    shaderNames.Count];
+            for (var i = 0; i < shaderNames.Count; i++)
+            {
+                standIns[i] = (
+                    TempFolder + "/" + filePrefix
+                    + shaderNames[i].Replace('/', '-') + ".shader",
+                    shaderNames[i],
+                    properties);
+            }
+
+            var shaders = TestShaderWriter.WriteStandInShaders(standIns);
+            var materials = new Material[shaders.Length];
+            for (var i = 0; i < shaders.Length; i++)
+            {
+                materials[i] = new Material(shaders[i]);
+                _batchMaterials.Add(materials[i]);
+            }
+
+            return materials;
         }
 
         /// <summary>
