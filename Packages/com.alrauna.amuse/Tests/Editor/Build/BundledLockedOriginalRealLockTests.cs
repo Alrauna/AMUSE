@@ -831,7 +831,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var alignMs = -1.0;
             var restoreMs = -1.0;
             var consistencyMs = -1.0;
-            var coldAlignMs = -1.0;
             var generatedBytes = -1L;
 
             try
@@ -898,10 +897,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         generatedText, originalText, runDate);
                 }
 
-                // Phase one. The align time of a full successful walk,
-                // on a cleared memo (A8.4). The memo entry this call
-                // stores serves the swap-in and the reconstruction below
-                // without a second walk.
+                // Phase one. The align time of a full successful walk, on a
+                // cleared memo (A8.4). This is also the shared cold alignment
+                // cost that every consumer pays once per distinct generated
+                // shader, file reads and digests included, so the report prints
+                // it as the cold align time too. A second cold walk of the same
+                // pair would repeat this walk. On 2026-12-09 one Two Pass walk
+                // took 47 to 64 seconds on a dev machine. The memo entry this
+                // call stores serves the swap-in, the reconstruction and the
+                // preview proofs below without a second walk.
                 LockedSourceAlignmentMemo.Clear();
                 var alignWatch = Stopwatch.StartNew();
                 var aligned = LockedSourceAlignmentMemo.GetOrAlign(
@@ -1047,24 +1051,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     RealVendorLockTestSupport.Dated("the consistency check refused the restored"
                         + " clone", runDate, consistency));
 
-                // Phase three. The cold alignment time. One fresh
-                // alignment call on a cleared memo. This is the shared
-                // cold alignment cost that every consumer pays once per
-                // distinct generated shader, file reads and digests
-                // included. It is not the full dry-run time: the real
-                // dry-run preview runs in phase four.
-                LockedSourceAlignmentMemo.Clear();
-                var coldAlignWatch = Stopwatch.StartNew();
-                var coldAligned = LockedSourceAlignmentMemo.GetOrAlign(
-                    material.shader, shader, properties);
-                coldAlignWatch.Stop();
-                coldAlignMs = coldAlignWatch.Elapsed.TotalMilliseconds;
-                Assert.That(
-                    coldAligned.Succeeded, Is.True,
-                    RealVendorLockTestSupport.Dated("the cold align refused the same pair",
-                        runDate, coldAligned.RefusalDetail));
-
-                // Phase four. The gated integration proof while the
+                // Phase three. The gated integration proof while the
                 // locked material is alive. The normal dry-run preview
                 // runs first, on an owned disposable avatar with
                 // production defaults and both admission flags false.
@@ -1075,7 +1062,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 ReportPhaseTimes(
                     lockCase, runDate, generatedBytes, lockMs, alignMs,
-                    restoreMs, consistencyMs, coldAlignMs);
+                    restoreMs, consistencyMs);
                 if (timingClone != null)
                 {
                     UnityEngine.Object.DestroyImmediate(timingClone);
@@ -1971,12 +1958,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             double lockMs,
             double alignMs,
             double restoreMs,
-            double consistencyMs,
-            double coldAlignMs)
+            double consistencyMs)
         {
             var totalMs = lockMs > 0 && alignMs > 0
                 ? lockMs + alignMs + Math.Max(restoreMs, 0)
                 : -1.0;
+
+            // The coldAlign field prints the phase one time. Phase one runs on
+            // a cleared memo, so it is the cold alignment cost. The field
+            // stays, so the line keeps the shape of the dated records.
             var line = string.Format(
                 CultureInfo.InvariantCulture,
                 "RealLockAcceptance {0} {1} {2}: genBytes {3},"
@@ -1993,7 +1983,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 PhaseText(alignMs),
                 PhaseText(restoreMs),
                 PhaseText(consistencyMs),
-                PhaseText(coldAlignMs),
+                PhaseText(alignMs),
                 totalMs > 0
                     ? string.Format(
                         CultureInfo.InvariantCulture, "{0:F0} ms", totalMs)
