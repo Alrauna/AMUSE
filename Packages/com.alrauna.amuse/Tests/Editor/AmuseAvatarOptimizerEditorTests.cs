@@ -209,13 +209,14 @@ namespace Alrauna.Amuse.Tests.Editor
 
         /// <summary>
         /// --- Falsifier 7: an Atlasing toggle that draws a constant or
-        /// reads another field. Stored false must draw unchecked. ---
+        /// reads another field. Stored true, the value that differs
+        /// from the default, must draw checked. ---
         /// </summary>
         [UnityTest]
         public IEnumerator AtlasingToggleDrawsTheStoredValue()
         {
             var component = NewHiddenComponent();
-            SetSwitch(component, "_atlasingEnabled", false);
+            SetSwitch(component, "_atlasingEnabled", true);
             var drawn = new List<bool>();
             Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
                 .OnAtlasingToggleDrawnForTest = value => drawn.Add(value);
@@ -231,9 +232,9 @@ namespace Alrauna.Amuse.Tests.Editor
 
             Assert.That(drawn, Is.Not.Empty,
                 "the Atlasing toggle must draw");
-            Assert.That(drawn.Last(), Is.False,
-                "a stored false must draw unchecked");
-            Assert.That(component.AtlasingEnabled, Is.False,
+            Assert.That(drawn.Last(), Is.True,
+                "a stored true must draw checked");
+            Assert.That(component.AtlasingEnabled, Is.True,
                 "a plain repaint must not rewrite the switch");
         }
 

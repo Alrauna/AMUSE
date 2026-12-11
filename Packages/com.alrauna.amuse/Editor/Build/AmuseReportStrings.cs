@@ -1324,29 +1324,49 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.atlas.Summary:description"] =
                 "AMUSE built {2} with {3}. The pages add {4} of " +
                 "texture memory. The source textures of the atlased " +
-                "slots use {5}. They stay in the avatar.{6}",
+                "slots use {5}. They can stay in the avatar when " +
+                "another object still uses them.{6}",
             ["amuse.atlas.Summary:hint"] =
                 "Each slot that did not atlas has its own entry with " +
                 "the exact cause.",
+
+            // --- Avatar footprint ---
+            ["amuse.footprint.Summary"] =
+                "AMUSE changed the avatar from {0} to {1} material slots.",
+            ["amuse.footprint.Summary:description"] =
+                "The mesh renderers of the avatar held {0} material " +
+                "slots before AMUSE and {1} after. The 2D textures of " +
+                "their assigned materials used {2} before AMUSE and " +
+                "{3} after. AMUSE counts each texture once. A texture " +
+                "that only an animation assigns does not count.",
+            ["amuse.footprint.Summary:hint"] =
+                "Each alpha separation split adds one material slot. " +
+                "Atlas pages add texture memory. VRChat ranks the " +
+                "avatar by its own rules. Compare these numbers with " +
+                "the performance rank that the VRChat SDK shows.",
 
             // --- Atlas page sets ---
             ["amuse.atlas.PageSet"] =
                 "AMUSE built atlas page set {0} for the shader row " +
                 "'{1}'.",
             ["amuse.atlas.PageSet:description"] =
-                "The set moves {3} onto {2}. The set is merge-ready. " +
-                "One material configuration serves every slot of the " +
-                "set. Only the page texture differs between pages. " +
+                "The set moves {3} onto {2}. The set is a merge-ready " +
+                "candidate. One material configuration serves every " +
+                "slot of the set. AMUSE compared animated properties " +
+                "by name only, so a later merge must check those " +
+                "animations again. Only the page texture differs " +
+                "between pages. " +
                 "The pages add {4} of texture memory. The set " +
-                "copies from {5} with {6}. These sources stay " +
-                "in the avatar, because AMUSE cannot prove that " +
-                "nothing else uses them. Atlasing in AMUSE 0.2.0 " +
+                "copies from {5} with {6}. These sources can stay " +
+                "in the avatar, because AMUSE does not check whether " +
+                "another object uses them. Atlasing in AMUSE 0.2.0 " +
                 "does not reduce draw calls or material slots." +
                 "\n\nPages:\n{7}\n\nSlots:\n{8}",
             ["amuse.atlas.PageSet:hint"] =
                 "Nothing is wrong. Texture memory can grow with " +
                 "atlasing. A later AMUSE version can merge the " +
-                "materials of a merge-ready set.",
+                "materials of a merge-ready candidate after it " +
+                "checks the animations.",
         };
 
 

@@ -289,9 +289,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "_amuseDisabled", true, null, "a disabled component",
                 false)
                 .SetName("DisabledComponentDoesNotActivateThePipeline");
-            // Atlasing defaults on, so this row must switch it off
-            // too. The row contract is that both switches off keep
-            // the whole pipeline idle.
+            // The row switches atlasing off explicitly, so it holds
+            // under either default. The row contract is that both
+            // switches off keep the whole pipeline idle.
             yield return new TestCaseData(
                 "_alphaSeparatorEnabled", false, "_atlasingEnabled",
                 "a switched-off alpha separator with atlasing off",
@@ -2729,6 +2729,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             FixtureAvatarIdentity.AttachVrcDescriptor(root);
             root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.EnableAtlasing(root);
             var controller = new AnimatorController { name = "unallowlisted" };
             var fixture = default(AnalyzableRendererFixture);
 
@@ -2927,6 +2928,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var component =
                 root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.EnableAtlasing(root);
             root.AddComponent<LineRenderer>();
             var controller = new AnimatorController { name = "unallowlisted" };
 

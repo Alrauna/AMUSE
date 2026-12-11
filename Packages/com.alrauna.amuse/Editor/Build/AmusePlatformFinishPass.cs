@@ -401,7 +401,11 @@ namespace Alrauna.Amuse.Editor.Build
 
             // Every shared gate has passed. The atlas pass runs only
             // behind this flag, so it never repeats the lifecycle,
-            // structural graph, or consent checks (D2).
+            // structural graph, or consent checks (D2). The footprint
+            // capture runs here, before the unlock swap-in and before
+            // apply, so it holds the avatar as AMUSE found it.
+            state.FootprintBefore = AvatarFootprint.Capture(
+                context.AvatarRootObject);
             state.SharedGatesPassed = true;
 
             // Atlasing alone needs nothing below: no window note, no

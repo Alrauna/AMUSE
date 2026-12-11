@@ -77,49 +77,41 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
 
-            if (!alphaSeparatorOn || !atlasingOn ||
-                maximumPageSize.HasValue || protectedMipLevelCount.HasValue)
+            var serialized = new SerializedObject(component);
+            if (!alphaSeparatorOn)
             {
-                var serialized = new SerializedObject(component);
-                if (!alphaSeparatorOn)
-                {
-                    var alphaSwitch =
-                        serialized.FindProperty("_alphaSeparatorEnabled");
-                    Assert.That(alphaSwitch, Is.Not.Null,
-                        "AmuseAvatarOptimizer._alphaSeparatorEnabled field pin");
-                    alphaSwitch.boolValue = false;
-                }
-
-                if (!atlasingOn)
-                {
-                    var atlasSwitch =
-                        serialized.FindProperty("_atlasingEnabled");
-                    Assert.That(atlasSwitch, Is.Not.Null,
-                        "AmuseAvatarOptimizer._atlasingEnabled field pin");
-                    atlasSwitch.boolValue = false;
-                }
-
-                if (maximumPageSize.HasValue)
-                {
-                    var pageSize =
-                        serialized.FindProperty("_maximumAtlasPageSize");
-                    Assert.That(pageSize, Is.Not.Null,
-                        "AmuseAvatarOptimizer._maximumAtlasPageSize field pin");
-                    pageSize.intValue = maximumPageSize.Value;
-                }
-
-                if (protectedMipLevelCount.HasValue)
-                {
-                    var protectedCount =
-                        serialized.FindProperty("_protectedMipLevelCount");
-                    Assert.That(protectedCount, Is.Not.Null,
-                        "AmuseAvatarOptimizer._protectedMipLevelCount" +
-                        " field pin");
-                    protectedCount.intValue = protectedMipLevelCount.Value;
-                }
-
-                serialized.ApplyModifiedProperties();
+                var alphaSwitch =
+                    serialized.FindProperty("_alphaSeparatorEnabled");
+                Assert.That(alphaSwitch, Is.Not.Null,
+                    "AmuseAvatarOptimizer._alphaSeparatorEnabled field pin");
+                alphaSwitch.boolValue = false;
             }
+
+            var atlasSwitch = serialized.FindProperty("_atlasingEnabled");
+            Assert.That(atlasSwitch, Is.Not.Null,
+                "AmuseAvatarOptimizer._atlasingEnabled field pin");
+            atlasSwitch.boolValue = atlasingOn;
+
+            if (maximumPageSize.HasValue)
+            {
+                var pageSize =
+                    serialized.FindProperty("_maximumAtlasPageSize");
+                Assert.That(pageSize, Is.Not.Null,
+                    "AmuseAvatarOptimizer._maximumAtlasPageSize field pin");
+                pageSize.intValue = maximumPageSize.Value;
+            }
+
+            if (protectedMipLevelCount.HasValue)
+            {
+                var protectedCount =
+                    serialized.FindProperty("_protectedMipLevelCount");
+                Assert.That(protectedCount, Is.Not.Null,
+                    "AmuseAvatarOptimizer._protectedMipLevelCount" +
+                    " field pin");
+                protectedCount.intValue = protectedMipLevelCount.Value;
+            }
+
+            serialized.ApplyModifiedProperties();
 
             return root;
         }

@@ -6,10 +6,11 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// The report facts of one page set: the pages of one group that
     /// the atlas pass built and kept. Every use of the set shares one
-    /// group key, and each page has one material, so the set is
-    /// merge-ready by construction (design section 6). The sources
-    /// stay in the avatar, so the page bytes are the allocation
-    /// change (design section 10).
+    /// group key, and each page has one material, so the set is a
+    /// merge-ready candidate by construction (design section 6). The
+    /// group key compares animated properties by name only. The
+    /// sources can stay in the avatar, so the page bytes are the
+    /// allocation change (design section 10).
     /// </summary>
     internal sealed class AtlasPageSet
     {

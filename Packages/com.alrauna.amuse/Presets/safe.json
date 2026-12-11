@@ -1,7 +1,7 @@
 {
   "schemaVersion": 5,
   "name": "Safe",
-  "description": "Accepts desktop and mobile anisotropy differences. It does not allow slot or depth-test exceptions, and it never flattens a mixed material.",
+  "description": "Keeps every unproven triangle on its original material. It accepts no anisotropy difference, and it allows no slot or depth-test exception.",
   "features": {
     "alphaSeparator": true,
     "cutoutSeparator": true,
@@ -21,7 +21,7 @@
     "cutoutMinimumOpaqueCoverageToPreservePercent": 0,
     "allowDepthTestChange": false,
     "ignoreOutOfRangeMaterialSlots": false,
-    "acceptDesktopAnisotropyDifferences": true,
-    "acceptMobileAnisotropyDifferences": true
+    "acceptDesktopAnisotropyDifferences": false,
+    "acceptMobileAnisotropyDifferences": false
   }
 }

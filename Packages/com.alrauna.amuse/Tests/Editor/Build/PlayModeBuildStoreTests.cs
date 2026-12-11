@@ -159,14 +159,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var baseline = PlayModeBuildStore.ComputePolicyFingerprint(
                     component, BuildTarget.StandaloneWindows64);
 
-                SetStoredBool(component, "_atlasingEnabled", false);
-                var atlasingOffFingerprint =
+                SetStoredBool(component, "_atlasingEnabled", true);
+                var atlasingOnFingerprint =
                     PlayModeBuildStore.ComputePolicyFingerprint(
                         component, BuildTarget.StandaloneWindows64);
-                Assert.That(atlasingOffFingerprint,
+                Assert.That(atlasingOnFingerprint,
                     Is.Not.EqualTo(baseline));
 
-                SetStoredBool(component, "_atlasingEnabled", true);
+                SetStoredBool(component, "_atlasingEnabled", false);
                 SetStoredInt(component, "_maximumAtlasPageSize", 4096);
                 var pageSizeFingerprint =
                     PlayModeBuildStore.ComputePolicyFingerprint(

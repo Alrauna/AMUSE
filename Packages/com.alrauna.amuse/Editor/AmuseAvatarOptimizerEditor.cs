@@ -181,8 +181,12 @@ namespace Alrauna.Amuse.Editor
                     "AMUSE will run when you upload this avatar and when " +
                     "you enter Play mode. " +
                     "It moves proven opaque parts of transparent materials onto opaque copies. " +
-                    "With Atlasing on, it also moves supported main color textures onto shared pages. " +
-                    "Anything it cannot prove stays unchanged and gets reported.",
+                    "A nearly opaque material can move in full when the " +
+                    "Minimum Opaque Coverage to Preserve setting allows it. " +
+                    "The Safe preset turns this off. " +
+                    "With the experimental Atlasing switch on, AMUSE also moves " +
+                    "supported main color textures onto shared pages. " +
+                    "Every refusal gets a report line.",
                     MessageType.Info);
             }
             else
@@ -822,14 +826,15 @@ namespace Alrauna.Amuse.Editor
         /// (atlasing design sections 1 and 11).
         /// </summary>
         private static readonly GUIContent AtlasingSwitchContent = new GUIContent(
-            "Atlasing",
+            "Atlasing (Experimental)",
             "Moves the main color textures of supported materials " +
             "onto shared atlas pages and rewrites the mesh UVs. " +
+            "It is experimental and off by default. " +
             "Materials that AMUSE cannot prove keep their textures " +
             "and get a report line. This version does not reduce " +
-            "draw calls. Texture memory can grow. Turn this off to " +
-            "skip atlasing. Nothing is analyzed, moved, or reported " +
-            "for the feature.");
+            "draw calls. Texture memory can grow. Turn this on to " +
+            "atlas this avatar. While it is off, nothing is analyzed, " +
+            "moved, or reported for the feature.");
 
         private static readonly GUIContent MaximumPageSizeContent = new GUIContent(
             "Maximum Page Size",

@@ -94,6 +94,21 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
+            ExecuteAtlas(context, state, optimizer);
+            ReportFootprint(context, state);
+        }
+
+        /// <summary>
+        /// The atlas path behind the shared gates: the switch, the
+        /// barrier verdict, the avatar gate, then the run and its
+        /// reports. Each early return leaves the avatar unchanged by
+        /// this pass.
+        /// </summary>
+        private static void ExecuteAtlas(
+            BuildContext context,
+            AmusePlatformFinishState state,
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
+        {
             if (!optimizer.AtlasingEnabled)
             {
                 return;
@@ -116,6 +131,34 @@ namespace Alrauna.Amuse.Editor.Build
             state.ReachedAtlasAnalysis = true;
             Run(context, state, optimizer);
             Report(context, state);
+        }
+
+        /// <summary>
+        /// Reports the material slots and 2D texture bytes before and
+        /// after AMUSE. This pass is the last AMUSE pass, so the second
+        /// capture is the final AMUSE state. It reports for alpha
+        /// separation too, so it runs whether or not atlasing ran. An
+        /// avatar that AMUSE did not change gets no entry.
+        /// </summary>
+        private static void ReportFootprint(
+            BuildContext context,
+            AmusePlatformFinishState state)
+        {
+            var before = state.FootprintBefore;
+            if (before == null)
+            {
+                return;
+            }
+
+            var after = AvatarFootprint.Capture(context.AvatarRootObject);
+            if (after.MaterialSlotCount == before.MaterialSlotCount &&
+                after.Texture2DBytes == before.Texture2DBytes)
+            {
+                return;
+            }
+
+            AmuseReports.FootprintLine(
+                context.AvatarRootObject, before, after);
         }
 
         /// <summary>

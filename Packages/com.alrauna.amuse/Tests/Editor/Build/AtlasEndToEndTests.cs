@@ -369,6 +369,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             alphaSwitch.boolValue = false;
             serialized.ApplyModifiedProperties();
             FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.EnableAtlasing(root);
             return root;
         }
 
@@ -382,6 +383,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
             FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            FixtureProofScope.EnableAtlasing(root);
             return root;
         }
 
@@ -1917,6 +1919,119 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "Slot 0 of renderer 'first'"));
                 Assert.That(message, Does.Contain(
                     "Slot 0 of renderer 'second'"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 10: a footprint line that is missing, that
+        /// captures its first numbers after the atlas write, or that
+        /// counts the sources as removed. The byte change must equal
+        /// the page bytes minus the source bytes, from live textures. ---
+        /// </summary>
+        [Test]
+        public void AtlasedPairReportsTheFootprintChange()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var firstMaterial = NewAdmittedMaterial(
+                    "footprint first",
+                    new Color32(220, 40, 40, 255),
+                    new Color32(40, 40, 220, 255));
+                var secondMaterial = NewAdmittedMaterial(
+                    "footprint second",
+                    new Color32(40, 200, 60, 255),
+                    new Color32(220, 200, 40, 255));
+                var sourceBytes =
+                    TextureBytesOf(
+                        (Texture2D)firstMaterial.GetTexture("_MainTex")) +
+                    TextureBytesOf(
+                        (Texture2D)secondMaterial.GetTexture("_MainTex"));
+                var firstRenderer = NewQuadRenderer(
+                    root, "first", Track(NewQuadMesh()), firstMaterial);
+                NewQuadRenderer(
+                    root, "second", Track(NewQuadMesh()), secondMaterial);
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(
+                    () => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.AtlasPageCount, Is.EqualTo(1),
+                    "fixture precondition: one page");
+                var pageBytes = TextureBytesOf((Texture2D)firstRenderer
+                    .sharedMaterial.GetTexture("_MainTex"));
+                var before = state.FootprintBefore;
+                Assert.That(before, Is.Not.Null,
+                    "the barrier must capture the footprint");
+                var after = AvatarFootprint.Capture(root);
+
+                var lines = EntriesWithKey(
+                    reports, "amuse.footprint.Summary");
+                Assert.That(lines, Has.Count.EqualTo(1),
+                    "one changed avatar must report exactly one line");
+                var message = lines[0].TheError.ToMessage();
+                Assert.That(message, Does.Contain(
+                    "2 material slots before AMUSE and 2 after"));
+                Assert.That(message, Does.Contain(
+                    "(" + before.Texture2DBytes + " bytes)"));
+                Assert.That(message, Does.Contain(
+                    "(" + after.Texture2DBytes + " bytes)"));
+                Assert.That(
+                    after.Texture2DBytes - before.Texture2DBytes,
+                    Is.EqualTo(pageBytes - sourceBytes),
+                    "the byte change must be the page minus the sources");
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 11: a footprint line that reports on every
+        /// build. One slot builds no page, so AMUSE changes nothing and
+        /// the build must report no footprint line. ---
+        /// </summary>
+        [Test]
+        public void UnchangedAvatarReportsNoFootprint()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var material = NewAdmittedMaterial(
+                    "footprint unchanged",
+                    new Color32(200, 80, 40, 255),
+                    new Color32(40, 80, 200, 255));
+                NewQuadRenderer(root, "only", Track(NewQuadMesh()), material);
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(
+                    () => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.FootprintBefore, Is.Not.Null,
+                    "fixture precondition: the shared gates must pass");
+                Assert.That(state.AtlasPageCount, Is.EqualTo(0),
+                    "fixture precondition: one slot builds no page");
+                Assert.That(
+                    EntriesWithKey(reports, "amuse.footprint.Summary"),
+                    Is.Empty,
+                    "an unchanged avatar must report no footprint line");
             }
             finally
             {

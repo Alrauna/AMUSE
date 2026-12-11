@@ -57,5 +57,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 .boolValue = true;
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
+
+        /// <summary>
+        /// Turns atlasing on for this root's own optimizer through its
+        /// serialized field. Atlasing is off by default, so every fixture
+        /// that expects atlas output states the switch itself.
+        /// </summary>
+        internal static void EnableAtlasing(GameObject root)
+        {
+            var optimizer = root.GetComponent<
+                Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            var serialized = new SerializedObject(optimizer);
+            serialized.FindProperty("_atlasingEnabled").boolValue = true;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
     }
 }
