@@ -3,7 +3,7 @@
 Privacy note: This record holds test counts from public fixtures and version facts of public packages. It holds no private avatar observations, no machine identifiers, no host names, no account names, no avatar IDs, and no paths outside the repository.
 
 Date: 2026-12-11.
-Status on 2026-12-11: The test part is complete. The two upload facts are open. They need an owner upload with the owner's VRChat account.
+Status on 2026-12-11: The test part and the atlas upload are complete. VRChat accepted the 8192 by 4096 page, and the page has streaming mip maps on. The alpha separation upload with a creator avatar is open until the first owner upload after the 0.2.0 release.
 
 ## 1. Question
 
@@ -61,9 +61,10 @@ The first real lock run gave 6 failures. Each was the 180 second test timeout on
 
 ## 6. Upload facts
 
-Open on 2026-12-11. The owner must do these two uploads in the worktree on Unity 2022.3.22f1:
+The owner reported these facts on 2026-12-11. The upload ran in the worktree on Unity 2022.3.22f1 with VRChat SDK 3.10.6. The avatar was uploaded as private.
 
-1. Build and upload one public fixture avatar with the Normal preset and alpha separation on.
-2. Turn atlasing on, run the menu item `AMUSE Tests/Create atlas upload fixture`, and build and upload that avatar.
+1. The menu item `AMUSE Tests/Create atlas upload fixture` made the fixture avatar. Its atlasing switch is on, and its alpha separation switch is off.
+2. An NDMF manual bake of the fixture built the 8192 by 4096 page. Streaming Mipmaps was on for that page.
+3. The build and the upload of the fixture went as expected. So VRChat accepted the 8192 by 4096 page.
 
-Record here whether VRChat accepts the 8192 by 4096 page, and whether the page streams in the built bundle.
+The alpha separation upload with a creator avatar did not run on 2026-12-11. The owner avatar project can use AMUSE only after the 0.2.0 release. So this check moves to the first owner upload after the release. The full test assemblies cover alpha separation on Unity 2022.3.22f1 (section 4).
