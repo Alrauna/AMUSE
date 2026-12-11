@@ -9,29 +9,29 @@ namespace Alrauna.Amuse.Tests.Editor
     public sealed class PresetApplierTests
     {
         [Test]
-        public void ApplyingShippedSafeGrantsBothAcceptanceSettings()
+        public void ApplyingShippedSafeRevokesBothAcceptanceSettings()
         {
             var go = new GameObject("Root");
             try
             {
                 var optimizer = go.AddComponent<AmuseAvatarOptimizer>();
 
-                // Revoke both acceptance settings first, so the shipped
-                // Safe preset must actively grant them. No preset may
-                // leave an earlier refusal behind.
+                // Grant both acceptance settings first, so the shipped
+                // Safe preset must actively revoke them. No preset may
+                // leave an earlier acceptance behind.
                 var serialized = new UnityEditor.SerializedObject(optimizer);
                 serialized.FindProperty(
                         "_acceptDesktopAnisotropyDifferences")
-                    .boolValue = false;
+                    .boolValue = true;
                 serialized.FindProperty(
                         "_acceptMobileAnisotropyDifferences")
-                    .boolValue = false;
+                    .boolValue = true;
                 serialized.ApplyModifiedProperties();
 
                 Assert.That(optimizer.AcceptDesktopAnisotropyDifferences,
-                    Is.False, "setup must revoke desktop acceptance");
+                    Is.True, "setup must grant desktop acceptance");
                 Assert.That(optimizer.AcceptMobileAnisotropyDifferences,
-                    Is.False, "setup must revoke mobile acceptance");
+                    Is.True, "setup must grant mobile acceptance");
 
                 Assert.That(PresetFileStore.TryLoadAll(
                         out var presets, out var failedFile,
@@ -44,13 +44,11 @@ namespace Alrauna.Amuse.Tests.Editor
                 PresetApplier.Apply(safe, serialized);
 
                 Assert.That(optimizer.AcceptDesktopAnisotropyDifferences,
-                    Is.True,
-                    "the shipped Safe preset must grant desktop " +
-                    "acceptance");
+                    Is.False,
+                    "the shipped Safe preset must revoke desktop acceptance");
                 Assert.That(optimizer.AcceptMobileAnisotropyDifferences,
-                    Is.True,
-                    "the shipped Safe preset must grant mobile " +
-                    "acceptance");
+                    Is.False,
+                    "the shipped Safe preset must revoke mobile acceptance");
             }
             finally
             {
@@ -103,7 +101,7 @@ namespace Alrauna.Amuse.Tests.Editor
 
                 var serialized = new UnityEditor.SerializedObject(optimizer);
                 serialized.FindProperty("_atlasingEnabled")
-                    .boolValue = false;
+                    .boolValue = true;
                 serialized.FindProperty("_maximumAtlasPageSize")
                     .intValue = 4096;
                 serialized.FindProperty("_protectedMipLevelCount")
@@ -120,7 +118,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 serialized.Update();
                 PresetApplier.Apply(safe, serialized);
 
-                Assert.That(optimizer.AtlasingEnabled, Is.False,
+                Assert.That(optimizer.AtlasingEnabled, Is.True,
                     "a preset must not touch the atlas switch");
                 Assert.That(optimizer.MaximumAtlasPageSize,
                     Is.EqualTo(4096),

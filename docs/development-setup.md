@@ -93,7 +93,7 @@ Some fixtures write project-level vendor state. Each of them sits behind a named
 
 ### Duration
 
-The full two-assembly EditMode run aims for about 30 minutes. The duration is a goal and never a gate. No stage, fixture, or report rule fails or skips on elapsed time. The import cost of the Poiyomi shaders is recorded data that never gates.
+The full two-assembly EditMode run took 130 to 150 minutes of test time on 2026-11-30. On 2026-12-11, the full product assembly run of 4849 tests on Unity 6000.0.67f1 took about 37 minutes of wall time, Editor start included, on the maintainer machine. A second Unity test run used the same machine at that time. The duration is never a gate. No stage, fixture, or report rule fails or skips on elapsed time. The import cost of the Poiyomi shaders is recorded data that never gates.
 
 ### Research source tripwire
 
@@ -130,7 +130,7 @@ The `unity` job installs the locked Editor, activates the license, installs the 
 
 ### The weekly canary
 
-`canary.yml` runs once a week and on a manual start. It floats every vendor package to its newest stable release. Unity stays at the version in `ProjectSettings/ProjectVersion.txt`. It skips releases that are younger than 48 hours when the publisher shows a release date. It never gates a merge, holds no write permission, and changes nothing in the repository. A red run is the signal that a vendor moved. The job summary holds one table row per package. The columns are package, old, new, date source, and skipped younger.
+`canary.yml` runs once a week and on a manual start. It moves every vendor package to its newest stable release. A package that the lock pins at a prerelease stays at its locked version (`scripts/ci/resolve-canary.ps1`). Unity stays at the version in `ProjectSettings/ProjectVersion.txt`. It skips releases that are younger than 48 hours when the publisher shows a release date. It never gates a merge, holds no write permission, and changes nothing in the repository. A red run is the signal that a vendor moved. The job summary holds one table row per package. The columns are package, old, new, date source, and skipped younger.
 
 Canary time as of 2026-11-14: the first passing run took 71 minutes, and the product step took 64.5 of its 75 minutes. A second run after the strict skip check took 59 minutes. The floating vendor versions can make a later run longer.
 
@@ -192,3 +192,16 @@ The maintainer does these once. The spec section 10 holds the full form.
 5. Set the repository settings. Require full SHA pinning for actions with an allowlist. Require approval for all outside collaborators. Set the default token permission to read-only.
 6. Limit the `release` Environment to `main`. Set a tag ruleset that blocks tag updates and tag deletions. Tag creation stays allowed.
 7. Check that no rule merges Dependabot pull requests on its own. A green `validate` does not mean that the EditMode tests ran. Read every pull request before you merge it. Branch protection of `main` requires no review as of 2026-11-08 (UTC), by ruling O4 of the spec.
+
+## Release qualification on Unity 2022.3
+
+The release workflow tests only Unity 6000.0.67f1 with the VRChat SDK 3.11 beta. As of 2026-12-11, VRChat ships the Unity 6 SDK only as an open beta, and most creators use Unity 2022.3.22f1 with a stable SDK. So run this qualification by hand before each release dispatch. Repeat it for each release until VRChat makes Unity 6 its stable creator version.
+
+1. Make a worktree of the release branch outside the repository: `git -c core.autocrlf=false worktree add <worktree> <release-branch>`. The release workflow checks out with LF line endings. A CRLF checkout fails 5 `PresetParserTests` cases, because their search strings end in LF. If the release changes are not committed yet, copy the changed and new files into `<worktree>`. `git diff --name-only` and `git ls-files --others --exclude-standard` list them.
+2. In `<worktree>`, restore the host files from before the Unity 6 move: `git checkout 57603e9^ -- ProjectSettings Packages/manifest.json Packages/packages-lock.json Packages/vpm-manifest.json scripts/ci/lock.json`.
+3. In `<worktree>` only, set `LockedSdkVersion` in `Packages/com.alrauna.amuse/Tests/Editor/Build/VendorVrChatTierGate.cs` to `"3.10.6"`.
+4. Install the locked vendor packages of that lock file: `pwsh -NoProfile -File <worktree>/scripts/ci/install-packages.ps1 -Mode gate -ProjectPath <worktree>`. The script checks each package hash and removes the development-only editor tool packages from `Packages/manifest.json`. Check that `Packages/com.vrchat.avatars/package.json` reports 3.10.6 and that `Packages/nadena.dev.ndmf/package.json` exists.
+5. Run the product assembly with Unity 2022.3.22f1: `pwsh -NoProfile -File <worktree>/scripts/ci/run-tests.ps1 -Assembly Alrauna.Amuse.Tests.Editor -ProjectPath <worktree> -UnityPath <Unity 2022.3.22f1 executable> -CliPath <Unity CLI executable> -TimeoutMinutes 225`. Then run it with `-Assembly Alrauna.Amuse.Research.Tests.Editor` and the default timeout. Both runs must report 0 failed.
+6. In `<worktree>` on Unity 2022.3.22f1, build and upload one public fixture avatar with the Normal preset and alpha separation on. Then turn atlasing on, run the menu item `AMUSE Tests/Create atlas upload fixture`, and build and upload that avatar. Record whether VRChat accepts the 8192 by 4096 page and whether the page streams in the built bundle.
+7. Write a record in `docs/superpowers/investigations/` named `<YYYY-MM-DD>-<version>-unity-2022-qualification.md`. Open it with a privacy note. Record the date, the Unity, NDMF, and SDK versions, the observed test counts, and the two upload facts. Never record paths, account names, avatar IDs, or instance names.
+8. Remove the worktree with `git worktree remove <worktree>`.

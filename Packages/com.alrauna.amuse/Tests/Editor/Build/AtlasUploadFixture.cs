@@ -240,6 +240,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             alphaSwitch.boolValue = false;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            FixtureProofScope.EnableAtlasing(root);
 #if AMUSE_VRCSDK3_AVATARS
             root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
 #endif

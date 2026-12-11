@@ -18,9 +18,9 @@ Then add the **AMUSE** package to your avatar project from the package manager. 
 Add the **AMUSE Avatar Optimizer** component to the avatar root and build as usual.
 
 - The preset row under the header picks Safe, Normal, or Aggressive.
-  Safe turns on both anisotropy acceptance settings. It keeps
+  Safe turns both anisotropy acceptance settings off. It keeps
   **Allow Out-of-Range Material Slots** and **Allow Depth Test Change on
-  Moved Triangles** off, and it never flattens a mixed material. Normal
+  Moved Triangles** off, and it never flattens a material. Normal
   and Aggressive enable all four settings. Normal flattens a nearly opaque
   material when fewer than 5 percent of its triangles are unproven.
   Aggressive uses 10 percent and sets Smallest Tested Mipmap to Mip 3.
@@ -33,20 +33,29 @@ Add the **AMUSE Avatar Optimizer** component to the avatar root and build as usu
 - PC only. Android and Quest builds get a named refusal.
 - **Disable AMUSE** on the component makes the build treat it as absent: nothing runs, nothing is reported.
 - **Alpha Separator** is on by default. Turn it off to skip alpha separation for that avatar.
-- **Atlasing** is on by default. It moves the main color textures of supported materials onto shared atlas pages. Turn it off to skip atlasing for that avatar. See **Atlasing** below.
-- Combining AMUSE with d4rkAvatarOptimizer is not validated in 0.1.0. Opt-in gated tests of this repository observe the combined sequence in a disposable project. They are observation, not validation.
+- **Atlasing** is experimental and off by default. It moves the main color textures of supported materials onto shared atlas pages. Turn it on to atlas that avatar. See **Atlasing (experimental)** below.
+- Combining AMUSE with d4rkAvatarOptimizer is not validated in 0.2.0. Opt-in gated tests of this repository observe the combined sequence in a disposable project. They are observation, not validation.
 
-## What 0.1.0 does
+## Requirements
 
-Triangles of an AlphaTest or AlphaBlend material that are proven visually opaque move to an appended submesh with a generated canonical opaque material. Triangles that cannot be proven stay on the original material, unchanged. Tessellation, fur, and gem variants are not admitted. Unsupported means a named refusal with the renderer or material untouched - never a silent guess.
+These versions run without a consent dialog, as of 0.2.0:
+
+- Unity 2022.3.22f1. A newer 2022.3 release asks for consent.
+- Unity 6000.0.67f1, for the VRChat SDK 3.11 beta. A newer 6000.0 release asks for consent.
+- NDMF 1.14.4 through 1.15.1.
+- VRChat SDK 3.10.4 up to, but not including, 3.12.0.
+
+## What AMUSE does
+
+Triangles of an AlphaTest or AlphaBlend material that are proven visually opaque move to an appended submesh with a generated canonical opaque material. Triangles that cannot be proven stay on the original material. One exception exists. The **Minimum Opaque Coverage to Preserve** setting moves a nearly opaque material in full, without proof. Its default is 5 percent, the Normal preset. Safe sets it to 0, so every unproven triangle keeps its material. Tessellation, fur, and gem variants are not admitted. Unsupported means a named refusal with the renderer or material untouched - never a silent guess.
 
 Supported shaders: Poiyomi Toon 9.3.64 and the 9.3 shader that Poiyomi 10.x packages bundle, each including Two Pass. Supported lilToon versions are 2.3.0 through any version below 2.5. Those versions are approved without a consent prompt. The build asks once per build for versions outside that range. AMUSE rebuilds a locked Poiyomi material from its generated locked shader when its recorded original is a 9.3.64 release shader or one of the two bundled 9.3 rows. The bundled locked rows follow the same reconstruction contract as the release rows. A locked material that refuses keeps its original slot. Poiyomi and lilToon support cutout, transparent, outline, and one-pass/two-pass variants.
 
-## Atlasing
+## Atlasing (experimental)
 
-Atlasing runs after alpha separation. A use is one material slot of one renderer. The pass moves the `_MainTex` region, the main color texture, of each supported use onto shared AMUSE pages. It rewrites UV0 on cloned meshes. It writes one shared material per page. Each page has mip maps and streaming mip maps. Each protected mip level is an exact copy from the source. Source meshes, materials, textures, and import settings stay unchanged.
+Atlasing is experimental and off by default. It runs after alpha separation. A use is one material slot of one renderer. The pass moves the `_MainTex` region, the main color texture, of each supported use onto shared AMUSE pages. It rewrites UV0 on cloned meshes. It writes one shared material per page. Each page has mip maps and streaming mip maps. Each protected mip level is an exact copy from the source. Source meshes, materials, textures, and import settings stay unchanged.
 
-Atlasing in 0.2.0 does not reduce draw calls or material slots. A page set is merge-ready. One material configuration serves every slot of the set. A later AMUSE version can merge the materials of a merge-ready set. The pages add texture memory. The source textures stay in the avatar, because AMUSE cannot prove that nothing else uses them.
+Atlasing in 0.2.0 does not reduce draw calls or material slots. A page set is a merge-ready candidate. One material configuration serves every slot of the set. AMUSE compared animated properties by name only, so a later merge must check those animations again. The pages add texture memory. The source textures can stay in the avatar, because AMUSE does not check whether another object uses them.
 
 Two slots share one page set when every value that their shader can read is equal. The values are compared by name, not by list position. The saved render queue counts only through the queue that stays in effect. A saved queue that equals the shader queue matches the shader default. A keyword that the shader does not declare does not count. A saved property of an unknown shape stops the key walk with an error.
 
@@ -93,7 +102,7 @@ A budget refusal line states its value and its limit in megabytes and in bytes.
 
 The build console shows one summary entry per avatar. It counts the atlased material slots out of all slots. It counts the slots that did not atlas per cause. Each page set entry lists its pages and its slots. Each refused slot entry names the slot, the renderer, and the material. Its description ends with the exact value that stopped the slot, for example a property and its value. Click the renderer, the material, or the texture under an entry to select it.
 
-The **Atlasing** switch sits below the **Alpha Separator** block on the component. It is on by default. Turn it off to skip atlasing for that avatar. Open **Settings**, turn on **Advanced Settings**, and open **Atlas Settings** for the numeric settings. **Maximum Page Size** defaults to 8192. Its range is 1 to 8192. **Protected Mip Levels** defaults to 1. Its range is 1 to 14. A stored value outside its range shows a warning in the inspector. The build refuses it. Presets do not read or write the atlas settings.
+The **Atlasing (Experimental)** switch sits below the **Alpha Separator** block on the component. It is off by default. Turn it on to atlas that avatar. Open **Settings**, turn on **Advanced Settings**, and open **Atlas Settings** for the numeric settings. **Maximum Page Size** defaults to 8192. Its range is 1 to 8192. **Protected Mip Levels** defaults to 1. Its range is 1 to 14. A stored value outside its range shows a warning in the inspector. The build refuses it. Presets do not read or write the atlas settings.
 
 Each placement on a page gets a border of copied texels. The border keeps anisotropic sampling away from neighboring regions. The border is sized for an anisotropy ratio of 16. Ratio 16 is the highest anisotropic level in Unity. The anisotropy part of the border is 1 texel at anisotropy level 0 and 16 texels at any other level. The reach measurement of 2026-11-20 gave 1.326 texels at anisotropy level 0 and 14.564 texels at anisotropy level 16. Each value is a Euclidean distance in base level texels. This evidence comes from one GPU. That one measurement is the stated limit of the border guarantee.
 
@@ -108,7 +117,8 @@ settings for cutout materials. You find two toggles there: **Accept
 Desktop Anisotropy Differences** and **Accept Mobile Anisotropy
 Differences**. The **Active Sampling Proof** row shows the proof mode
 the current build target reads. New components start with both toggles
-on. The Safe, Normal, and Aggressive presets keep them on.
+on. The Normal and Aggressive presets keep them on. The Safe preset
+turns them off.
 
 With a toggle off, the proof is conservative. The proof keeps anisotropic
 evidence, so some triangles may not prove. With a toggle on, the proof is
@@ -174,7 +184,9 @@ When a slot's refusal comes from a texture the route could not read, the slot's 
 
 Every refusal line names its cause. A conversion refusal names the material that refused. A locked-material refusal says why AMUSE did not rebuild the locked material. The cause can be a property block on a renderer or an animation that the locked shader reads differently. A closure refusal names the renderer and the way the closure failed. A format refusal names the storage format and the texture. A Poiyomi alpha mask refusal names the alpha mask.
 
-The atlas pass prints one line per page set. The line names the shader row. It states that the set is merge-ready, the bytes the pages add, and the bytes of the sources that stay in the avatar. It also states that atlasing in 0.2.0 does not reduce draw calls or material slots.
+The atlas pass prints one line per page set. The line names the shader row. It states that the set is a merge-ready candidate, the bytes the pages add, and the bytes of the sources that can stay in the avatar. It also states that atlasing in 0.2.0 does not reduce draw calls or material slots.
+
+When AMUSE changed the material slots or the 2D texture bytes of an avatar, the build prints one footprint line. The line states the material slots of the mesh renderers before and after AMUSE. It also states the bytes of the 2D textures that their materials hold, before and after AMUSE. Each alpha separation split adds one material slot, and atlas pages add texture memory. Compare these numbers with the performance rank that the VRChat SDK shows.
 
 A refused atlas use prints one line. The line names the material slot and the renderer. A budget refusal states its value and its limit in bytes.
 

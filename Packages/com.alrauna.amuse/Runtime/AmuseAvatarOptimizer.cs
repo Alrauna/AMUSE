@@ -222,13 +222,15 @@ namespace Alrauna.Amuse.Runtime
 
         /// <summary>
         /// The atlasing master switch. Off stops atlasing only: nothing
-        /// is analyzed, mutated, or reported for it. The default of true
-        /// opts every saved avatar in, because Unity fills a missing
-        /// serialized field from the initializer. Design section 11.
+        /// is analyzed, mutated, or reported for it. Atlasing is
+        /// experimental and off by default. A component saved before this
+        /// field existed reads false, because Unity fills a missing
+        /// serialized field from the initializer. An explicit true stays
+        /// true. Design section 11.
         /// </summary>
         [ToggleLeft]
         [SerializeField]
-        private bool _atlasingEnabled = true;
+        private bool _atlasingEnabled;
 
         /// <summary>
         /// The largest page edge an atlas page may use, in texels. The
@@ -288,7 +290,7 @@ namespace Alrauna.Amuse.Runtime
             _acceptDesktopAnisotropyDifferences = true;
             _acceptMobileAnisotropyDifferences = true;
             _ignoreOutOfRangeMaterialSlots = true;
-            _atlasingEnabled = true;
+            _atlasingEnabled = false;
             _maximumAtlasPageSize = 8192;
             _protectedMipLevelCount = 1;
             _advancedSettingsRevealed = false;
@@ -459,9 +461,9 @@ namespace Alrauna.Amuse.Runtime
         public const int MaximumProtectedMipLevelCount = 14;
 
         /// <summary>
-        /// True when build-time atlasing runs for this component. The
-        /// default of true keeps every avatar saved before this field
-        /// opting in.
+        /// True when build-time atlasing runs for this component.
+        /// Atlasing is experimental and off by default, so only an owner
+        /// who turns it on gets atlas pages.
         /// </summary>
         public bool AtlasingEnabled => _atlasingEnabled;
 

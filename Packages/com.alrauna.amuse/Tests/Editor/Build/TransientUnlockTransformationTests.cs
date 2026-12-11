@@ -44,11 +44,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [SetUp]
         public void SetUp()
         {
-            // The mirror runs the atlas pass behind the barrier, and
-            // atlasing defaults on. The exact-count assertions below
-            // hold only when the atlas target gate stays quiet, so
-            // every test pins the Windows desktop target. The editor
-            // active target differs between machines.
+            // The mirror runs the atlas pass behind the barrier. The
+            // exact-count assertions below hold only when the target
+            // gate stays quiet, so every test pins the Windows desktop
+            // target. This holds whether or not a fixture turns
+            // atlasing on. The editor active target differs between
+            // machines.
             _originalBuildTarget =
                 AmusePlatformFinishPlugin.ActiveBuildTargetForTests;
             AmusePlatformFinishPlugin.ActiveBuildTargetForTests =

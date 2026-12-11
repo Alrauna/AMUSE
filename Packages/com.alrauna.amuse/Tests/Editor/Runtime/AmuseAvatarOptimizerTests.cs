@@ -162,7 +162,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 new Func<AmuseAvatarOptimizer, bool>(o =>
                     o.TransparentSeparatorEnabled));
             yield return new TestCaseData(
-                "_atlasingEnabled", true, false,
+                "_atlasingEnabled", false, true,
                 new Func<AmuseAvatarOptimizer, bool>(o =>
                     o.AtlasingEnabled));
         }
@@ -235,13 +235,13 @@ namespace Alrauna.Amuse.Tests.Editor
                 var component = root.AddComponent<AmuseAvatarOptimizer>();
                 var serializedObject = new SerializedObject(component);
                 serializedObject.FindProperty("_atlasingEnabled")
-                    .boolValue = false;
+                    .boolValue = true;
                 serializedObject.FindProperty("_maximumAtlasPageSize")
                     .intValue = 4096;
                 serializedObject.FindProperty("_protectedMipLevelCount")
                     .intValue = 2;
                 serializedObject.ApplyModifiedProperties();
-                Assert.That(component.AtlasingEnabled, Is.False);
+                Assert.That(component.AtlasingEnabled, Is.True);
                 Assert.That(component.MaximumAtlasPageSize,
                     Is.EqualTo(4096));
                 Assert.That(component.ProtectedMipLevelCount,
@@ -255,7 +255,7 @@ namespace Alrauna.Amuse.Tests.Editor
                     "AmuseAvatarOptimizer.Reset method pin");
                 reset.Invoke(component, null);
 
-                Assert.That(component.AtlasingEnabled, Is.True);
+                Assert.That(component.AtlasingEnabled, Is.False);
                 Assert.That(component.MaximumAtlasPageSize,
                     Is.EqualTo(8192));
                 Assert.That(component.ProtectedMipLevelCount,
@@ -268,7 +268,7 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         [Test]
-        public void ExplicitAtlasingOffSurvivesAJsonRoundTrip()
+        public void ExplicitAtlasingOnSurvivesAJsonRoundTrip()
         {
             var source = new GameObject("Source");
             var target = new GameObject("Target");
@@ -279,17 +279,17 @@ namespace Alrauna.Amuse.Tests.Editor
                 var serializedObject =
                     new SerializedObject(sourceComponent);
                 serializedObject.FindProperty("_atlasingEnabled")
-                    .boolValue = false;
+                    .boolValue = true;
                 serializedObject.ApplyModifiedProperties();
-                Assert.That(sourceComponent.AtlasingEnabled, Is.False);
+                Assert.That(sourceComponent.AtlasingEnabled, Is.True);
 
                 var payload = EditorJsonUtility.ToJson(sourceComponent);
                 var targetComponent =
                     target.AddComponent<AmuseAvatarOptimizer>();
                 EditorJsonUtility.FromJsonOverwrite(payload, targetComponent);
 
-                Assert.That(targetComponent.AtlasingEnabled, Is.False,
-                    "an explicit off must survive serialization");
+                Assert.That(targetComponent.AtlasingEnabled, Is.True,
+                    "an explicit on must survive serialization");
             }
             finally
             {

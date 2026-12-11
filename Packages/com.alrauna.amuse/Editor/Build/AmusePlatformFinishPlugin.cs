@@ -112,6 +112,15 @@ namespace Alrauna.Amuse.Editor.Build
         /// </summary>
         internal bool SharedGatesPassed { get; set; }
 
+        /// <summary>
+        /// The material slots and 2D texture bytes of the avatar as
+        /// AMUSE found it. The barrier captures it once when the shared
+        /// gates pass, before any AMUSE mutation. It stays null when
+        /// the shared gates did not pass. The atlas pass compares it
+        /// with the final state for the footprint report.
+        /// </summary>
+        internal AvatarFootprint FootprintBefore { get; set; }
+
         /// <summary>True when the avatar's alpha policy deviates from its
         /// inert defaults, so moved triangles may rest on policy-widened
         /// evidence rather than on exact proof. The apply pass consumes

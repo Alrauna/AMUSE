@@ -266,6 +266,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             mipLevels.intValue = measuredProtectedMipCount;
             serialized.ApplyModifiedProperties();
             FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.EnableAtlasing(root);
             return root;
         }
 
