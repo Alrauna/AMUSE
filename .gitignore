@@ -70,7 +70,7 @@ Thumbs.db
 Desktop.ini
 *~
 
-# Agent execution scratch (plans, ledgers, review packages)
+# Agent scratch: local specs, plans, and review packages. Never committed.
 .superpowers/
 
 # Vendor packages are a permanent part of this dev environment. The test
