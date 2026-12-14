@@ -16,11 +16,15 @@
 # license, and it prints no environment variables.
 #
 # Modes:
-# - default: all five steps, two Editor test runs included.
-# - -CheckOnly: the lock check and the release exclusion check only, then
-#   a summary. No download starts and no Editor starts. This is the fast
-#   check before a push.
+# - default: all six steps, two Editor test runs included.
+# - -CheckOnly: the lock check, the release exclusion check, and the
+#   identifier check only, then a summary. No download starts and no
+#   Editor starts. This is the fast check before a push.
 # - -KeepClone: the temporary clone stays for reading afterwards.
+#
+# The identifier check reads the commit messages from origin/main of the
+# clone to HEAD. It also checks private names when AMUSE_PRIVATE_TERMS_FILE
+# names a file outside the repository.
 #
 # The tests start through the Unity CLI command unity test. The script finds
 # the CLI on PATH, unless -CliPath names it.
@@ -105,16 +109,17 @@ if ($MyInvocation.InvocationName -ne '.') {
         # One step is one child process. A non-zero exit stops the run and
         # the step name is in the message.
         function Invoke-GateStep([int]$number, [string]$label, [string]$file, [string[]]$arguments) {
-            Say "step $number of 5: $label"
+            Say "step $number of 6: $label"
             & $pwsh -NoProfile -File $file @arguments
             if ($LASTEXITCODE -ne 0) { throw "step $number failed: $label" }
         }
 
         Invoke-GateStep 1 'check the lock' (Join-Path $cloneCi 'check-lock.ps1') @()
         Invoke-GateStep 2 'check the release exclusion' (Join-Path $cloneCi 'check-release-exclusion.ps1') @('-PackagePath', (Join-Path $clonePath 'Packages/com.alrauna.amuse'))
+        Invoke-GateStep 3 'check for machine and private identifiers' (Join-Path $cloneCi 'check-identifiers.ps1') @('-Root', $clonePath, '-Range', 'origin/main..HEAD')
 
         if ($CheckOnly) {
-            Say 'check only passed: 2 of 5 steps ran. No download started and no Editor started.'
+            Say 'check only passed: 3 of 6 steps ran. No download started and no Editor started.'
             return
         }
 
@@ -122,12 +127,12 @@ if ($MyInvocation.InvocationName -ne '.') {
         $unityExe = Find-LocalUnity $lockVersion $UnityPath @()
         $cliExe = if ($CliPath) { $CliPath } else { (Get-Command unity -ErrorAction Stop).Source }
 
-        Invoke-GateStep 3 'install the vendor packages' (Join-Path $cloneCi 'install-packages.ps1') @('-Mode', 'gate', '-ProjectPath', $clonePath)
+        Invoke-GateStep 4 'install the vendor packages' (Join-Path $cloneCi 'install-packages.ps1') @('-Mode', 'gate', '-ProjectPath', $clonePath)
         # The 4828 product tests took 130 to 150 minutes on 2026-11-30. The run gets the same 210 minutes as the CI workflows.
-        Invoke-GateStep 4 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor', '-TimeoutMinutes', '210')
-        Invoke-GateStep 5 'run the research tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Research.Tests.Editor')
+        Invoke-GateStep 5 'run the product tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Tests.Editor', '-TimeoutMinutes', '210')
+        Invoke-GateStep 6 'run the research tests' (Join-Path $cloneCi 'run-tests.ps1') @('-ProjectPath', $clonePath, '-UnityPath', $unityExe, '-CliPath', $cliExe, '-Assembly', 'Alrauna.Amuse.Research.Tests.Editor')
 
-        Say 'local gate passed: all 5 steps passed in the temporary clone.'
+        Say 'local gate passed: all 6 steps passed in the temporary clone.'
     }
     finally {
         if ($KeepClone) {

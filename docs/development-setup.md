@@ -119,7 +119,7 @@ Four workflows run on GitHub. Only two of them run the EditMode suites: the rele
 `pr.yml` runs on every pull request and on every push to `main`. It holds three jobs. None of them starts Unity or reads a secret.
 
 - `scripts` runs the Pester tests of the CI scripts and checks that `scripts/ci/lock.json` matches `Packages/vpm-manifest.json`.
-- `cheap` checks the changed lines with `git diff --check` and checks the contents of the release package. The whitespace check skips the YAML files that Unity writes: `.meta`, `.asset`, `.unity`, `.prefab`, `.mat`, `.anim`, and `.controller`.
+- `cheap` checks the changed lines with `git diff --check`. It checks every tracked file and the new commit messages for machine identifiers with `scripts/ci/check-identifiers.ps1`. It also checks the contents of the release package. The whitespace check skips the YAML files that Unity writes: `.meta`, `.asset`, `.unity`, `.prefab`, `.mat`, `.anim`, and `.controller`.
 - `validate` is the required check. It passes only when `scripts` and `cheap` both pass. GitHub counts a skipped job as a passing check, so `validate` asks for success by name.
 
 ### The release run
@@ -160,7 +160,13 @@ Since 2026-11-30, `Get-LogFacts` reads the log in one streaming pass, and the lo
 
 ### The local gate
 
-`scripts/verify.ps1` runs the same checks on this machine, in a temporary clone of the committed state. Uncommitted changes are not in the clone. The script prints a warning only when the working tree holds uncommitted changes under `scripts/`, `.github/`, `Packages/com.alrauna.amuse/`, or in `Packages/vpm-manifest.json`. A full run does five steps: the lock check, the release exclusion check, the vendor package install, and the two test assemblies. `-CheckOnly` runs the two checks only. No download starts and no Editor starts. The local gate uses the license of the local Unity Hub. It creates no user and touches no license. Since 2026-12-01, step 4 gives the Editor 210 minutes for the product assembly, the same as the workflows. Step 5 keeps the default of 55 minutes for the research assembly.
+`scripts/verify.ps1` runs the same checks on this machine, in a temporary clone of the committed state. Uncommitted changes are not in the clone. The script prints a warning only when the working tree holds uncommitted changes under `scripts/`, `.github/`, `Packages/com.alrauna.amuse/`, or in `Packages/vpm-manifest.json`. A full run does six steps: the lock check, the release exclusion check, the identifier check, the vendor package install, and the two test assemblies. `-CheckOnly` runs the three checks only. No download starts and no Editor starts. The local gate uses the license of the local Unity Hub. It creates no user and touches no license. Since 2026-12-01, the product assembly step gives the Editor 210 minutes, the same as the workflows. The research assembly step keeps the default of 55 minutes.
+
+### The identifier check
+
+`scripts/ci/check-identifiers.ps1` reads every tracked file and the commit messages of the pushed range. It fails on a drive-letter path, a home-directory path, an at sign joined to seven or more hexadecimal digits, and a host or port number. A path placeholder in angle brackets, such as `<repo-root>`, passes. A pinned action reference on a workflow `uses:` line passes. The script prints the file or the commit, the line number, and the rule name. It never prints the matched text. A known safe hit needs an entry in the allowlist at the top of the script. Without `-Range`, a local run checks the files only.
+
+To check private names too, write them into a file outside the repository, one name per line. A line that starts with `#` is a comment. Each name needs three or more characters. Set `AMUSE_PRIVATE_TERMS_FILE` to the path of that file. The check then fails on each name as a whole word, in any case. CI never sets the variable. `scripts/verify.ps1` passes the variable on to the check.
 
 ### Bump the package lock
 
@@ -183,15 +189,15 @@ The lock stores the same subject for the installer and for `licensingClientSubje
 
 ### Human setup steps
 
-The maintainer does these once. The spec section 10 holds the full form.
+The maintainer does these once. Section 10 of the CI design holds the full form. That design is `docs/superpowers/specs/2026-11-06-ci-test-gate-design.md` in the tag `archive/superpowers-2026-12`.
 
 1. Prepare the burner Unity account. Give it a unique password of 20 or more characters with no quote and no space. Turn two-factor sign-in off. Give the account its own mailbox. Set the account up on a clean machine. Add no payment detail, no asset, and no phone number that you share with your main accounts.
 2. Sign in to the Unity Hub once with that account on that clean machine. Activate Personal. Sign out. The account then holds an entitlement.
-3. Create the Environments `unity-main` and `unity-canary`. Set the allowed refs as the spec describes. Turn "Allow administrators to bypass" off on both. Since 2026-11-20, no workflow uses the `unity-gate` Environment of the spec.
+3. Create the Environments `unity-main` and `unity-canary`. Set the allowed refs as the CI design describes. Turn "Allow administrators to bypass" off on both. Since 2026-11-20, no workflow uses the `unity-gate` Environment of the CI design.
 4. Add `UNITY_EMAIL` and `UNITY_PASSWORD` to both Environments with the one account. Delete the old `UNITY_LICENSE` secrets.
 5. Set the repository settings. Require full SHA pinning for actions with an allowlist. Require approval for all outside collaborators. Set the default token permission to read-only.
 6. Limit the `release` Environment to `main`. Set a tag ruleset that blocks tag updates and tag deletions. Tag creation stays allowed.
-7. Check that no rule merges Dependabot pull requests on its own. A green `validate` does not mean that the EditMode tests ran. Read every pull request before you merge it. Branch protection of `main` requires no review as of 2026-11-08 (UTC), by ruling O4 of the spec.
+7. Check that no rule merges Dependabot pull requests on its own. A green `validate` does not mean that the EditMode tests ran. Read every pull request before you merge it. Branch protection of `main` requires no review as of 2026-11-08 (UTC), by ruling O4 of the CI design.
 
 ## Release qualification on Unity 2022.3
 
@@ -203,5 +209,5 @@ The release workflow tests only Unity 6000.0.67f1 with the VRChat SDK 3.11 beta.
 4. Install the locked vendor packages of that lock file: `pwsh -NoProfile -File <worktree>/scripts/ci/install-packages.ps1 -Mode gate -ProjectPath <worktree>`. The script checks each package hash and removes the development-only editor tool packages from `Packages/manifest.json`. Check that `Packages/com.vrchat.avatars/package.json` reports 3.10.6 and that `Packages/nadena.dev.ndmf/package.json` exists.
 5. Run the product assembly with Unity 2022.3.22f1: `pwsh -NoProfile -File <worktree>/scripts/ci/run-tests.ps1 -Assembly Alrauna.Amuse.Tests.Editor -ProjectPath <worktree> -UnityPath <Unity 2022.3.22f1 executable> -CliPath <Unity CLI executable> -TimeoutMinutes 225`. Then run it with `-Assembly Alrauna.Amuse.Research.Tests.Editor` and the default timeout. Both runs must report 0 failed.
 6. In `<worktree>` on Unity 2022.3.22f1, run the menu item `AMUSE Tests/Create atlas upload fixture`. The fixture avatar has atlasing on and alpha separation off. Put it in an empty scene. Run an NDMF manual bake on it, and check that Streaming Mipmaps is on for the 8192 by 4096 page of the baked copy. Delete the baked copy. Build and upload the fixture as private, and record whether VRChat accepts it. Then build and upload one avatar that you may upload, with a transparent or cutout material on a supported shader, the Normal preset, and atlasing off. Check that the NDMF report shows the AMUSE summary and a footprint line, and that the avatar looks unchanged. If no such avatar can use the release candidate before the release, do this check at the first upload after the release, and record that.
-7. Write a record in `docs/superpowers/investigations/` named `<YYYY-MM-DD>-<version>-unity-2022-qualification.md`. Open it with a privacy note. Record the date, the Unity, NDMF, and SDK versions, the observed test counts, and the two upload facts. Never record paths, account names, avatar IDs, or instance names.
+7. Add a dated entry to the 'Release qualifications' section of `docs/decisions.md`. Record the date, the release version, the Unity, NDMF, and SDK versions, the observed test counts, and the two upload facts. Never record paths, account names, avatar IDs, or instance names.
 8. Remove the worktree with `git worktree remove --force <worktree>`. The worktree holds local changes, so the command needs `--force`.

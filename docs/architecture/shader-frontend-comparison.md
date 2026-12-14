@@ -13,9 +13,10 @@ design specs. This document proposes no abstraction.
 
 ## Supersedes
 
-`docs/superpowers/specs/2026-08-17-liltoon-semantics-adapter-design.md` holds an
-earlier version of this comparison, written before implementation. The merged code
-falsifies two of its claims. This document **supersedes** those two claims:
+`docs/superpowers/specs/2026-08-17-liltoon-semantics-adapter-design.md` in the tag
+`archive/superpowers-2026-12` holds an earlier version of this comparison, written
+before implementation. The merged code falsifies two of its claims. This document
+**supersedes** those two claims:
 
 1. That spec states that `TryReadBinary` is deliberately duplicated because
    "lilToon's toggles are `Int`-typed with different validity ranges." The two
