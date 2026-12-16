@@ -247,10 +247,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// two materials that differ only in it are live-equal. The rim
         /// color would not do, because the VRChat fallback reads it.
         /// </summary>
-        private Material NewLilToon(string name, Color color, float deadAngle)
+        private Material NewLilToon(
+            string name, Color color, float deadAngle, string shaderGuid = null)
         {
             var path = AssetDatabase.GUIDToAssetPath(
-                LilToonSourceAttestation.SupportedShaderGuid);
+                shaderGuid ?? LilToonSourceAttestation.SupportedShaderGuid);
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
             Assert.That(
                 shader, Is.Not.Null,
@@ -268,9 +269,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// value is fallback-visible and its color may differ inside a
         /// generated group.
         /// </summary>
-        private Material NewHiddenFallbackLilToon(string name, Color color)
+        private Material NewHiddenFallbackLilToon(
+            string name, Color color, string shaderGuid = null)
         {
-            var material = NewLilToon(name, color, 0f);
+            var material = NewLilToon(name, color, 0f, shaderGuid);
             material.SetOverrideTag("VRCFallback", "Hidden");
             return material;
         }
@@ -2360,7 +2362,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static Color32[][] RenderViews(Renderer renderer)
         {
             var animator = renderer.GetComponentInParent<Animator>();
-            renderer.SetPropertyBlock(null);
+            foreach (var animated in animator.GetComponentsInChildren<Renderer>())
+            {
+                animated.SetPropertyBlock(null);
+            }
+
             animator.enabled = false;
             var authored = AtlasEndToEndTests.RenderQuad(renderer);
             animator.enabled = true;
@@ -2416,24 +2422,55 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         // --- shared materials for d4rk (spec 6.2, 6.4) ----------------------
 
         /// <summary>
-        /// A skinned renderer of one quad with one bone, its own
-        /// transform, under <paramref name="root"/>.
+        /// A skinned renderer of <paramref name="mesh"/> with one bone,
+        /// its own transform, under <paramref name="root"/>. The mesh
+        /// must carry the weights of <see cref="Skinned"/>.
         /// </summary>
-        private SkinnedMeshRenderer NewSkinnedQuad(
-            GameObject root, string name, Material material)
+        private static SkinnedMeshRenderer NewSkinned(
+            GameObject root, string name, Mesh mesh, params Material[] materials)
         {
-            var mesh = Track(NewQuadMesh());
-            mesh.boneWeights = Enumerable.Repeat(
-                new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 4).ToArray();
-            mesh.bindposes = new[] { Matrix4x4.identity };
             var child = new GameObject(name);
             child.transform.SetParent(root.transform, false);
             var renderer = child.AddComponent<SkinnedMeshRenderer>();
             renderer.sharedMesh = mesh;
             renderer.bones = new[] { child.transform };
             renderer.rootBone = child.transform;
-            renderer.sharedMaterials = new[] { material };
+            renderer.sharedMaterials = materials;
             return renderer;
+        }
+
+        /// <summary>The mesh with every vertex on one bone at bind pose identity.</summary>
+        private static Mesh Skinned(Mesh mesh)
+        {
+            mesh.boneWeights = Enumerable.Repeat(
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f }, mesh.vertexCount).ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            return mesh;
+        }
+
+        /// <summary>
+        /// The mesh squeezed into the left or the right half of the unit
+        /// square, so two renderers side by side never overlap in a
+        /// render.
+        /// </summary>
+        private static Mesh InHalf(Mesh mesh, bool right)
+        {
+            mesh.vertices = mesh.vertices
+                .Select(vertex => new Vector3(
+                    (right ? 0.5f : 0f) + vertex.x * 0.5f, vertex.y, vertex.z))
+                .ToArray();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        /// <summary>
+        /// A skinned renderer of one quad with one bone, its own
+        /// transform, under <paramref name="root"/>.
+        /// </summary>
+        private SkinnedMeshRenderer NewSkinnedQuad(
+            GameObject root, string name, Material material)
+        {
+            return NewSkinned(root, name, Track(Skinned(NewQuadMesh())), material);
         }
 
         /// <summary>
@@ -2506,6 +2543,617 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
             finally
             {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static readonly Color PairRed = new Color(0.9f, 0.1f, 0.1f, 1f);
+        private static readonly Color PairBlue = new Color(0.1f, 0.2f, 0.9f, 1f);
+
+        /// <summary>
+        /// Two skinned quads side by side that d4rk merges, each with one
+        /// hidden-fallback lilToon slot: red on the left, blue on the
+        /// right. They differ only in a table color.
+        /// </summary>
+        private sealed class SharedPair
+        {
+            internal SkinnedMeshRenderer A;
+            internal SkinnedMeshRenderer B;
+            internal Material Red;
+            internal Material Blue;
+            internal Mesh MeshA;
+            internal Mesh MeshB;
+            private string[] _digests;
+
+            internal void RecordSources()
+            {
+                _digests = Digests();
+            }
+
+            internal void AssertSourcesUnchanged()
+            {
+                Assert.That(Digests(), Is.EqualTo(_digests),
+                    "every source mesh and material stays unchanged");
+            }
+
+            private string[] Digests()
+            {
+                return new[]
+                {
+                    MeshDigest(MeshA), MeshDigest(MeshB), MaterialDigest(Red), MaterialDigest(Blue),
+                };
+            }
+        }
+
+        /// <summary>
+        /// Adds the d4rk component of the Standard presence and the pair
+        /// to <paramref name="root"/>, and records the source digests.
+        /// </summary>
+        private SharedPair AddSharedPair(GameObject root, string name, string shaderGuid = null)
+        {
+            D4rkTestFixture.AddStandard(root);
+            var pair = new SharedPair
+            {
+                Red = NewHiddenFallbackLilToon(name + " red", PairRed, shaderGuid),
+                Blue = NewHiddenFallbackLilToon(name + " blue", PairBlue, shaderGuid),
+                MeshA = Track(Skinned(InHalf(NewQuadMesh(), right: false))),
+                MeshB = Track(Skinned(InHalf(NewQuadMesh(), right: true))),
+            };
+            pair.A = NewSkinned(root, "A", pair.MeshA, pair.Red);
+            pair.B = NewSkinned(root, "B", pair.MeshB, pair.Blue);
+            pair.RecordSources();
+            return pair;
+        }
+
+        private static List<Vector4> Uv0Of(Mesh mesh)
+        {
+            var uv0 = new List<Vector4>();
+            mesh.GetUVs(0, uv0);
+            return uv0;
+        }
+
+        private static int Uv0DimensionOf(Mesh mesh)
+        {
+            return mesh.GetVertexAttributeDimension(
+                UnityEngine.Rendering.VertexAttribute.TexCoord0);
+        }
+
+        /// <summary>
+        /// Renders <paramref name="visible"/> with every other renderer
+        /// of its avatar off, then restores them.
+        /// </summary>
+        private static Color32[] RenderAlone(Renderer visible)
+        {
+            var all = visible.transform.root.GetComponentsInChildren<Renderer>();
+            var enabled = all.Select(renderer => renderer.enabled).ToArray();
+            try
+            {
+                foreach (var renderer in all)
+                {
+                    renderer.enabled = renderer == visible;
+                }
+
+                return AtlasEndToEndTests.RenderQuad(visible);
+            }
+            finally
+            {
+                for (var index = 0; index < all.Length; index++)
+                {
+                    all[index].enabled = enabled[index];
+                }
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 17: a shared group that gives each renderer its
+        /// own material, whose IDs restart on each renderer, or that the
+        /// record does not mark as dependent on d4rk. Two skinned
+        /// renderers that d4rk merges hold slots that differ in a table
+        /// color. Both must draw one generated material, and the clone of
+        /// each must carry its own ID, unique across both, so d4rk's
+        /// merged mesh still tells them apart. ---
+        /// </summary>
+        [Test]
+        public void TwoRenderersThatD4rkWillMergeGetOneSharedGeneratedMaterial()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared generated", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var pair = AddSharedPair(root, "shared generated");
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None));
+                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail), Is.Empty);
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.D4rkDependent, Is.True);
+                Assert.That(state.D4rkDependentUseCount, Is.EqualTo(2));
+                Assert.That(state.MergedUseCount, Is.EqualTo(2));
+
+                var merged = pair.A.sharedMaterial;
+                Assert.That(pair.B.sharedMaterial, Is.SameAs(merged),
+                    "both renderers draw one material, so d4rk merges their slots");
+                Assert.That(merged, Is.Not.SameAs(pair.Red).And.Not.SameAs(pair.Blue));
+                StringAssert.StartsWith(MergeShaderSource.ShaderNamePrefix, merged.shader.name);
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(merged));
+
+                Assert.That(pair.A.sharedMesh, Is.Not.SameAs(pair.MeshA));
+                Assert.That(pair.B.sharedMesh, Is.Not.SameAs(pair.MeshB));
+                Assert.That(
+                    Uv0Of(pair.A.sharedMesh).Select(uv => new Vector2(uv.z, uv.w)),
+                    Is.All.EqualTo(new Vector2(0f, 0f)),
+                    "renderer A holds ID 0");
+                Assert.That(
+                    Uv0Of(pair.B.sharedMesh).Select(uv => new Vector2(uv.z, uv.w)),
+                    Is.All.EqualTo(new Vector2(1f, 0f)),
+                    "renderer B holds ID 1, unique across both renderers");
+                pair.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 18: a shared material that draws one renderer
+        /// right only after d4rk merges them. Until d4rk runs, and when
+        /// it does not, each renderer draws the shared material alone,
+        /// so each must render as before on its own. A table filled per
+        /// renderer, or an ID that indexes the other renderer's row,
+        /// shows the other color. ---
+        /// </summary>
+        [Test]
+        public void EachRendererStillRendersAsBeforeWithoutD4rk()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared render", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var pair = AddSharedPair(root, "shared render");
+                var beforeA = RenderAlone(pair.A);
+                var beforeB = RenderAlone(pair.B);
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeA, beforeB),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the renderers render far apart");
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(pair.B.sharedMaterial, Is.SameAs(pair.A.sharedMaterial),
+                    "fixture precondition: the renderers share one material");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(pair.A)),
+                    Is.LessThanOrEqualTo(1),
+                    "renderer A alone renders as before");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeB, RenderAlone(pair.B)),
+                    Is.LessThanOrEqualTo(1),
+                    "renderer B alone renders as before");
+                pair.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 19: a shared material for transparent slots of
+        /// two renderers d4rk merges. d4rk draws its merged mesh in one
+        /// fixed order, while Unity sorts the two renderers by distance
+        /// every frame, so the blend order would change. Each slot keeps
+        /// its material and its mesh, and each use names the refusal. ---
+        /// </summary>
+        [Test]
+        public void BlendedSlotsNeverShareAcrossRenderers()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared blended", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var pair = AddSharedPair(
+                    root, "shared blended", LilToonSourceAttestation.TransparentShaderGuid);
+                var beforeA = RenderAlone(pair.A);
+                var beforeB = RenderAlone(pair.B);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None),
+                    "fixture precondition: shared mode runs");
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.D4rkDependentUseCount, Is.EqualTo(0));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => (record.Renderer, record.Refusal)),
+                    Is.EquivalentTo(new (Renderer, MergeUseRefusal)[]
+                    {
+                        (pair.A, MergeUseRefusal.BlendedAcrossRenderers),
+                        (pair.B, MergeUseRefusal.BlendedAcrossRenderers),
+                    }));
+                Assert.That(pair.A.sharedMaterial, Is.SameAs(pair.Red));
+                Assert.That(pair.B.sharedMaterial, Is.SameAs(pair.Blue));
+                Assert.That(pair.A.sharedMesh, Is.SameAs(pair.MeshA));
+                Assert.That(pair.B.sharedMesh, Is.SameAs(pair.MeshB));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(pair.A)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeB, RenderAlone(pair.B)),
+                    Is.LessThanOrEqualTo(1));
+                pair.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 20: a merge that writes the material ID while
+        /// d4rk merges meshes with NaNimation, which writes UV0.zw
+        /// itself. Stage 2 turns off for the avatar, the limit says
+        /// why, and each slot that would have formed a generated group
+        /// names d4rk and NaNimation in its line. The auto value 2
+        /// counts as on, because d4rk resolves it by polygon count. ---
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(2)]
+        public void D4rkWithNaNimationAutoDisablesStageTwoAndNamesTheReason(int naNimation)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge nanimation", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root, settings =>
+                    settings.FindProperty("settings.MergeSkinnedMeshesWithNaNimation")
+                        .intValue = naNimation);
+                var red = NewHiddenFallbackLilToon("nanimation red", PairRed);
+                var blue = NewHiddenFallbackLilToon("nanimation blue", PairBlue);
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
+                var digests = new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) };
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(() => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.UsesIdChannel));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => (record.SlotIndex, record.Refusal)),
+                    Is.EquivalentTo(new[]
+                    {
+                        (0, MergeUseRefusal.IdChannelDisabledByD4rk),
+                        (1, MergeUseRefusal.IdChannelDisabledByD4rk),
+                    }));
+                var lines = EntriesWithKey(reports, "amuse.merge.UseRefused");
+                Assert.That(lines, Has.Count.EqualTo(2));
+                foreach (var line in lines)
+                {
+                    var message = line.TheError.ToMessage();
+                    Assert.That(message, Does.Contain(AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(MergeUseRefusal.IdChannelDisabledByD4rk) +
+                        ":short")));
+                    Assert.That(message, Does.Contain("NaNimation"));
+                }
+
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
+                Assert.That(
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 21 (R17): a merge that widens UV0 on one
+        /// renderer d4rk might merge and leaves another at two
+        /// components. d4rk merges only renderers whose UV0 uses zw
+        /// alike, so that merge would stop. Renderer A gets a generated
+        /// group with IDs. Renderer B draws a material AMUSE does not
+        /// merge, so its clone gets the padding (0, 1), which no
+        /// material reads as a change, and keeps its UV0.xy. ---
+        /// </summary>
+        [Test]
+        public void ARendererD4rkMightMergeGetsPaddingWhenAnotherGetsMaterialIds()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge padding", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root);
+                var red = NewHiddenFallbackLilToon("padding red", PairRed);
+                var blue = NewHiddenFallbackLilToon("padding blue", PairBlue);
+                var unlit = Track(new Material(Shader.Find("Unlit/Color")) { name = "padding unlit" });
+                unlit.SetColor("_Color", new Color(0.2f, 0.8f, 0.3f, 1f));
+                var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
+                var meshB = Track(Skinned(InHalf(NewQuadMesh(), right: true)));
+                var a = NewSkinned(root, "A", meshA, red, blue);
+                var b = NewSkinned(root, "B", meshB, unlit);
+                var beforeA = RenderAlone(a);
+                var beforeB = RenderAlone(b);
+                var sourceUvB = Uv0Of(meshB);
+                var digests = new[]
+                {
+                    MeshDigest(meshA), MeshDigest(meshB),
+                    MaterialDigest(red), MaterialDigest(blue), MaterialDigest(unlit),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None));
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.WithinRenderer));
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(a.sharedMaterials, Has.Length.EqualTo(1));
+                Assert.That(b.sharedMaterials, Is.EqualTo(new[] { unlit }));
+
+                Assert.That(Uv0DimensionOf(a.sharedMesh), Is.EqualTo(4),
+                    "fixture precondition: renderer A carries IDs");
+                Assert.That(b.sharedMesh, Is.Not.SameAs(meshB));
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(b.sharedMesh));
+                Assert.That(Uv0DimensionOf(b.sharedMesh), Is.EqualTo(Uv0DimensionOf(a.sharedMesh)),
+                    "d4rk finds UV0.zw used alike on both renderers");
+                var builtUvB = Uv0Of(b.sharedMesh);
+                Assert.That(
+                    builtUvB.Select(uv => new Vector2(uv.x, uv.y)),
+                    Is.EqualTo(sourceUvB.Select(uv => new Vector2(uv.x, uv.y))),
+                    "UV0.xy of renderer B is unchanged");
+                Assert.That(
+                    builtUvB.Select(uv => new Vector2(uv.z, uv.w)),
+                    Is.All.EqualTo(new Vector2(0f, 1f)),
+                    "renderer B gets the padding (0, 1)");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(a)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeB, RenderAlone(b)),
+                    Is.LessThanOrEqualTo(1),
+                    "the padding changes nothing renderer B draws");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(meshA), MeshDigest(meshB),
+                        MaterialDigest(red), MaterialDigest(blue), MaterialDigest(unlit),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        private static readonly Color PairGreen = new Color(0.2f, 0.75f, 0.3f, 1f);
+
+        /// <summary>
+        /// Two skinned quads side by side that d4rk merges, each with one
+        /// hidden-fallback lilToon slot of its own color, and an animator
+        /// whose on state sets one color on both with identical curves.
+        /// </summary>
+        private sealed class AnimatedPair
+        {
+            internal Mesh MeshA;
+            internal Mesh MeshB;
+            internal Material A;
+            internal Material B;
+            internal AnimatorController Controller;
+            internal AnimationClip OffClip;
+            internal AnimationClip ColorClip;
+            private string[] _digests;
+
+            /// <summary>Adds both renderers and the animator to a root.</summary>
+            internal SkinnedMeshRenderer[] AddBodies(GameObject root)
+            {
+                var renderers = new[]
+                {
+                    NewSkinned(root, "A", MeshA, A), NewSkinned(root, "B", MeshB, B),
+                };
+                var animator = root.AddComponent<Animator>();
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.runtimeAnimatorController = Controller;
+                return renderers;
+            }
+
+            internal void RecordSources()
+            {
+                _digests = Digests();
+            }
+
+            internal void AssertSourcesUnchanged()
+            {
+                Assert.That(Digests(), Is.EqualTo(_digests),
+                    "every source mesh, material and clip stays unchanged");
+            }
+
+            private string[] Digests()
+            {
+                return new[]
+                {
+                    MeshDigest(MeshA), MeshDigest(MeshB), MaterialDigest(A), MaterialDigest(B),
+                    ClipDigest(OffClip), ClipDigest(ColorClip),
+                };
+            }
+        }
+
+        private AnimatedPair NewAnimatedPair()
+        {
+            var controller = Track(new AnimatorController { name = "AMUSE merge animated pair" });
+            controller.AddParameter(AnimatedParameter, AnimatorControllerParameterType.Bool);
+            controller.AddLayer("Base");
+            var machine = controller.layers[0].stateMachine;
+            Track(machine);
+            var offClip = Track(new AnimationClip { name = "pair off" });
+            var off = machine.AddState("Off");
+            off.motion = offClip;
+            var colorClip = Track(new AnimationClip { name = "pair color" });
+            var channels = new[] { "r", "g", "b", "a" };
+            foreach (var path in new[] { "A", "B" })
+            {
+                for (var channel = 0; channel < channels.Length; channel++)
+                {
+                    colorClip.SetCurve(
+                        path, typeof(SkinnedMeshRenderer), "material._Color." + channels[channel],
+                        AnimationCurve.Constant(0f, 1f, AnimatedColor[channel]));
+                }
+            }
+
+            var on = machine.AddState("On");
+            on.motion = colorClip;
+            machine.defaultState = off;
+            AddInstantTransition(off, on, AnimatorConditionMode.If);
+            AddInstantTransition(on, off, AnimatorConditionMode.IfNot);
+
+            return new AnimatedPair
+            {
+                MeshA = Track(Skinned(InHalf(NewQuadMesh(), right: false))),
+                MeshB = Track(Skinned(InHalf(NewQuadMesh(), right: true))),
+                A = NewHiddenFallbackLilToon("animated pair a", SharedColor),
+                B = NewHiddenFallbackLilToon("animated pair b", PairGreen),
+                Controller = controller,
+                OffClip = offClip,
+                ColorClip = colorClip,
+            };
+        }
+
+        /// <summary>
+        /// --- Falsifier 22 (R11, R11b): one shared uniform, or a table
+        /// entry, for an animated color whose defaults differ across two
+        /// renderers d4rk merges, or per-ID uniforms whose curves reach
+        /// only one renderer. Each ID keeps its own uniform with its own
+        /// default, and every renderer path animates every per-ID
+        /// uniform with the same curves, so both renderers render as
+        /// before with the animator off (the authored view), and with it
+        /// running, before the first write, while the color state runs
+        /// and after it exits. Every source clip stays unchanged. ---
+        /// </summary>
+        [Test]
+        public void AnAnimatedColorWithDifferentDefaultsBecomesPerIdUniformsWithDuplicatedCurves()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var fixture = NewAnimatedPair();
+            Color32[][] before;
+            var reference = new GameObject("AMUSE merge animated pair reference");
+            try
+            {
+                before = RenderViews(fixture.AddBodies(reference)[0]);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(reference);
+            }
+
+            Assert.That(
+                AtlasEndToEndTests.LargestChannelDifference(before[1], before[2]),
+                Is.GreaterThan(20),
+                "fixture precondition: the animated color renders far from the defaults");
+
+            var root = NewMergeOnlyRoot("AMUSE merge animated pair", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root);
+                var renderers = fixture.AddBodies(root);
+                fixture.RecordSources();
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail), Is.Empty);
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                var merged = renderers[0].sharedMaterial;
+                Assert.That(renderers[1].sharedMaterial, Is.SameAs(merged));
+                for (var id = 0; id < 2; id++)
+                {
+                    var perId = LilToonMergeShaderGenerator.PerIdName("_Color", id);
+                    Assert.That(merged.shader.FindPropertyIndex(perId), Is.GreaterThanOrEqualTo(0),
+                        "ID " + id + " gets its own uniform");
+                    var own = (id == 0 ? fixture.A : fixture.B).GetVector("_Color");
+                    var held = merged.GetVector(perId);
+                    Assert.That(
+                        new[] { held.x, held.y, held.z, held.w },
+                        Is.EqualTo(new[] { own.x, own.y, own.z, own.w }).Within(1e-6f),
+                        "the uniform of ID " + id + " holds the default of its renderer: " +
+                        held.ToString("R") + " against " + own.ToString("R"));
+                }
+
+                var committed = AlphaSeparationTestLifecycle.CommittedClips(root).ToList();
+                Assert.That(committed, Has.No.Member(fixture.ColorClip),
+                    "fixture precondition: the build animates a copy of the source clip");
+                var bindings = committed
+                    .SelectMany(clip => AnimationUtility.GetCurveBindings(clip))
+                    .Select(binding => binding.path + "/" + binding.propertyName)
+                    .ToList();
+                foreach (var path in new[] { "A", "B" })
+                {
+                    for (var id = 0; id < 2; id++)
+                    {
+                        Assert.That(
+                            bindings,
+                            Does.Contain(path + "/material." +
+                                LilToonMergeShaderGenerator.PerIdName("_Color", id) + ".r"),
+                            "renderer " + path + " animates the uniform of ID " + id +
+                            ", so d4rk finds the same curves on both");
+                    }
+                }
+
+                var after = RenderViews(renderers[0]);
+                var views = new[]
+                {
+                    "the authored view with the animator off",
+                    "the running view before the first write",
+                    "the running view while the color state runs",
+                    "the running view after the color state exits",
+                };
+                for (var view = 0; view < views.Length; view++)
+                {
+                    Assert.That(
+                        AtlasEndToEndTests.LargestChannelDifference(before[view], after[view]),
+                        Is.LessThanOrEqualTo(1),
+                        views[view] + " renders as before");
+                }
+
+                fixture.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, fixture.Controller);
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

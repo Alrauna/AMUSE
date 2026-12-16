@@ -1605,6 +1605,89 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(plan.Groups.Sum(group => group.AddedBytes), Is.EqualTo(widening));
         }
 
+        // --- Falsifier 41: per-ID animated uniforms in a shared group while another renderer of the predicted d4rk group holds none of its uses. The write copies the curves of the per-ID uniforms onto every renderer d4rk merges, and AMUSE never compared the curves of that renderer. Renderer 2 holds a use of another class, so a check for any use of the renderer would miss it. ---
+        [Test]
+        public void PerIdUniformsRefuseWhenARendererD4rkMergesHoldsNoneOfTheGroupsUses()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f), curves: Curves("same"),
+                    readingSlots: Reading(0))
+                .Add(2, 0, "cutout", queue: 2450);
+            var pairOnly = Plan(
+                list, Strict,
+                Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1), MayMerge(2)));
+            Assert.That(
+                pairOnly.Groups.Single().Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk),
+                "fixture precondition: without renderer 2 the pair shares");
+
+            var plan = Plan(
+                list, Strict,
+                Standard(new[] { new[] { 0, 1, 2 } }, MayMerge(0), MayMerge(1), MayMerge(2)));
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'_Color'").And.Contain("holds none of the slots"));
+        }
+
+        // --- Falsifier 42: a refused shared candidate that drops its live-equal uses, or that shares a live-equal class found on one renderer only. The candidate refuses with NoMergeModel, because the remainders differ. Its live-equal uses on both renderers still share one material, the live-equal pair on renderer 0 still collapses within its renderer, and the use left alone names the cause. ---
+        [Test]
+        public void ARefusedSharedCandidateKeepsItsLiveEqualUsesOfTwoRenderersAsOneCanonicalGroup()
+        {
+            var list = new UseList()
+                .Add(0, 0, "same")
+                .Add(0, 1, "red", values: Color(1f, 0f, 0f), remainder: "tag=A;")
+                .Add(0, 2, "red", values: Color(1f, 0f, 0f), remainder: "tag=A;")
+                .Add(1, 0, "same")
+                .Add(1, 1, "blue", values: Color(0f, 0f, 1f), remainder: "tag=B;");
+
+            var plan = Plan(
+                list, Strict, Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+
+            var shared = plan.Groups.Single(group => group.Mode == MergeGroupMode.SharedForD4rk);
+            Assert.That(shared.Stage, Is.EqualTo(MergeStage.Canonical));
+            Assert.That(shared.UseIndices, Is.EqualTo(new[] { 0, 3 }));
+            var within = plan.Groups.Single(group => group.Mode == MergeGroupMode.WithinRenderer);
+            Assert.That(within.Stage, Is.EqualTo(MergeStage.Canonical));
+            Assert.That(within.UseIndices, Is.EqualTo(new[] { 1, 2 }),
+                "a live-equal class on one renderer goes back to within-renderer planning");
+            Assert.That(plan.Groups, Has.Count.EqualTo(2));
+            Assert.That(RefusalOf(plan, 4), Is.EqualTo(MergeUseRefusal.NoMergeModel));
+            Assert.That(DetailOf(plan, 4), Does.Contain("cannot hold per slot"));
+        }
+
+        // --- Falsifier 43: per-ID uniforms refused because each renderer's property block sets the animated property. Unity applies an animated material property through the renderer's property block, so the animator writes that block, and the curve rewrite moves those curves onto the per-ID uniforms. The end-to-end build shows such blocks once the animator binds. A block on a property no curve animates still refuses. ---
+        [TestCase(true)]
+        [TestCase(false)]
+        public void APropertyBlockOnAnAnimatedPropertyDoesNotRefusePerIdUniforms(bool animated)
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), blockNames: AnimatedColor,
+                    animated: animated ? AnimatedColor : null,
+                    slotZero: Color(1f, 0f, 0f), curves: animated ? Curves("same") : null,
+                    readingSlots: animated ? Reading(0) : null)
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), blockNames: AnimatedColor,
+                    animated: animated ? AnimatedColor : null,
+                    slotZero: Color(0f, 0f, 1f), curves: animated ? Curves("same") : null,
+                    readingSlots: animated ? Reading(0) : null);
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            if (animated)
+            {
+                Assert.That(verdict.Refusal, Is.EqualTo(MergeUseRefusal.None), verdict.Detail);
+                Assert.That(verdict.PerIdAnimated, Is.EqualTo(new[] { "_Color" }));
+                return;
+            }
+
+            Assert.That(
+                verdict.Refusal, Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
+        }
+
         /// <summary>
         /// Catches a planner that puts a value no lilToon code reads into
         /// the table, which the generator rejects with a throw, and one

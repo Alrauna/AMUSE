@@ -41,6 +41,19 @@ namespace Alrauna.Amuse.Editor.Build
     /// curve holds it, as the atlas write does.
     /// </para>
     /// <para>
+    /// A group lies inside one renderer, or spans the renderers that
+    /// d4rk is predicted to merge. A shared group puts its one
+    /// material on each of its renderers and writes on each only the
+    /// slots, submeshes and IDs of that renderer, with IDs unique
+    /// across all of them. The curves of its per-ID animated
+    /// properties are copied onto every renderer path of the group, so
+    /// d4rk finds the same curves on each. Its uses count as dependent
+    /// on d4rk. When a generated group writes IDs on a renderer d4rk
+    /// might merge, the clone of every other such renderer gets
+    /// <c>uv0.zw = (0, 1)</c>, so d4rk finds UV0.zw used alike on all
+    /// of them and still merges them.
+    /// </para>
+    /// <para>
     /// A group whose page or array cannot read a source withdraws
     /// before any change: its uses refuse with
     /// <see cref="MergeUseRefusal.SourceAcquisitionFailed"/>, and so do

@@ -209,6 +209,15 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             foreach (var property in differing)
             {
+                // Unity applies an animated material property through the
+                // renderer's property block, so the animator writes that
+                // block, and the curve rewrite moves its curves onto the
+                // per-ID uniforms.
+                if (animated.Contains(property))
+                {
+                    continue;
+                }
+
                 foreach (var index in members)
                 {
                     if (MergeGroupPlanner.Contains(uses[index].PropertyBlockNames, property))

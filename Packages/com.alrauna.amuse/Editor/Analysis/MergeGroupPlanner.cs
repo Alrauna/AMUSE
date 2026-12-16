@@ -11,8 +11,11 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// <summary>
     /// Plans the merge groups of one avatar from its captured uses.
     /// The planner reads immutable evidence and the attested lilToon
-    /// sources, and returns a plan. Spec sections 6.3, 6.4, 6.6 and
-    /// 6.8.
+    /// sources, and returns a plan. A group lies inside one renderer
+    /// (<see cref="MergeGroupMode.WithinRenderer"/>), or spans the
+    /// renderers that d4rk is predicted to merge
+    /// (<see cref="MergeGroupMode.SharedForD4rk"/>). Spec sections 6.2,
+    /// 6.3, 6.4, 6.6 and 6.8.
     /// <para>
     /// Inside one renderer, the unswapped uses with equal
     /// <see cref="CapturedMergeUse.HeaderKey"/> form candidate runs.
@@ -82,6 +85,42 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// <see cref="MergeUseRefusal.PassStateDiffers"/>, or
     /// <see cref="MergeUseRefusal.RenderStateDiffers"/> for every other
     /// header fact. A use alone on its renderer is not a refusal.
+    /// </para>
+    /// <para>
+    /// Shared groups are planned first, and only under the pending
+    /// Standard d4rk presence, which predicts d4rk's merge groups:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>For each predicted group and header class on two or more
+    /// renderers, the first run of each renderer that draw order
+    /// allows is a candidate. A renderer with a slot property block or
+    /// a mesh that another renderer shares takes no part.</item>
+    /// <item>A class whose uses blend or write no depth refuses with
+    /// <see cref="MergeUseRefusal.BlendedAcrossRenderers"/>, because
+    /// d4rk draws its merged mesh in one fixed order.</item>
+    /// <item>A live-equal candidate is one canonical group with one
+    /// material on every renderer. Any other candidate becomes one
+    /// generated group under the stage 2 rules, with IDs unique across
+    /// its renderers. A shared group never splits at the table limits.
+    /// Per-ID animated uniforms need a use on every renderer of the
+    /// predicted group, because the write copies their curves onto
+    /// each.</item>
+    /// <item>A refused candidate keeps its live-equal uses on two or
+    /// more renderers as canonical shared groups. Its other uses go
+    /// back to the planning inside their renderer, with the cause as
+    /// their refusal when they join no group.</item>
+    /// </list>
+    /// <para>
+    /// d4rk also decides where a generated group may write the ID
+    /// (spec section 6.8). A presence that writes UV0.zw, rewrites
+    /// every shader, or cannot be predicted refuses every generated
+    /// group of the avatar, and canonical groups still run. Under the
+    /// Standard presence, d4rk merges only renderers whose UV0 uses zw
+    /// alike. So an ID on a renderer d4rk might merge needs a
+    /// two-component UV0 on every such renderer, and the write widens
+    /// all of them. That widening is one fixed cost, which every
+    /// generated group on such a renderer needs and the first one
+    /// holds.
     /// </para>
     /// <para>
     /// Renderers that share one mesh share one clone. When their

@@ -3,8 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Tests.Editor.Shared;
+using nadena.dev.ndmf;
+using nadena.dev.ndmf.platform;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -127,6 +130,86 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(actual, Is.Not.Empty, "the fixture must make d4rk merge something");
             Assert.That(predicted, Is.EqualTo(actual));
+        }
+
+        /// <summary>
+        /// R17 against d4rk itself. AMUSE writes material IDs on renderer
+        /// A, which widens its UV0, and pads renderer B, whose material
+        /// it does not merge. d4rk merges only renderers whose UV0 uses
+        /// zw alike, so its own merge search must still put A and B in
+        /// one group after the AMUSE passes. Spec section 6.8.
+        /// </summary>
+        [Test]
+        public void D4rkStillMergesTwoRenderersAfterAmuseWidensTheUv0OfOne()
+        {
+            MergeDaoIntegrationTests.RequireDaoIntegration();
+            var d4rkType = Type.GetType(D4rkComponentTypeName);
+            if (d4rkType == null)
+            {
+                Assert.Ignore("Vendor package absent: d4rkpl4y3r.d4rkavataroptimizer.");
+            }
+
+            var originalTarget = AmusePlatformFinishPlugin.ActiveBuildTargetForTests;
+            AmusePlatformFinishPlugin.ActiveBuildTargetForTests =
+                () => BuildTarget.StandaloneWindows64;
+            AmusePlatformFinishPass.PresenterForTests = subjects => false;
+            var savedPrefs = D4rkTestFixture.SaveAndClearPrefs();
+            GameObject root = null;
+            try
+            {
+                root = MergeDaoIntegrationTests.NewAvatar(_scope, "AMUSE d4rk widened pair");
+                var red = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
+                    _scope, "widened red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
+                    _scope, "widened blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var unlit = _scope.Track(new Material(Shader.Find("Unlit/Color")));
+                var a = MergeDaoIntegrationTests.AddSkinnedHalf(_scope, root, "A", false, 2, red, blue);
+                var b = MergeDaoIntegrationTests.AddSkinnedHalf(_scope, root, "B", true, 1, unlit);
+
+                var context = AvatarProcessor.ProcessAvatar(root, AmbientPlatform.DefaultPlatform);
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the NDMF build must complete");
+                Assert.That(a.sharedMaterials, Has.Length.EqualTo(1),
+                    "fixture precondition: AMUSE merges the slots of A with material IDs");
+                Assert.That(
+                    a.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
+                    Is.EqualTo(4),
+                    "fixture precondition: AMUSE widens UV0 of A");
+                Assert.That(
+                    b.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
+                    Is.EqualTo(4),
+                    "AMUSE pads UV0 of B");
+
+                // NDMF may strip editor-only components. d4rk's merge
+                // search reads only its own settings, so a new component
+                // with the same settings asks the same question.
+                var d4rk = root.GetComponent(d4rkType);
+                if (d4rk == null)
+                {
+                    d4rk = D4rkTestFixture.AddStandard(
+                        root, settings => settings.FindProperty("DoAutoSettings").boolValue = false);
+                }
+
+                var find = d4rkType.GetMethod(
+                    "FindPossibleSkinnedMeshMerges",
+                    BindingFlags.Public | BindingFlags.Instance);
+                Assert.That(find, Is.Not.Null);
+                var vendorGroups = (IEnumerable<List<Renderer>>)find.Invoke(d4rk, new object[] { false });
+                Assert.That(
+                    vendorGroups.Any(group => group.Contains(a) && group.Contains(b)), Is.True,
+                    "d4rk still merges A and B");
+            }
+            finally
+            {
+                AmusePlatformFinishPlugin.ActiveBuildTargetForTests = originalTarget;
+                AmusePlatformFinishPass.PresenterForTests = null;
+                D4rkTestFixture.RestorePrefs(savedPrefs);
+                if (root != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(root);
+                }
+            }
         }
 
         private void Add(
