@@ -154,6 +154,15 @@ namespace Alrauna.Amuse.Editor.Build
             return result;
         }
 
+        /// <summary>
+        /// Whether two curves are equal in exactly the fields the
+        /// capture's curve signature encodes: the wrap modes, and the
+        /// bits of each key's time, value, tangents and weights with its
+        /// weighted mode. The tangent mode is editor data that the curve
+        /// evaluation never reads, and the signature leaves it out, so a
+        /// planner that admitted two renderers by their signatures never
+        /// reaches the throw of <see cref="SourcesOf"/>.
+        /// </summary>
         private static bool SameCurve(AnimationCurve left, AnimationCurve right)
         {
             if (left.preWrapMode != right.preWrapMode ||
@@ -167,13 +176,26 @@ namespace Alrauna.Amuse.Editor.Build
             var rightKeys = right.keys;
             for (var index = 0; index < leftKeys.Length; index++)
             {
-                if (!leftKeys[index].Equals(rightKeys[index]))
+                var a = leftKeys[index];
+                var b = rightKeys[index];
+                if (!SameBits(a.time, b.time) ||
+                    !SameBits(a.value, b.value) ||
+                    !SameBits(a.inTangent, b.inTangent) ||
+                    !SameBits(a.outTangent, b.outTangent) ||
+                    !SameBits(a.inWeight, b.inWeight) ||
+                    !SameBits(a.outWeight, b.outWeight) ||
+                    a.weightedMode != b.weightedMode)
                 {
                     return false;
                 }
             }
 
             return true;
+        }
+
+        private static bool SameBits(float left, float right)
+        {
+            return BitConverter.SingleToInt32Bits(left) == BitConverter.SingleToInt32Bits(right);
         }
     }
 }

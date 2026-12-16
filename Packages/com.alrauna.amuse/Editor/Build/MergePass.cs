@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf;
+using nadena.dev.ndmf.animator;
 using UnityEditor;
+using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
 {
@@ -129,8 +132,14 @@ namespace Alrauna.Amuse.Editor.Build
                 optimizer.AllowAddedShaderWork,
                 optimizer.MaximumAtlasPageSize,
                 optimizer.ProtectedMipLevelCount);
+            var d4rk = D4rkSettingsCapture.Capture(
+                avatarRoot,
+                D4rkSettingsCapture.UsedAnimationClips(
+                    DescriptorControllers(avatarRoot, bindings)),
+                state.Lifecycle.BuildPath == AmuseBuildPath.ApplyOnPlay);
+            state.D4rkSharingLimit = SharingLimitOf(d4rk.Presence);
             var analysis = MergeAnalysis.Analyze(
-                avatarRoot, graph, bindings, settings, D4rkCapture.Absent);
+                avatarRoot, graph, bindings, settings, d4rk);
             state.MergeSlotCount = analysis.Outcomes.Count;
             foreach (var refusal in analysis.Refusals)
             {
@@ -199,6 +208,48 @@ namespace Alrauna.Amuse.Editor.Build
 
             AmuseReports.FootprintLine(
                 context.AvatarRootObject, before, after);
+        }
+
+        /// <summary>
+        /// The limit of the shared-material mode for a d4rk presence.
+        /// Only an avatar without d4rk and the Standard presence have
+        /// none. Spec section 6.2.
+        /// </summary>
+        internal static D4rkSharingLimit SharingLimitOf(D4rkPresence presence)
+        {
+            switch (presence)
+            {
+                case D4rkPresence.Absent:
+                case D4rkPresence.PendingStandard:
+                    return D4rkSharingLimit.None;
+                case D4rkPresence.PendingWithIdChannelOptions:
+                    return D4rkSharingLimit.UsesIdChannel;
+                case D4rkPresence.PendingWithShaderRewrite:
+                    return D4rkSharingLimit.RewritesShaders;
+                case D4rkPresence.PendingUnknownSettings:
+                    return D4rkSharingLimit.SettingsUnknown;
+                case D4rkPresence.VersionNotPinned:
+                    return D4rkSharingLimit.VersionNotPinned;
+                case D4rkPresence.MultipleComponents:
+                    return D4rkSharingLimit.MultipleComponents;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(presence), presence, null);
+            }
+        }
+
+        /// <summary>
+        /// The controllers of the avatar as the animator bindings name
+        /// them: the descriptor's playable layers and any other
+        /// animator's controller. d4rk reads the descriptor's layers, so
+        /// this is a superset of its controllers.
+        /// </summary>
+        private static IEnumerable<RuntimeAnimatorController> DescriptorControllers(
+            GameObject avatarRoot, IPlatformAnimatorBindings bindings)
+        {
+            foreach (var entry in bindings.GetInnateControllers(avatarRoot))
+            {
+                yield return entry.Item2;
+            }
         }
 
         /// <summary>

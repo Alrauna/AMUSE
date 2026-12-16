@@ -226,6 +226,59 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         /// <summary>
+        /// The clips the prediction reads for d4rk's
+        /// <c>GetAllUsedAnimationClips</c> (d4rkAvatarOptimizer.cs:3475-3489):
+        /// every clip of each descriptor controller, then the additive
+        /// reference pose clips of those, transitively (:3456-3471).
+        /// d4rk leaves out the FX layers it finds useless (:3397-3425).
+        /// AMUSE keeps them, so it reads a superset. Extra clips only add
+        /// toggles, barriers and curves, which predict fewer merges, and
+        /// fewer exclusions of always disabled objects, where a wrong
+        /// prediction only loses the saving (spec section 6.2). The
+        /// renderers d4rk might merge never shrink by an extra clip,
+        /// because <c>D4rkMergeRule.MayMerge</c> ignores every fact a
+        /// clip decides.
+        /// </summary>
+        internal static List<AnimationClip> UsedAnimationClips(
+            IEnumerable<RuntimeAnimatorController> descriptorControllers)
+        {
+            if (descriptorControllers == null)
+            {
+                throw new ArgumentNullException(nameof(descriptorControllers));
+            }
+
+            var clips = new List<AnimationClip>();
+            var seen = new HashSet<AnimationClip>();
+            foreach (var controller in descriptorControllers)
+            {
+                if (controller == null)
+                {
+                    continue;
+                }
+
+                foreach (var clip in controller.animationClips)
+                {
+                    if (clip != null && seen.Add(clip))
+                    {
+                        clips.Add(clip);
+                    }
+                }
+            }
+
+            for (var index = 0; index < clips.Count; index++)
+            {
+                var reference = AnimationUtility.GetAnimationClipSettings(clips[index])
+                    .additiveReferencePoseClip;
+                if (reference != null && seen.Add(reference))
+                {
+                    clips.Add(reference);
+                }
+            }
+
+            return clips;
+        }
+
+        /// <summary>
         /// d4rkAvatarOptimizer.cs:246-248 <c>WritePropertiesAsStaticValues</c>
         /// with :251-253 <c>MergeSkinnedMeshesWithShaderToggle</c> and
         /// :265-267 <c>MergeDifferentPropertyMaterials</c> inlined.
@@ -563,11 +616,14 @@ namespace Alrauna.Amuse.Editor.Host
                     var materials = renderer.sharedMaterials;
                     var skinned = renderer as SkinnedMeshRenderer;
                     contactReceivers.TryGetValue(renderer, out var receivers);
+                    var excluded = IsExcluded(renderer, mesh, subtreeExclusions);
                     facts.Add(new D4rkRendererFacts(
                         index,
                         path,
                         skinned != null,
-                        excluded: IsExcluded(renderer, mesh, subtreeExclusions),
+                        excluded: excluded,
+                        excludedBySubAnimatorOnly: excluded
+                            && !IsExcluded(renderer, mesh, subtreeExclusions, false),
                         hasCloth: renderer.TryGetComponent<Cloth>(out _),
                         onRoot: renderer.transform == _root,
                         independentToggles: _independentTogglePaths.Contains(path),
@@ -607,10 +663,15 @@ namespace Alrauna.Amuse.Editor.Host
             /// exclusion with children covers the subtree, and :4682-4705
             /// <c>GetUsedComponentsInChildren</c> drops EditorOnly
             /// subtrees and, with Delete Unused Components, always
-            /// disabled objects and renderers.
+            /// disabled objects and renderers. With
+            /// <paramref name="countSubAnimators"/> false, a sub animator
+            /// above the renderer does not exclude it.
             /// </summary>
             private bool IsExcluded(
-                Renderer renderer, Mesh mesh, HashSet<Transform> subtreeExclusions)
+                Renderer renderer,
+                Mesh mesh,
+                HashSet<Transform> subtreeExclusions,
+                bool countSubAnimators = true)
             {
                 if (mesh == null || renderer.sharedMaterials.Length == 0)
                 {
@@ -653,7 +714,8 @@ namespace Alrauna.Amuse.Editor.Host
                         // :4260, :4373-4392 a sub animator excludes the
                         // paths it animates. AMUSE excludes its whole
                         // subtree.
-                        if (t.TryGetComponent<Animator>(out var animator)
+                        if (countSubAnimators
+                            && t.TryGetComponent<Animator>(out var animator)
                             && animator.runtimeAnimatorController != null)
                         {
                             return true;

@@ -2401,5 +2401,111 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     string.Join(",", AnimationUtility.GetEditorCurve(clip, binding).keys
                         .Select(key => key.time.ToString("R") + ":" + key.value.ToString("R")))));
         }
+
+        // --- draw order across renderers (spec 6.4) -------------------------
+
+        /// <summary>
+        /// Confirms the spec's draw-order reading: Unity sorts separate
+        /// opaque renderers every frame, so the winner of an equal-depth
+        /// tie between two renderers already depends on the camera
+        /// position before any merge. Two coplanar, overlapping opaque
+        /// quads with different lilToon colors are seen from the left
+        /// and from the right. A camera-independent winner would mean a
+        /// d4rk merge, which draws the slots in a fixed order, could
+        /// change what a viewer sees.
+        /// </summary>
+        [Test]
+        public void OpaqueRenderersSortPerFrameSoAMergeAddsNoNewTieOrder()
+        {
+            var root = new GameObject("AMUSE merge draw order");
+            try
+            {
+                var left = NewMeshRenderer(
+                    root, "left", Track(NewQuadMesh()),
+                    NewLilToon("draw order left", new Color(0.9f, 0.1f, 0.1f, 1f), 0f));
+                var right = NewMeshRenderer(
+                    root, "right", Track(NewQuadMesh()),
+                    NewLilToon("draw order right", new Color(0.1f, 0.1f, 0.9f, 1f), 0f));
+                left.transform.position = new Vector3(-0.25f, 0f, 0f);
+                right.transform.position = new Vector3(0.25f, 0f, 0f);
+
+                var fromLeft = OverlapPixel(new Vector3(-3f, 0.5f, -4f));
+                var fromRight = OverlapPixel(new Vector3(3.5f, 0.5f, -4f));
+
+                // Front to back: the nearer quad draws first, and the
+                // farther one passes the equal depth test after it.
+                Assert.That(
+                    fromLeft.b > fromLeft.r, Is.True,
+                    "seen from the left, the right quad draws last and wins the" +
+                    " equal-depth overlap (" + fromLeft + ")");
+                Assert.That(
+                    fromRight.r > fromRight.b, Is.True,
+                    "seen from the right, the left quad draws last and wins the" +
+                    " equal-depth overlap (" + fromRight + ")");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The color of the screen center seen by a perspective camera
+        /// at <paramref name="position"/> that looks at the overlap of
+        /// the two quads at (0.5, 0.5, 0).
+        /// </summary>
+        private static Color32 OverlapPixel(Vector3 position)
+        {
+            var cameraObject = new GameObject("AMUSE merge draw order camera");
+            RenderTexture target = null;
+            Texture2D read = null;
+            try
+            {
+                var camera = cameraObject.AddComponent<Camera>();
+                camera.transform.position = position;
+                camera.transform.LookAt(new Vector3(0.5f, 0.5f, 0f));
+                camera.fieldOfView = 10f;
+                camera.nearClipPlane = 0.1f;
+                camera.farClipPlane = 20f;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(0f, 0f, 0f, 0f);
+                camera.allowMSAA = false;
+                target = new RenderTexture(16, 16, 24, RenderTextureFormat.ARGB32)
+                {
+                    filterMode = FilterMode.Point,
+                };
+                camera.targetTexture = target;
+                camera.Render();
+                var previous = RenderTexture.active;
+                RenderTexture.active = target;
+                try
+                {
+                    read = new Texture2D(16, 16, TextureFormat.RGBA32, false);
+                    read.ReadPixels(new Rect(0f, 0f, 16f, 16f), 0, 0);
+                    read.Apply(false, false);
+                    return read.GetPixel(8, 8);
+                }
+                finally
+                {
+                    RenderTexture.active = previous;
+                }
+            }
+            finally
+            {
+                if (read != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(read);
+                }
+
+                if (target != null)
+                {
+                    cameraObject.GetComponent<Camera>().targetTexture = null;
+                    target.Release();
+                    UnityEngine.Object.DestroyImmediate(target);
+                }
+
+                UnityEngine.Object.DestroyImmediate(cameraObject);
+            }
+        }
     }
 }

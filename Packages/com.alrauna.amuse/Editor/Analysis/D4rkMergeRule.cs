@@ -113,6 +113,54 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
 
         /// <summary>
+        /// Whether d4rk might merge the renderer with another one: its
+        /// ported basic eligibility (:1349-1383) is not certainly an
+        /// error. The answer errs toward true, never false, because a
+        /// material ID on a renderer d4rk merges with one that has no ID
+        /// would stop that merge (:1523). So the facts the capture reads
+        /// more widely than d4rk never rule a renderer out: independent
+        /// toggles and DisableBatching swaps come from a superset of
+        /// d4rk's clips, particle uses from every particle system, and
+        /// the sub animator exclusion covers a whole subtree. Any
+        /// presence other than <see cref="D4rkPresence.PendingStandard"/>
+        /// answers false. Spec section 6.8.
+        /// </summary>
+        internal static bool MayMerge(D4rkCapture capture, D4rkRendererFacts candidate)
+        {
+            if (capture == null)
+            {
+                throw new ArgumentNullException(nameof(capture));
+            }
+
+            if (candidate == null)
+            {
+                throw new ArgumentNullException(nameof(candidate));
+            }
+
+            if (capture.Presence != D4rkPresence.PendingStandard)
+            {
+                return false;
+            }
+
+            // :2006-2016, :4290-4297
+            if ((candidate.Excluded && !candidate.ExcludedBySubAnimatorOnly)
+                || IsSharedMeshExcluded(capture, candidate))
+            {
+                return false;
+            }
+
+            // :1354, :1356, :1358, :1360, :1364, :1366
+            return !(candidate.HasExtraMaterialSlots && candidate.SubMeshCount == 0)
+                && !(candidate.HasExtraMaterialSlots
+                    && candidate.Path == "Body"
+                    && capture.MMDCompatibility)
+                && !candidate.HasCloth
+                && !candidate.OnRoot
+                && (candidate.IsSkinned || capture.MergeStaticMeshesAsSkinned)
+                && (candidate.IsSkinned || candidate.Layer != 12);
+        }
+
+        /// <summary>
         /// :4290-4297 without Allow Mesh Data Duplication, a skinned
         /// mesh shared by several renderers above the threshold is
         /// excluded.

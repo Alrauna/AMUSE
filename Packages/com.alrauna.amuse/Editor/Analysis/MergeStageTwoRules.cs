@@ -87,8 +87,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
 
         /// <summary>
-        /// The stage 2 rules on uses of one renderer with one header, in
-        /// order: the ID channel (swaps, unadmitted materials, UV0),
+        /// The stage 2 rules on uses with one header, on one renderer or
+        /// on the renderers of a shared group, in order: the ID channel
+        /// of every member renderer (swaps, unadmitted materials, UV0),
         /// the texture routes, the values outside the table, then each
         /// differing property: fallback visibility, animation, property
         /// blocks and the table route. Spec sections 6.4 to 6.6 and 6.8.
@@ -97,37 +98,26 @@ namespace Alrauna.Amuse.Editor.Analysis
         {
             var uses = context.Uses;
             var first = uses[members[0]];
-            if (first.SwappedSlots.Count > 0)
+            var spansRenderers = false;
+            foreach (var index in members)
             {
-                return Stage2Verdict.Refused(
-                    MergeUseRefusal.IdChannelReadByMaterial,
-                    "Slot " + MergeGroupPlanner.Text(first.SwappedSlots[0]) + " has an animated" +
-                    " material swap. Its swap targets are not captured, so" +
-                    " they could read UV0.zw.");
+                spansRenderers |= uses[index].RendererIndex != first.RendererIndex;
             }
 
-            if (first.UnadmittedSlots.Count > 0)
+            var checkedRenderers = new HashSet<int>();
+            foreach (var index in members)
             {
-                return Stage2Verdict.Refused(
-                    MergeUseRefusal.IdChannelReadByMaterial,
-                    "Slot " + MergeGroupPlanner.Text(first.UnadmittedSlots[0]) + " has a" +
-                    " material that the merge model does not admit. It could" +
-                    " read UV0.zw.");
-            }
+                var use = uses[index];
+                if (!checkedRenderers.Add(use.RendererIndex))
+                {
+                    continue;
+                }
 
-            if (first.Uv0Dimension == 0)
-            {
-                return Stage2Verdict.Refused(
-                    MergeUseRefusal.IdChannelInUse,
-                    "The mesh has no UV0.");
-            }
-
-            if (first.Uv0Dimension != 2)
-            {
-                return Stage2Verdict.Refused(
-                    MergeUseRefusal.IdChannelInUse,
-                    "UV0 of the mesh has " + MergeGroupPlanner.Text(first.Uv0Dimension) +
-                    " components. Only a mesh with two can hold the ID.");
+                var refusal = IdChannelOfRenderer(use, spansRenderers);
+                if (refusal != null)
+                {
+                    return refusal;
+                }
             }
 
             var verdict = new Stage2Verdict();
@@ -293,6 +283,54 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             return verdict;
+        }
+
+        /// <summary>
+        /// Null when the renderer of <paramref name="use"/> may carry the
+        /// material ID, otherwise the refusal: a swap whose targets are
+        /// not captured, a material the merge model does not admit, or a
+        /// UV0 that is missing or already wider than two components.
+        /// The detail names the renderer when the group spans several.
+        /// </summary>
+        private static Stage2Verdict IdChannelOfRenderer(CapturedMergeUse use, bool spansRenderers)
+        {
+            var where = spansRenderers ? " of renderer '" + use.RendererPath + "'" : string.Empty;
+            if (use.SwappedSlots.Count > 0)
+            {
+                return Stage2Verdict.Refused(
+                    MergeUseRefusal.IdChannelReadByMaterial,
+                    "Slot " + MergeGroupPlanner.Text(use.SwappedSlots[0]) + where +
+                    " has an animated material swap. Its swap targets are not" +
+                    " captured, so they could read UV0.zw.");
+            }
+
+            if (use.UnadmittedSlots.Count > 0)
+            {
+                return Stage2Verdict.Refused(
+                    MergeUseRefusal.IdChannelReadByMaterial,
+                    "Slot " + MergeGroupPlanner.Text(use.UnadmittedSlots[0]) + where +
+                    " has a material that the merge model does not admit. It could" +
+                    " read UV0.zw.");
+            }
+
+            var mesh = spansRenderers ? "The mesh of renderer '" + use.RendererPath + "'" : "The mesh";
+            if (use.Uv0Dimension == 0)
+            {
+                return Stage2Verdict.Refused(
+                    MergeUseRefusal.IdChannelInUse,
+                    mesh + " has no UV0.");
+            }
+
+            if (use.Uv0Dimension != 2)
+            {
+                return Stage2Verdict.Refused(
+                    MergeUseRefusal.IdChannelInUse,
+                    "UV0 of " + (spansRenderers ? "the mesh of renderer '" + use.RendererPath + "'" : "the mesh") +
+                    " has " + MergeGroupPlanner.Text(use.Uv0Dimension) +
+                    " components. Only a mesh with two can hold the ID.");
+            }
+
+            return null;
         }
 
         /// <summary>

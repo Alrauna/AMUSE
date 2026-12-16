@@ -38,20 +38,29 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// grows to four floats on every vertex, and when the copies
         /// push a mesh with 16-bit indices past 65535 vertices, every
         /// index of the mesh grows by 2 bytes. A clone that several
-        /// renderers share counts once. Spec sections 6.4 and 6.8.
+        /// renderers share counts once. On a mesh of
+        /// <paramref name="widenedMeshes"/>, the UV0 widening belongs to
+        /// the fixed cost that widens every renderer d4rk might merge,
+        /// so the clone counts only the index growth. A part of a shared
+        /// group counts the splits on its own renderer, with the IDs of
+        /// its group. Its group holds the pages and arrays once. Spec
+        /// sections 6.4 and 6.8.
         /// </para>
         /// </summary>
         internal static void CountAddedBytes(
             IReadOnlyList<CapturedMergeUse> uses,
             List<List<int>> renderers,
             List<List<MergeGroupPlanner.Candidate>> groupsOfRenderer,
-            HashSet<int> refusedRenderers)
+            HashSet<int> refusedRenderers,
+            HashSet<int> widenedMeshes)
         {
             for (var r = 0; r < renderers.Count; r++)
             {
                 foreach (var group in groupsOfRenderer[r])
                 {
-                    group.OwnBytes = group.Verdict?.TextureBytes ?? 0;
+                    group.OwnBytes = group.Shared == null
+                        ? group.Verdict?.TextureBytes ?? 0
+                        : 0;
                 }
             }
 
@@ -67,8 +76,9 @@ namespace Alrauna.Amuse.Editor.Analysis
                 var copies = CountSplits(uses, renderers[r], groupsOfRenderer[r]);
                 MergeGroupPlanner.Candidate firstGenerated = null;
                 var facts = uses[renderers[r][0]];
-                var cloneBytes =
-                    (long)facts.VertexCount * (WideUv0Bytes - facts.Uv0Bytes);
+                var cloneBytes = widenedMeshes.Contains(facts.MeshInstanceId)
+                    ? 0
+                    : (long)facts.VertexCount * (WideUv0Bytes - facts.Uv0Bytes);
                 if (facts.IndexBytes == 2 &&
                     facts.VertexCount + copies >
                         MergeMeshBuilder.MaximumSixteenBitVertexCount)
@@ -136,9 +146,10 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 if (group.Verdict.Atlas == null)
                 {
-                    for (var id = 0; id < group.Members.Count; id++)
+                    for (var position = 0; position < group.Members.Count; position++)
                     {
-                        foreach (var vertex in uses[group.Members[id]].SubmeshVertices)
+                        var id = group.IdOf(position);
+                        foreach (var vertex in uses[group.Members[position]].SubmeshVertices)
                         {
                             if (!idsOutsideAtlas.TryGetValue(vertex, out var ids))
                             {
@@ -159,9 +170,10 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 var ownSubmeshes = new HashSet<int>();
                 var idsOfRegion = new Dictionary<int, Dictionary<int, HashSet<int>>>();
-                for (var id = 0; id < group.Members.Count; id++)
+                for (var position = 0; position < group.Members.Count; position++)
                 {
-                    var use = uses[group.Members[id]];
+                    var id = group.IdOf(position);
+                    var use = uses[group.Members[position]];
                     ownSubmeshes.Add(use.SubmeshIndex);
                     var region = group.Verdict.PlacementOfMember[id];
                     foreach (var vertex in use.SubmeshVertices)

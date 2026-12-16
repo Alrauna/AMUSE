@@ -34,7 +34,8 @@ namespace Alrauna.Amuse.Editor.Host
             bool isVisemeMesh = false,
             bool isFaceTrackingMesh = false,
             bool usesUv0Zw = false,
-            string materialContactReceivers = "")
+            string materialContactReceivers = "",
+            bool excludedBySubAnimatorOnly = false)
         {
             if (rendererIndex < 0)
             {
@@ -45,6 +46,7 @@ namespace Alrauna.Amuse.Editor.Host
             Path = path ?? throw new ArgumentNullException(nameof(path));
             IsSkinned = isSkinned;
             Excluded = excluded;
+            ExcludedBySubAnimatorOnly = excludedBySubAnimatorOnly;
             HasCloth = hasCloth;
             OnRoot = onRoot;
             IndependentToggles = independentToggles;
@@ -86,6 +88,14 @@ namespace Alrauna.Amuse.Editor.Host
         /// EditorOnly subtree, a penetrator, or has no mesh or no slot.
         /// </summary>
         internal bool Excluded { get; }
+
+        /// <summary>
+        /// <see cref="Excluded"/> holds only because a sub animator sits
+        /// above the renderer. d4rk excludes only the paths that sub
+        /// animator animates (<c>d4rkAvatarOptimizer.cs:4373-4392</c>),
+        /// so d4rk may still merge it.
+        /// </summary>
+        internal bool ExcludedBySubAnimatorOnly { get; }
 
         internal bool HasCloth { get; }
 

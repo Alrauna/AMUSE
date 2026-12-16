@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Globalization;
 using Alrauna.Amuse.Editor.Host;
 
 namespace Alrauna.Amuse.Editor.Analysis
@@ -27,9 +28,9 @@ namespace Alrauna.Amuse.Editor.Analysis
             IEnumerable<CapturedAtlasUse> atlasUses,
             long textureBytes,
             long ownBytes,
-            long cloneBytes,
-            bool chargesClone,
-            int meshInstanceId,
+            IEnumerable<(string Key, long Bytes)> fixedCosts,
+            IEnumerable<string> chargedCosts,
+            IEnumerable<(int MeshInstanceId, int FirstSubmesh)> meshParts,
             int firstCaptureOrder)
         {
             Mode = mode;
@@ -64,18 +65,61 @@ namespace Alrauna.Amuse.Editor.Analysis
                     nameof(atlasUses));
             }
 
-            if (textureBytes < 0 || ownBytes < textureBytes || cloneBytes < 0)
+            if (textureBytes < 0 || ownBytes < textureBytes)
             {
                 throw new ArgumentOutOfRangeException(
                     nameof(ownBytes), "A group adds no negative bytes.");
             }
 
+            var costs = new List<(string Key, long Bytes)>(
+                fixedCosts ?? throw new ArgumentNullException(nameof(fixedCosts)));
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var cost in costs)
+            {
+                if (cost.Key == null || cost.Bytes <= 0 || !keys.Add(cost.Key))
+                {
+                    throw new ArgumentException(
+                        "A fixed cost has a unique key and adds bytes.",
+                        nameof(fixedCosts));
+                }
+            }
+
+            var charged = new List<string>(
+                chargedCosts ?? throw new ArgumentNullException(nameof(chargedCosts)));
+            foreach (var key in charged)
+            {
+                if (!keys.Contains(key))
+                {
+                    throw new ArgumentException(
+                        "A group holds only fixed costs it needs.",
+                        nameof(chargedCosts));
+                }
+            }
+
+            MeshParts = new ReadOnlyCollection<(int MeshInstanceId, int FirstSubmesh)>(
+                new List<(int MeshInstanceId, int FirstSubmesh)>(
+                    meshParts ?? throw new ArgumentNullException(nameof(meshParts))));
+            if (MeshParts.Count == 0)
+            {
+                throw new ArgumentException(
+                    "A group draws at least one mesh.", nameof(meshParts));
+            }
+
             TextureBytes = textureBytes;
             OwnBytes = ownBytes;
-            CloneBytes = cloneBytes;
-            ChargesClone = chargesClone;
-            MeshInstanceId = meshInstanceId;
+            FixedCosts = new ReadOnlyCollection<(string Key, long Bytes)>(costs);
+            ChargedCosts = new ReadOnlyCollection<string>(charged);
             FirstCaptureOrder = firstCaptureOrder;
+        }
+
+        /// <summary>
+        /// The key of the fixed cost of the clone of one source mesh.
+        /// Every group that needs the clone names it, and the build
+        /// adds it once.
+        /// </summary>
+        internal static string CloneCostKey(int meshInstanceId)
+        {
+            return "mesh " + meshInstanceId.ToString(CultureInfo.InvariantCulture);
         }
 
         internal MergeGroupMode Mode { get; }
@@ -85,14 +129,20 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>The name of the admitted shader row of every use.</summary>
         internal string ShaderRowName { get; }
 
-        /// <summary>The uses of the group, in submesh order.</summary>
+        /// <summary>
+        /// The uses of the group. A within-renderer group lists them in
+        /// submesh order. A shared group lists them renderer by
+        /// renderer, in the d4rk merge order of the predicted group,
+        /// each renderer in submesh order.
+        /// </summary>
         internal IReadOnlyList<int> UseIndices { get; }
 
         /// <summary>
         /// The material ID of each use. Every use of a canonical group
         /// has ID 0, because the group draws one unchanged material.
         /// Each use of a generated group has its own ID, its position
-        /// in <see cref="UseIndices"/>.
+        /// in <see cref="UseIndices"/>, unique across every renderer of
+        /// the group.
         /// </summary>
         internal IReadOnlyDictionary<int, int> IdOfUse { get; }
 
@@ -138,36 +188,84 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal long OwnBytes { get; }
 
         /// <summary>
-        /// The fixed cost of the clone that the group needs: UV0 grows
-        /// to four floats on every vertex, and the index buffer grows
-        /// when splits pass the 16-bit limit. Every generated group of
-        /// one clone needs it, and the clone adds it once.
+        /// The fixed costs the group needs, each added once by the
+        /// build however many groups need it: the clone of each mesh
+        /// it writes, where UV0 grows to four floats on every vertex and
+        /// the index buffer grows when splits pass the 16-bit limit, and
+        /// the UV0 widening of every renderer d4rk might merge (spec
+        /// section 6.8).
         /// </summary>
-        internal long CloneBytes { get; }
+        internal IReadOnlyList<(string Key, long Bytes)> FixedCosts { get; }
 
         /// <summary>
-        /// Whether <see cref="AddedBytes"/> holds <see cref="CloneBytes"/>.
-        /// One group per clone holds it.
+        /// The keys of <see cref="FixedCosts"/> that
+        /// <see cref="AddedBytes"/> holds. One group per key holds it.
         /// </summary>
-        internal bool ChargesClone { get; }
+        internal IReadOnlyList<string> ChargedCosts { get; }
 
-        /// <summary>The source mesh whose clone the group writes.</summary>
-        internal int MeshInstanceId { get; }
+        /// <summary>
+        /// The source mesh and the first merged submesh of each renderer
+        /// part of the group. Groups with an equal part draw one clone.
+        /// </summary>
+        internal IReadOnlyList<(int MeshInstanceId, int FirstSubmesh)> MeshParts { get; }
 
         /// <summary>The capture order of the first use, for a stable order.</summary>
         internal int FirstCaptureOrder { get; }
 
-        /// <summary>
-        /// The bytes the group adds against the Extra Memory budget:
-        /// <see cref="OwnBytes"/>, plus <see cref="CloneBytes"/> on the
-        /// one group that holds the clone's fixed cost.
-        /// </summary>
-        internal long AddedBytes => OwnBytes + (ChargesClone ? CloneBytes : 0);
+        /// <summary>The sum of every fixed cost the group needs.</summary>
+        internal long FixedBytes
+        {
+            get
+            {
+                long sum = 0;
+                foreach (var cost in FixedCosts)
+                {
+                    sum += cost.Bytes;
+                }
+
+                return sum;
+            }
+        }
 
         /// <summary>
-        /// The same group with another holder of the clone cost.
+        /// The bytes the group adds against the Extra Memory budget:
+        /// <see cref="OwnBytes"/>, plus each fixed cost it holds.
         /// </summary>
-        internal MergeGroupPlan WithChargedClone(bool chargesClone)
+        internal long AddedBytes
+        {
+            get
+            {
+                var sum = OwnBytes;
+                foreach (var cost in FixedCosts)
+                {
+                    if (MergeGroupPlanner.Contains(ChargedCosts, cost.Key))
+                    {
+                        sum += cost.Bytes;
+                    }
+                }
+
+                return sum;
+            }
+        }
+
+        /// <summary>The bytes of the fixed cost with this key, or 0.</summary>
+        internal long FixedCostOf(string key)
+        {
+            foreach (var cost in FixedCosts)
+            {
+                if (string.Equals(cost.Key, key, StringComparison.Ordinal))
+                {
+                    return cost.Bytes;
+                }
+            }
+
+            return 0;
+        }
+
+        /// <summary>
+        /// The same group with other holders of its fixed costs.
+        /// </summary>
+        internal MergeGroupPlan WithChargedCosts(IEnumerable<string> chargedCosts)
         {
             return new MergeGroupPlan(
                 Mode,
@@ -181,9 +279,9 @@ namespace Alrauna.Amuse.Editor.Analysis
                 AtlasUses,
                 TextureBytes,
                 OwnBytes,
-                CloneBytes,
-                chargesClone,
-                MeshInstanceId,
+                FixedCosts,
+                chargedCosts,
+                MeshParts,
                 FirstCaptureOrder);
         }
     }

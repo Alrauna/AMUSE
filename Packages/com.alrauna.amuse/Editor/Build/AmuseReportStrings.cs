@@ -964,6 +964,10 @@ namespace Alrauna.Amuse.Editor.Build
                 "AMUSE could not read a source texture of the group",
             ["amuse.mergeUse.IdChannelDisabledByD4rk:short"] =
                 "d4rk writes the channel that holds the material ID",
+            ["amuse.mergeUse.ShaderRewrittenByD4rk:short"] =
+                "d4rk rewrites every shader, the merge shaders too",
+            ["amuse.mergeUse.IdChannelWouldChangeD4rkMerge:short"] =
+                "the material ID could stop d4rk from merging a mesh",
 
             // --- Atlas refusals ---
             ["amuse.atlas.UnsupportedBuildTarget"] =

@@ -30,6 +30,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             int mesh = 0)
         {
             var uses = Enumerable.Range(captureOrder, useCount).ToList();
+            var meshId = mesh == 0 ? _nextMesh++ : mesh;
             return new MergeGroupPlan(
                 MergeGroupMode.WithinRenderer,
                 MergeStage.Generated,
@@ -42,9 +43,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Array.Empty<CapturedAtlasUse>(),
                 0,
                 ownBytes,
-                cloneBytes,
-                chargesClone,
-                mesh == 0 ? _nextMesh++ : mesh,
+                cloneBytes > 0 ? new[] { (MergeGroupPlan.CloneCostKey(meshId), cloneBytes) } : new (string, long)[0],
+                chargesClone ? new[] { MergeGroupPlan.CloneCostKey(meshId) } : new string[0],
+                new[] { (meshId, 0) },
                 captureOrder);
         }
 
@@ -196,7 +197,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(verdicts[0].Admitted, Is.False);
             Assert.That(verdicts[1].Admitted, Is.True);
             Assert.That(verdicts[1].ChargedBytes, Is.EqualTo(110));
-            Assert.That(verdicts[1].PaidClone, Is.True);
+            Assert.That(verdicts[1].PaidCosts, Is.EqualTo(new[] { MergeGroupPlan.CloneCostKey(6) }));
             Assert.That(
                 MergeBudget.Decide(groups, 109)[1].Admitted, Is.False,
                 "the group needs its clone, so it cannot fit without it");

@@ -92,5 +92,11 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>d4rk writes the material ID channel, so stage 2 cannot merge the use.</summary>
         IdChannelDisabledByD4rk,
+
+        /// <summary>d4rk rewrites every shader, the generated merge shaders too, so stage 2 cannot merge the use.</summary>
+        ShaderRewrittenByD4rk,
+
+        /// <summary>A material ID in UV0.zw could stop d4rk from merging a renderer it would merge.</summary>
+        IdChannelWouldChangeD4rkMerge,
     }
 }

@@ -13,16 +13,17 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// per added byte comes first, and ties go to the lowest
     /// <see cref="MergeGroupPlan.FirstCaptureOrder"/>, then to the
     /// input position. A group's bytes in this order are its own bytes
-    /// plus the fixed cost of its clone, so the order never depends on
-    /// which group happens to hold the clone cost in the plan.
+    /// plus every fixed cost it needs, so the order never depends on
+    /// which group happens to hold a fixed cost in the plan.
     /// </para>
     /// <para>
-    /// Walking that order, each group adds its own bytes and, when no
-    /// admitted group paid it yet, the fixed cost of its clone. A group
-    /// that adds 0 bytes is always admitted. A group that would take
-    /// the sum past the limit is refused, and the walk goes on, so a
-    /// smaller later group can still fit. A sum equal to the limit
-    /// fits.
+    /// Walking that order, each group adds its own bytes and each of
+    /// its fixed costs that no admitted group paid yet: the clone of
+    /// each mesh it writes, and the UV0 widening of the renderers d4rk
+    /// might merge. A group that adds 0 bytes is always admitted. A
+    /// group that would take the sum past the limit is refused, and the
+    /// walk goes on, so a smaller later group can still fit. A sum
+    /// equal to the limit fits.
     /// </para>
     /// </summary>
     internal static class MergeBudget
@@ -45,11 +46,11 @@ namespace Alrauna.Amuse.Editor.Analysis
 
         /// <summary>
         /// The verdict of each group, in input order. An admitted group
-        /// holds the bytes it was charged and whether it paid its
-        /// clone's fixed cost. A refused group holds the sum it would
-        /// have reached.
+        /// holds the bytes it was charged and the keys of the fixed
+        /// costs it paid. A refused group holds the sum it would have
+        /// reached.
         /// </summary>
-        internal static IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, bool PaidClone)>
+        internal static IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)>
             Decide(IReadOnlyList<MergeGroupPlan> groups, long limitBytes)
         {
             if (groups == null)
@@ -78,30 +79,34 @@ namespace Alrauna.Amuse.Editor.Analysis
             order.Sort((left, right) => Compare(groups, left, right));
 
             var verdicts =
-                new (bool Admitted, long ValueBytes, long ChargedBytes, bool PaidClone)[groups.Count];
-            var paidClones = new HashSet<int>();
+                new (bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)[groups.Count];
+            var paid = new HashSet<string>(StringComparer.Ordinal);
             long sum = 0;
             checked
             {
                 foreach (var index in order)
                 {
                     var group = groups[index];
-                    var paysClone = group.CloneBytes > 0 &&
-                                    !paidClones.Contains(group.MeshInstanceId);
-                    var bytes = group.OwnBytes + (paysClone ? group.CloneBytes : 0);
+                    var pays = new List<string>();
+                    var bytes = group.OwnBytes;
+                    foreach (var cost in group.FixedCosts)
+                    {
+                        if (!paid.Contains(cost.Key))
+                        {
+                            pays.Add(cost.Key);
+                            bytes += cost.Bytes;
+                        }
+                    }
+
                     if (bytes == 0 || sum + bytes <= limitBytes)
                     {
                         sum += bytes;
-                        if (paysClone)
-                        {
-                            paidClones.Add(group.MeshInstanceId);
-                        }
-
-                        verdicts[index] = (true, sum, bytes, paysClone);
+                        paid.UnionWith(pays);
+                        verdicts[index] = (true, sum, bytes, pays);
                         continue;
                     }
 
-                    verdicts[index] = (false, sum + bytes, 0, false);
+                    verdicts[index] = (false, sum + bytes, 0, new string[0]);
                 }
             }
 
@@ -130,8 +135,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         {
             var a = groups[left];
             var b = groups[right];
-            var aBytes = a.OwnBytes + a.CloneBytes;
-            var bBytes = b.OwnBytes + b.CloneBytes;
+            var aBytes = a.OwnBytes + a.FixedBytes;
+            var bBytes = b.OwnBytes + b.FixedBytes;
             if ((aBytes == 0) != (bBytes == 0))
             {
                 return aBytes == 0 ? -1 : 1;

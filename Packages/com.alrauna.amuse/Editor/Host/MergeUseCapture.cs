@@ -731,7 +731,7 @@ namespace Alrauna.Amuse.Editor.Host
 
         // --- mesh facts ----------------------------------------------------
 
-        private static int Uv0BytesOf(Mesh mesh)
+        internal static int Uv0BytesOf(Mesh mesh)
         {
             return mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) *
                    FormatBytes(mesh.GetVertexAttributeFormat(

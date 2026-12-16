@@ -106,11 +106,13 @@ namespace Alrauna.Amuse.Editor.Analysis
             internal Context(
                 IReadOnlyList<CapturedMergeUse> uses,
                 IReadOnlyList<CapturedAtlasUse> atlasUses,
-                MergePlanSettings settings)
+                MergePlanSettings settings,
+                MergeD4rkSharing d4rk = null)
             {
                 Uses = uses;
                 AtlasUses = atlasUses;
                 Settings = settings;
+                D4rk = d4rk ?? MergeD4rkSharing.None;
             }
 
             internal IReadOnlyList<CapturedMergeUse> Uses { get; }
@@ -119,6 +121,9 @@ namespace Alrauna.Amuse.Editor.Analysis
             internal IReadOnlyList<CapturedAtlasUse> AtlasUses { get; }
 
             internal MergePlanSettings Settings { get; }
+
+            /// <summary>What the plan must respect about d4rk.</summary>
+            internal MergeD4rkSharing D4rk { get; }
 
             /// <summary>The attested uniform facts of each row, read once per plan.</summary>
             internal readonly Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>
@@ -135,7 +140,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                 new Dictionary<(string Row, string Property), bool>();
         }
 
-        /// <summary>One planned group before it becomes a <see cref="MergeGroupPlan"/>.</summary>
+        /// <summary>
+        /// One planned group of one renderer before it becomes a
+        /// <see cref="MergeGroupPlan"/>: a within-renderer group, or the
+        /// part of a shared group on one renderer.
+        /// </summary>
         internal sealed class Candidate
         {
             internal Candidate(
@@ -146,7 +155,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                 Verdict = layout == null ? null : verdict;
             }
 
-            /// <summary>The use indices in submesh order. A use's position is its ID.</summary>
+            /// <summary>The use indices of this renderer, in submesh order.</summary>
             internal List<int> Members { get; }
 
             /// <summary>The table layout, or null for a canonical group.</summary>
@@ -155,11 +164,59 @@ namespace Alrauna.Amuse.Editor.Analysis
             /// <summary>The stage 2 verdict of a generated group, or null.</summary>
             internal MergeStageTwoRules.Stage2Verdict Verdict { get; }
 
+            /// <summary>The shared group this candidate is a part of, or null.</summary>
+            internal SharedGroup Shared { get; set; }
+
+            /// <summary>
+            /// The position of the first member in the members of its
+            /// group. It is 0 in a within-renderer group.
+            /// </summary>
+            internal int MemberOffset { get; set; }
+
+            /// <summary>
+            /// The ID of the member at <paramref name="position"/>: its
+            /// position in the members of its group, or 0 in a canonical
+            /// group.
+            /// </summary>
+            internal int IdOf(int position)
+            {
+                return Layout == null ? 0 : MemberOffset + position;
+            }
+
             internal long OwnBytes { get; set; }
 
             internal long CloneBytes { get; set; }
 
             internal bool ChargesClone { get; set; }
+        }
+
+        /// <summary>
+        /// One shared-material group across the renderers of one
+        /// predicted d4rk merge group, with one part per renderer.
+        /// </summary>
+        internal sealed class SharedGroup
+        {
+            internal SharedGroup(
+                List<int> members, MergeTableLayout layout, MergeStageTwoRules.Stage2Verdict verdict)
+            {
+                Members = members;
+                Layout = layout;
+                Verdict = layout == null ? null : verdict;
+            }
+
+            /// <summary>
+            /// The use indices renderer by renderer, in the d4rk merge
+            /// order, each renderer in submesh order. A use's position
+            /// is its ID.
+            /// </summary>
+            internal List<int> Members { get; }
+
+            internal MergeTableLayout Layout { get; }
+
+            internal MergeStageTwoRules.Stage2Verdict Verdict { get; }
+
+            /// <summary>The part on each renderer, in the order of <see cref="Members"/>.</summary>
+            internal List<Candidate> Parts { get; } = new List<Candidate>();
         }
 
         /// <summary>The per-renderer planning state.</summary>
@@ -184,11 +241,13 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// The plan of <paramref name="uses"/>. <paramref name="atlasUses"/>
         /// holds, for each use at the same index, the atlas evidence of
         /// its slot when the atlas capture admitted it, or null.
+        /// <paramref name="d4rk"/> holds what the plan must respect
+        /// about d4rk, with renderer indices in capture order.
         /// </summary>
         internal static MergePlan Plan(
             IReadOnlyList<CapturedMergeUse> uses,
             IReadOnlyList<CapturedAtlasUse> atlasUses,
-            IReadOnlyList<D4rkPredictedGroup> d4rkGroups,
+            MergeD4rkSharing d4rk,
             MergePlanSettings settings)
         {
             if (uses == null)
@@ -208,12 +267,12 @@ namespace Alrauna.Amuse.Editor.Analysis
                     nameof(atlasUses));
             }
 
-            if (d4rkGroups == null)
+            if (d4rk == null)
             {
-                throw new ArgumentNullException(nameof(d4rkGroups));
+                throw new ArgumentNullException(nameof(d4rk));
             }
 
-            var context = new Context(uses, atlasUses, settings);
+            var context = new Context(uses, atlasUses, settings, d4rk);
             var refusals =
                 new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>();
 
@@ -234,18 +293,62 @@ namespace Alrauna.Amuse.Editor.Analysis
                 list.Add(index);
             }
 
-            var groupsOfRenderer = new List<List<Candidate>>();
             foreach (var rendererUses in renderers)
             {
                 rendererUses.Sort((left, right) =>
                     uses[left].SubmeshIndex.CompareTo(uses[right].SubmeshIndex));
-                groupsOfRenderer.Add(GroupsOf(context, rendererUses, refusals));
+            }
+
+            var cross = new Dictionary<int, (MergeUseRefusal, string)>();
+            var shared = PlanSharedGroups(context, rendererOf, cross);
+            var partsOf = new Dictionary<int, List<Candidate>>();
+            var taken = new HashSet<int>();
+            foreach (var group in shared)
+            {
+                taken.UnionWith(group.Members);
+                foreach (var part in group.Parts)
+                {
+                    var rendererIndex = uses[part.Members[0]].RendererIndex;
+                    if (!partsOf.TryGetValue(rendererIndex, out var parts))
+                    {
+                        parts = new List<Candidate>();
+                        partsOf.Add(rendererIndex, parts);
+                    }
+
+                    parts.Add(part);
+                }
+            }
+
+            var groupsOfRenderer = new List<List<Candidate>>();
+            foreach (var rendererUses in renderers)
+            {
+                partsOf.TryGetValue(uses[rendererUses[0]].RendererIndex, out var parts);
+                groupsOfRenderer.Add(GroupsOf(
+                    context, rendererUses, refusals, parts, taken, cross));
             }
 
             var refusedRenderers = RefuseDifferingSharedMeshes(
                 uses, renderers, groupsOfRenderer, refusals);
-            MergeAddedBytes.CountAddedBytes(uses, renderers, groupsOfRenderer, refusedRenderers);
+            foreach (var r in refusedRenderers)
+            {
+                foreach (var candidate in groupsOfRenderer[r])
+                {
+                    if (candidate.Shared != null)
+                    {
+                        throw new InvalidOperationException(
+                            "A shared group has a part on a renderer whose mesh" +
+                            " another renderer shares.");
+                    }
+                }
+            }
 
+            var widenedMeshes = WidenedMeshes(d4rk);
+            MergeAddedBytes.CountAddedBytes(
+                uses, renderers, groupsOfRenderer, refusedRenderers, widenedMeshes);
+
+            var widening = widenedMeshes.Count > 0 ? d4rk.WideningBytes : 0;
+            var wideningCharged = false;
+            var emitted = new HashSet<SharedGroup>();
             var groups = new List<MergeGroupPlan>();
             for (var r = 0; r < renderers.Count; r++)
             {
@@ -256,13 +359,108 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 foreach (var candidate in groupsOfRenderer[r])
                 {
-                    groups.Add(PlanOf(uses, candidate));
+                    if (candidate.Shared != null && !emitted.Add(candidate.Shared))
+                    {
+                        continue;
+                    }
+
+                    var parts = candidate.Shared == null
+                        ? new List<Candidate> { candidate }
+                        : candidate.Shared.Parts;
+                    var widens = widening > 0 && candidate.Layout != null &&
+                                 WritesWidenedMesh(uses, widenedMeshes, parts);
+                    groups.Add(PlanOf(
+                        uses,
+                        candidate.Shared?.Members ?? candidate.Members,
+                        candidate.Layout,
+                        candidate.Verdict,
+                        parts,
+                        candidate.Shared == null
+                            ? MergeGroupMode.WithinRenderer
+                            : MergeGroupMode.SharedForD4rk,
+                        widens ? widening : 0,
+                        widens && !wideningCharged));
+                    wideningCharged |= widens;
                 }
             }
 
             refusals.Sort((left, right) =>
                 left.UseIndex.CompareTo(right.UseIndex));
             return new MergePlan(groups, refusals);
+        }
+
+        /// <summary>
+        /// The meshes whose UV0 widening the d4rk fixed cost holds, so
+        /// the clone of each counts only the rest of its growth. Empty
+        /// unless that cost applies.
+        /// </summary>
+        private static HashSet<int> WidenedMeshes(MergeD4rkSharing d4rk)
+        {
+            var meshes = new HashSet<int>();
+            if (d4rk.UvRefusalDetail != null)
+            {
+                return meshes;
+            }
+
+            foreach (var renderer in d4rk.IdChannelRenderers.Values)
+            {
+                meshes.Add(renderer.MeshInstanceId);
+            }
+
+            return meshes;
+        }
+
+        /// <summary>
+        /// Whether a part writes a mesh whose UV0 widening the d4rk
+        /// fixed cost holds, so the group needs that cost.
+        /// </summary>
+        private static bool WritesWidenedMesh(
+            IReadOnlyList<CapturedMergeUse> uses,
+            HashSet<int> widenedMeshes,
+            List<Candidate> parts)
+        {
+            foreach (var part in parts)
+            {
+                if (widenedMeshes.Contains(uses[part.Members[0]].MeshInstanceId))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Null when a generated group of the members may write the
+        /// material ID, otherwise the refusal and its detail: d4rk
+        /// writes or rewrites what the ID needs, or its behavior is
+        /// unknown, or a member renderer is one d4rk might merge while a
+        /// renderer d4rk might merge cannot take a widened UV0. Spec
+        /// sections 6.2 and 6.8.
+        /// </summary>
+        private static (MergeUseRefusal Refusal, string Detail)? IdChannelRefusal(
+            Context context, List<int> members)
+        {
+            var d4rk = context.D4rk;
+            if (d4rk.GeneratedRefusal != MergeUseRefusal.None)
+            {
+                return (d4rk.GeneratedRefusal, d4rk.GeneratedDetail);
+            }
+
+            if (d4rk.UvRefusalDetail == null)
+            {
+                return null;
+            }
+
+            foreach (var index in members)
+            {
+                if (d4rk.IdChannelRenderers.ContainsKey(context.Uses[index].RendererIndex))
+                {
+                    return (MergeUseRefusal.IdChannelWouldChangeD4rkMerge, d4rk.UvRefusalDetail);
+                }
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -304,14 +502,20 @@ namespace Alrauna.Amuse.Editor.Analysis
         // --- one renderer ------------------------------------------------
 
         /// <summary>
-        /// The groups of one renderer, ordered by their first submesh.
-        /// Every use of the renderer that joins no group gets at most
-        /// one refusal in <paramref name="refusals"/>.
+        /// The groups of one renderer, ordered by their first submesh:
+        /// its parts of shared groups, then the within-renderer groups
+        /// of its other uses. Every use of the renderer that joins no
+        /// group gets at most one refusal in <paramref name="refusals"/>.
+        /// A refusal from shared planning in <paramref name="cross"/>
+        /// names the cause only when the renderer itself has none.
         /// </summary>
         private static List<Candidate> GroupsOf(
             Context context,
             List<int> rendererUses,
-            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals)
+            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals,
+            List<Candidate> sharedParts,
+            HashSet<int> taken,
+            Dictionary<int, (MergeUseRefusal, string)> cross)
         {
             var uses = context.Uses;
             var settings = context.Settings;
@@ -333,6 +537,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
 
                 eligible.Add(index);
+                if (taken.Contains(index))
+                {
+                    continue;
+                }
+
                 if (!classOf.TryGetValue(use.HeaderKey, out var members))
                 {
                     members = new List<int>();
@@ -344,6 +553,11 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             var plan = new RendererPlan();
+            if (sharedParts != null)
+            {
+                plan.Groups.AddRange(sharedParts);
+            }
+
             var blockSlots = uses[rendererUses[0]].PropertyBlockSlots;
             foreach (var headerClass in classes)
             {
@@ -373,6 +587,13 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             RefuseGroupsThatMoveASlotBlock(uses, plan, blockSlots);
+            if (sharedParts != null && plan.Groups.Count < sharedParts.Count)
+            {
+                throw new InvalidOperationException(
+                    "A shared group has a part on a renderer with its own" +
+                    " property block on a slot.");
+            }
+
             plan.Groups.Sort((left, right) =>
                 uses[left.Members[0]].SubmeshIndex.CompareTo(
                     uses[right.Members[0]].SubmeshIndex));
@@ -392,7 +613,8 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 if (plan.Forced.TryGetValue(index, out var refusal) ||
                     plan.Stage2.TryGetValue(index, out refusal) ||
-                    plan.Ordinary.TryGetValue(index, out refusal))
+                    plan.Ordinary.TryGetValue(index, out refusal) ||
+                    cross.TryGetValue(index, out refusal))
                 {
                     refusals.Add((index, refusal.Item1, refusal.Item2));
                     continue;
@@ -467,6 +689,19 @@ namespace Alrauna.Amuse.Editor.Analysis
                 // Every differing property is ignored, so the first
                 // material renders every use as it did.
                 plan.Groups.Add(new Candidate(run, null, null));
+                return;
+            }
+
+            // Every piece lies on the same renderer, so the run decides.
+            var idRefusal = IdChannelRefusal(context, run);
+            if (idRefusal != null)
+            {
+                foreach (var index in run)
+                {
+                    plan.Stage2[index] = idRefusal.Value;
+                }
+
+                AddCanonicalFallback(uses, useOfSubmesh, run, settings, plan);
                 return;
             }
 
@@ -584,6 +819,371 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
         }
 
+        // --- shared groups for d4rk ------------------------------------------
+
+        /// <summary>
+        /// The shared-material groups of every predicted d4rk merge
+        /// group (spec sections 6.2 and 6.4). Inside one predicted
+        /// group, the unswapped uses of one header on two or more
+        /// renderers form one candidate: on each renderer, its first run
+        /// that draw order allows, so the part merges like a
+        /// within-renderer group. A renderer with its own property block
+        /// on a slot, or whose mesh another renderer shares, takes no
+        /// part, because a refusal there would split the group. Only
+        /// opaque and cutout uses that write depth share across
+        /// renderers, because d4rk draws its merged mesh in a fixed
+        /// order. A candidate whose uses are all live-equal is canonical.
+        /// Any other becomes a generated group under the stage 2 rules,
+        /// with one ID per use across its renderers. A candidate that
+        /// cannot be generated keeps its live-equal uses together as
+        /// canonical shared groups, and its other uses go back to the
+        /// within-renderer planning, with the cause in
+        /// <paramref name="cross"/>.
+        /// </summary>
+        private static List<SharedGroup> PlanSharedGroups(
+            Context context,
+            Dictionary<int, List<int>> rendererOf,
+            Dictionary<int, (MergeUseRefusal, string)> cross)
+        {
+            var uses = context.Uses;
+            var result = new List<SharedGroup>();
+            if (context.D4rk.Groups.Count == 0)
+            {
+                return result;
+            }
+
+            var renderersOfMesh = new Dictionary<int, int>();
+            foreach (var rendererUses in rendererOf.Values)
+            {
+                var mesh = uses[rendererUses[0]].MeshInstanceId;
+                renderersOfMesh.TryGetValue(mesh, out var count);
+                renderersOfMesh[mesh] = count + 1;
+            }
+
+            foreach (var predicted in context.D4rk.Groups)
+            {
+                // Each header class holds, renderer by renderer in d4rk
+                // merge order, the uses of that renderer in submesh order.
+                var classes = new List<List<List<int>>>();
+                var classOf = new Dictionary<string, List<List<int>>>(StringComparer.Ordinal);
+                foreach (var rendererIndex in predicted.RendererIndices)
+                {
+                    if (!rendererOf.TryGetValue(rendererIndex, out var rendererUses))
+                    {
+                        continue;
+                    }
+
+                    var head = uses[rendererUses[0]];
+                    if (head.PropertyBlockSlots.Count > 0 ||
+                        renderersOfMesh[head.MeshInstanceId] > 1)
+                    {
+                        continue;
+                    }
+
+                    foreach (var index in rendererUses)
+                    {
+                        if (uses[index].Swapped)
+                        {
+                            continue;
+                        }
+
+                        if (!classOf.TryGetValue(uses[index].HeaderKey, out var perRenderer))
+                        {
+                            perRenderer = new List<List<int>>();
+                            classOf.Add(uses[index].HeaderKey, perRenderer);
+                            classes.Add(perRenderer);
+                        }
+
+                        if (perRenderer.Count == 0 ||
+                            uses[perRenderer[perRenderer.Count - 1][0]].RendererIndex != rendererIndex)
+                        {
+                            perRenderer.Add(new List<int>());
+                        }
+
+                        perRenderer[perRenderer.Count - 1].Add(index);
+                    }
+                }
+
+                foreach (var perRenderer in classes)
+                {
+                    if (perRenderer.Count < 2)
+                    {
+                        continue;
+                    }
+
+                    var any = uses[perRenderer[0][0]];
+                    if (any.Blended || !any.ZWrite)
+                    {
+                        RefuseAcrossRenderers(uses, perRenderer, cross);
+                        continue;
+                    }
+
+                    var members = new List<int>();
+                    foreach (var onRenderer in perRenderer)
+                    {
+                        members.AddRange(FirstRun(
+                            uses, rendererOf[uses[onRenderer[0]].RendererIndex],
+                            onRenderer, context.Settings));
+                    }
+
+                    FormShared(context, predicted, rendererOf, members, result, cross);
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Records <see cref="MergeUseRefusal.BlendedAcrossRenderers"/>
+        /// for every use of a header class whose uses blend or write no
+        /// depth, naming a use of the class on another renderer.
+        /// </summary>
+        private static void RefuseAcrossRenderers(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<List<int>> perRenderer,
+            Dictionary<int, (MergeUseRefusal, string)> cross)
+        {
+            for (var r = 0; r < perRenderer.Count; r++)
+            {
+                var other = uses[perRenderer[r == 0 ? 1 : 0][0]];
+                foreach (var index in perRenderer[r])
+                {
+                    var use = uses[index];
+                    AddFirst(
+                        cross,
+                        index,
+                        MergeUseRefusal.BlendedAcrossRenderers,
+                        (use.Blended ? "The slot blends" : "The slot does not write depth") +
+                        ", and slot " + Text(other.SlotIndex) + " of renderer '" +
+                        other.RendererPath + "' has the same settings. d4rk merges" +
+                        " both renderers and would draw such slots in a fixed order," +
+                        " so they never share a material across renderers.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// The first run of <paramref name="members"/> on one renderer
+        /// that draw order allows, of one member or more.
+        /// </summary>
+        private static List<int> FirstRun(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> rendererUses,
+            List<int> members,
+            MergePlanSettings settings)
+        {
+            if (settings.AllowDrawOrderChange)
+            {
+                return new List<int>(members);
+            }
+
+            var useOfSubmesh = new Dictionary<int, int>();
+            foreach (var index in rendererUses)
+            {
+                useOfSubmesh[uses[index].SubmeshIndex] = index;
+            }
+
+            var run = new List<int> { members[0] };
+            for (var m = 1; m < members.Count; m++)
+            {
+                if (BreakingSubmesh(uses, useOfSubmesh, members[m - 1], members[m]) >= 0)
+                {
+                    break;
+                }
+
+                run.Add(members[m]);
+            }
+
+            return run;
+        }
+
+        /// <summary>
+        /// Forms the shared group of <paramref name="members"/>, which
+        /// lie on two or more renderers of <paramref name="predicted"/>,
+        /// renderer by renderer. On a refusal it keeps the live-equal
+        /// uses on two or more renderers together as canonical shared
+        /// groups and records the cause for every member.
+        /// </summary>
+        private static void FormShared(
+            Context context,
+            D4rkPredictedGroup predicted,
+            Dictionary<int, List<int>> rendererOf,
+            List<int> members,
+            List<SharedGroup> result,
+            Dictionary<int, (MergeUseRefusal, string)> cross)
+        {
+            var uses = context.Uses;
+            if (AllLiveEqual(uses, members))
+            {
+                result.Add(SharedOf(uses, members, null, null));
+                return;
+            }
+
+            var verdict = MergeStageTwoRules.Stage2(context, members);
+            (MergeUseRefusal Refusal, string Detail)? refusal = null;
+            if (verdict.Refusal != MergeUseRefusal.None)
+            {
+                refusal = (verdict.Refusal, verdict.Detail);
+            }
+            else if (verdict.NeedsGeneration)
+            {
+                refusal = IdChannelRefusal(context, members) ??
+                          SharedTableRefusal(members, verdict) ??
+                          PerIdRendererRefusal(uses, predicted, members, verdict);
+            }
+
+            if (refusal == null)
+            {
+                result.Add(verdict.NeedsGeneration
+                    ? SharedOf(uses, members, LayoutOf(members, verdict), verdict)
+                    : SharedOf(uses, members, null, null));
+                return;
+            }
+
+            foreach (var index in members)
+            {
+                AddFirst(cross, index, refusal.Value.Refusal, refusal.Value.Detail);
+            }
+
+            var liveClasses = new List<List<int>>();
+            var liveClassOf = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            foreach (var index in members)
+            {
+                if (!liveClassOf.TryGetValue(uses[index].LiveValueKey, out var liveClass))
+                {
+                    liveClass = new List<int>();
+                    liveClassOf.Add(uses[index].LiveValueKey, liveClass);
+                    liveClasses.Add(liveClass);
+                }
+
+                liveClass.Add(index);
+            }
+
+            foreach (var liveClass in liveClasses)
+            {
+                var canonical = new List<int>();
+                var renderers = 0;
+                var start = 0;
+                while (start < liveClass.Count)
+                {
+                    var rendererIndex = uses[liveClass[start]].RendererIndex;
+                    var end = start;
+                    while (end < liveClass.Count &&
+                           uses[liveClass[end]].RendererIndex == rendererIndex)
+                    {
+                        end++;
+                    }
+
+                    canonical.AddRange(FirstRun(
+                        uses, rendererOf[rendererIndex],
+                        liveClass.GetRange(start, end - start), context.Settings));
+                    renderers++;
+                    start = end;
+                }
+
+                if (renderers >= 2)
+                {
+                    result.Add(SharedOf(uses, canonical, null, null));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The shared group of the members with one part per renderer.
+        /// </summary>
+        private static SharedGroup SharedOf(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> members,
+            MergeTableLayout layout,
+            MergeStageTwoRules.Stage2Verdict verdict)
+        {
+            var group = new SharedGroup(members, layout, verdict);
+            var start = 0;
+            while (start < members.Count)
+            {
+                var rendererIndex = uses[members[start]].RendererIndex;
+                var end = start;
+                while (end < members.Count && uses[members[end]].RendererIndex == rendererIndex)
+                {
+                    end++;
+                }
+
+                group.Parts.Add(new Candidate(
+                    members.GetRange(start, end - start), layout, verdict)
+                {
+                    Shared = group,
+                    MemberOffset = start,
+                });
+                start = end;
+            }
+
+            return group;
+        }
+
+        /// <summary>
+        /// The table limit of a shared group, or null when its IDs fit.
+        /// A shared group never splits, because each part takes the
+        /// place of one run of its renderer.
+        /// </summary>
+        private static (MergeUseRefusal Refusal, string Detail)? SharedTableRefusal(
+            List<int> members, MergeStageTwoRules.Stage2Verdict verdict)
+        {
+            var largestIdCount = verdict.Entries.Count == 0
+                ? MergeTableLayout.MaximumIdCount
+                : Math.Min(
+                    MergeTableLayout.MaximumIdCount,
+                    MergeTableLayout.MaximumTableBytes / (verdict.Entries.Count * 16));
+            if (members.Count <= largestIdCount)
+            {
+                return null;
+            }
+
+            return (MergeUseRefusal.TableLimit,
+                "The slots that share a material across the renderers d4rk merges" +
+                " need " + Text(members.Count) + " IDs. A merge group holds at most " +
+                Text(largestIdCount) + " when " + Text(verdict.Entries.Count) +
+                (verdict.Entries.Count == 1 ? " property differs." : " properties differ."));
+        }
+
+        /// <summary>
+        /// Null unless the group has per-ID animated uniforms and a
+        /// renderer of the predicted group holds none of its uses. The
+        /// write copies the curves of those uniforms onto every renderer
+        /// d4rk merges, so that d4rk still finds the same curves on each
+        /// (spec section 6.7). AMUSE proves the curves equal only on
+        /// renderers that hold a use of the group.
+        /// </summary>
+        private static (MergeUseRefusal Refusal, string Detail)? PerIdRendererRefusal(
+            IReadOnlyList<CapturedMergeUse> uses,
+            D4rkPredictedGroup predicted,
+            List<int> members,
+            MergeStageTwoRules.Stage2Verdict verdict)
+        {
+            if (verdict.PerIdAnimated.Count == 0)
+            {
+                return null;
+            }
+
+            var holding = new HashSet<int>();
+            foreach (var index in members)
+            {
+                holding.Add(uses[index].RendererIndex);
+            }
+
+            foreach (var rendererIndex in predicted.RendererIndices)
+            {
+                if (!holding.Contains(rendererIndex))
+                {
+                    return (MergeUseRefusal.AnimatedPropertyNotAdmitted,
+                        "An animation drives '" + verdict.PerIdAnimated[0] + "', and it" +
+                        " differs between the slots. d4rk merges another renderer" +
+                        " with these, which holds none of the slots, so AMUSE cannot" +
+                        " prove that its curves match.");
+                }
+            }
+
+            return null;
+        }
 
         // --- slot blocks and draw order ------------------------------------
 
@@ -874,17 +1474,17 @@ namespace Alrauna.Amuse.Editor.Analysis
             foreach (var group in groups)
             {
                 var submeshes = new List<string>(group.Members.Count);
-                for (var id = 0; id < group.Members.Count; id++)
+                for (var position = 0; position < group.Members.Count; position++)
                 {
-                    var submesh = Text(uses[group.Members[id]].SubmeshIndex);
+                    var submesh = Text(uses[group.Members[position]].SubmeshIndex);
                     if (group.Layout != null)
                     {
-                        submesh += ":" + Text(id);
+                        submesh += ":" + Text(group.IdOf(position));
                     }
 
                     if (group.Verdict?.Atlas != null)
                     {
-                        submesh += "@" + RegionText(group.Verdict, id);
+                        submesh += "@" + RegionText(group.Verdict, group.IdOf(position));
                     }
 
                     submeshes.Add(submesh);
@@ -915,40 +1515,82 @@ namespace Alrauna.Amuse.Editor.Analysis
                 Text(page.Height));
         }
 
+        /// <summary>
+        /// The plan of one group from its parts. A within-renderer group
+        /// has one part. Its own bytes are the bytes of its parts and of
+        /// its pages and arrays. It needs the clone of each mesh a
+        /// generated part writes, and the UV0 widening of the renderers
+        /// d4rk might merge when <paramref name="widening"/> is not 0.
+        /// </summary>
         private static MergeGroupPlan PlanOf(
             IReadOnlyList<CapturedMergeUse> uses,
-            Candidate candidate)
+            List<int> members,
+            MergeTableLayout layout,
+            MergeStageTwoRules.Stage2Verdict verdict,
+            List<Candidate> parts,
+            MergeGroupMode mode,
+            long widening,
+            bool chargesWidening)
         {
             var idOfUse = new Dictionary<int, int>();
             var firstCaptureOrder = int.MaxValue;
-            for (var id = 0; id < candidate.Members.Count; id++)
+            for (var id = 0; id < members.Count; id++)
             {
-                idOfUse.Add(
-                    candidate.Members[id], candidate.Layout == null ? 0 : id);
+                idOfUse.Add(members[id], layout == null ? 0 : id);
                 firstCaptureOrder = Math.Min(
-                    firstCaptureOrder, uses[candidate.Members[id]].CaptureOrder);
+                    firstCaptureOrder, uses[members[id]].CaptureOrder);
             }
 
-            var verdict = candidate.Verdict;
+            var ownBytes = mode == MergeGroupMode.SharedForD4rk
+                ? verdict?.TextureBytes ?? 0
+                : 0;
+            var costs = new List<(string Key, long Bytes)>();
+            var charged = new List<string>();
+            var meshParts = new List<(int MeshInstanceId, int FirstSubmesh)>();
+            foreach (var part in parts)
+            {
+                ownBytes += part.OwnBytes;
+                var first = uses[part.Members[0]];
+                meshParts.Add((first.MeshInstanceId, first.SubmeshIndex));
+                if (part.CloneBytes > 0)
+                {
+                    var key = MergeGroupPlan.CloneCostKey(first.MeshInstanceId);
+                    costs.Add((key, part.CloneBytes));
+                    if (part.ChargesClone)
+                    {
+                        charged.Add(key);
+                    }
+                }
+            }
+
+            if (widening > 0)
+            {
+                costs.Add((MergeD4rkSharing.WideningCostKey, widening));
+                if (chargesWidening)
+                {
+                    charged.Add(MergeD4rkSharing.WideningCostKey);
+                }
+            }
+
             return new MergeGroupPlan(
-                MergeGroupMode.WithinRenderer,
-                candidate.Layout == null
+                mode,
+                layout == null
                     ? MergeStage.Canonical
                     : MergeStage.Generated,
-                uses[candidate.Members[0]].ShaderRowName,
-                candidate.Members,
+                uses[members[0]].ShaderRowName,
+                members,
                 idOfUse,
-                candidate.Layout,
+                layout,
                 verdict == null
                     ? new List<(string Property, MergeTextureRoute Route)>()
                     : verdict.Routes,
                 verdict?.Atlas,
                 verdict == null ? new List<CapturedAtlasUse>() : verdict.AtlasUses,
                 verdict?.TextureBytes ?? 0,
-                candidate.OwnBytes,
-                candidate.CloneBytes,
-                candidate.ChargesClone,
-                uses[candidate.Members[0]].MeshInstanceId,
+                ownBytes,
+                costs,
+                charged,
+                meshParts,
                 firstCaptureOrder);
         }
 

@@ -5,6 +5,7 @@ using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Build
 {
@@ -61,14 +62,15 @@ namespace Alrauna.Amuse.Editor.Build
                     outcome.Detail));
             }
 
+            var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            var sharing = SharingOf(avatarRoot, d4rk, renderers);
             var atlasUses = AtlasEvidenceOf(
                 avatarRoot, graph, bindings, settings, admittedOutcomes);
             var plan = KeepMeshesOfUncapturedRenderers(
                 avatarRoot,
                 uses,
-                MergeGroupPlanner.Plan(
-                    uses, atlasUses, new List<D4rkPredictedGroup>(), settings));
-            plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes);
+                MergeGroupPlanner.Plan(uses, atlasUses, sharing, settings));
+            plan = AdmitAgainstExtraMemory(plan, settings.ExtraMemoryBytes);
             foreach (var refusal in plan.Refusals)
             {
                 var outcome = admittedOutcomes[refusal.UseIndex];
@@ -81,7 +83,97 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return new MergeAnalysisResult(
-                graph, outcomes, admittedOutcomes, uses, plan, refusals, settings);
+                graph, outcomes, admittedOutcomes, uses, plan, refusals, settings,
+                sharing, renderers);
+        }
+
+        /// <summary>
+        /// What the plan must respect about d4rk, with each renderer
+        /// index in the merge capture order. Under the Standard presence
+        /// it holds the predicted groups and every renderer d4rk might
+        /// merge, with the mesh facts the UV0 rule reads. Any presence
+        /// that allows no generated group holds that refusal only. The
+        /// d4rk capture lists the skinned and static mesh renderers in
+        /// the same walk as <paramref name="renderers"/>, so the n-th of
+        /// them is d4rk's renderer n. Spec sections 6.2 and 6.8.
+        /// </summary>
+        private static MergeD4rkSharing SharingOf(
+            GameObject avatarRoot, D4rkCapture d4rk, IReadOnlyList<Renderer> renderers)
+        {
+            var generated = MergeD4rkSharing.GeneratedRefusalOf(d4rk.Presence);
+            if (generated.Refusal != MergeUseRefusal.None)
+            {
+                return new MergeD4rkSharing(
+                    new D4rkPredictedGroup[0],
+                    generated.Refusal,
+                    generated.Detail,
+                    new (int, string, int, int, int, int)[0]);
+            }
+
+            if (d4rk.Presence != D4rkPresence.PendingStandard)
+            {
+                return MergeD4rkSharing.None;
+            }
+
+            var captureIndexOf = new List<int>();
+            for (var index = 0; index < renderers.Count; index++)
+            {
+                if (renderers[index] is SkinnedMeshRenderer || renderers[index] is MeshRenderer)
+                {
+                    captureIndexOf.Add(index);
+                }
+            }
+
+            if (captureIndexOf.Count != d4rk.Renderers.Count)
+            {
+                throw new InvalidOperationException(
+                    "The d4rk capture saw other renderers than the merge capture.");
+            }
+
+            var mayMerge =
+                new List<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>();
+            foreach (var facts in d4rk.Renderers)
+            {
+                if (!D4rkMergeRule.MayMerge(d4rk, facts))
+                {
+                    continue;
+                }
+
+                var index = captureIndexOf[facts.RendererIndex];
+                var renderer = renderers[index];
+                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+                if (mesh == null ||
+                    facts.Path != AnimationUtility.CalculateTransformPath(
+                        renderer.transform, avatarRoot.transform))
+                {
+                    throw new InvalidOperationException(
+                        "A renderer d4rk might merge changed between the d4rk" +
+                        " capture and the merge analysis.");
+                }
+
+                var hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
+                mayMerge.Add((
+                    index,
+                    facts.Path,
+                    mesh.GetInstanceID(),
+                    mesh.vertexCount,
+                    hasUv0 ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) : 0,
+                    hasUv0 ? MergeUseCapture.Uv0BytesOf(mesh) : 0));
+            }
+
+            var groups = new List<D4rkPredictedGroup>();
+            foreach (var predicted in D4rkMergeRule.Predict(d4rk))
+            {
+                var members = new List<int>(predicted.RendererIndices.Count);
+                foreach (var index in predicted.RendererIndices)
+                {
+                    members.Add(captureIndexOf[index]);
+                }
+
+                groups.Add(new D4rkPredictedGroup(members));
+            }
+
+            return new MergeD4rkSharing(groups, MergeUseRefusal.None, string.Empty, mayMerge);
         }
 
         /// <summary>
@@ -137,7 +229,6 @@ namespace Alrauna.Amuse.Editor.Build
         /// reference is not available. Spec sections 6.6 and 6.10.
         /// </summary>
         private static MergePlan AdmitAgainstExtraMemory(
-            IReadOnlyList<CapturedMergeUse> uses,
             MergePlan plan,
             long limitBytes)
         {
@@ -150,7 +241,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             var refusedDetail = new Dictionary<int, string>();
             List<int> alive;
-            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, bool PaidClone)> verdicts;
+            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)> verdicts;
             while (true)
             {
                 alive = new List<int>();
@@ -180,7 +271,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
-                changed |= RefuseSharedMeshPartners(uses, groups, refusedDetail);
+                changed |= RefuseSharedMeshPartners(groups, refusedDetail);
                 if (!changed)
                 {
                     break;
@@ -196,7 +287,7 @@ namespace Alrauna.Amuse.Editor.Build
             for (var position = 0; position < alive.Count; position++)
             {
                 var group = groups[alive[position]];
-                kept.Add(group.WithChargedClone(verdicts[position].PaidClone));
+                kept.Add(group.WithChargedCosts(verdicts[position].PaidCosts));
             }
 
             var refusals =
@@ -218,11 +309,13 @@ namespace Alrauna.Amuse.Editor.Build
         private static bool ChargesDiffer(
             List<MergeGroupPlan> groups,
             List<int> alive,
-            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, bool PaidClone)> verdicts)
+            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)> verdicts)
         {
             for (var position = 0; position < alive.Count; position++)
             {
-                if (groups[alive[position]].ChargesClone != verdicts[position].PaidClone)
+                var charged = new HashSet<string>(
+                    groups[alive[position]].ChargedCosts, StringComparer.Ordinal);
+                if (!charged.SetEquals(verdicts[position].PaidCosts))
                 {
                     return true;
                 }
@@ -233,12 +326,11 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>
         /// Refuses every group that merges the same submeshes of the
-        /// same mesh as a refused group on another renderer, with the
+        /// same mesh as a refused group, on another renderer, with the
         /// same detail, because both renderers draw one clone. Returns
         /// whether it refused a group.
         /// </summary>
         private static bool RefuseSharedMeshPartners(
-            IReadOnlyList<CapturedMergeUse> uses,
             List<MergeGroupPlan> groups,
             Dictionary<int, string> refusedDetail)
         {
@@ -246,19 +338,19 @@ namespace Alrauna.Amuse.Editor.Build
             var refused = new List<int>(refusedDetail.Keys);
             foreach (var index in refused)
             {
-                var group = groups[index];
-                var submesh = uses[group.UseIndices[0]].SubmeshIndex;
-                for (var other = 0; other < groups.Count; other++)
+                foreach (var part in groups[index].MeshParts)
                 {
-                    if (refusedDetail.ContainsKey(other) ||
-                        groups[other].MeshInstanceId != group.MeshInstanceId ||
-                        uses[groups[other].UseIndices[0]].SubmeshIndex != submesh)
+                    for (var other = 0; other < groups.Count; other++)
                     {
-                        continue;
-                    }
+                        if (refusedDetail.ContainsKey(other) ||
+                            !MergeGroupPlanner.Contains(groups[other].MeshParts, part))
+                        {
+                            continue;
+                        }
 
-                    refusedDetail[other] = refusedDetail[index];
-                    changed = true;
+                        refusedDetail[other] = refusedDetail[index];
+                        changed = true;
+                    }
                 }
             }
 
@@ -323,8 +415,16 @@ namespace Alrauna.Amuse.Editor.Build
                     plan.Refusals);
             foreach (var group in plan.Groups)
             {
-                var mesh = uses[group.UseIndices[0]].MeshInstanceId;
-                if (!keptMeshes.TryGetValue(mesh, out var path))
+                string path = null;
+                foreach (var part in group.MeshParts)
+                {
+                    if (path == null)
+                    {
+                        keptMeshes.TryGetValue(part.MeshInstanceId, out path);
+                    }
+                }
+
+                if (path == null)
                 {
                     groups.Add(group);
                     continue;

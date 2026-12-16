@@ -38,8 +38,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         private static readonly MergePlanSettings AllowDrawOrder =
             new MergePlanSettings(0, true, false, 2048, 1);
 
-        private static readonly IReadOnlyList<D4rkPredictedGroup> NoD4rk =
-            new List<D4rkPredictedGroup>();
+        private static readonly MergeD4rkSharing NoD4rk = MergeD4rkSharing.None;
 
         /// <summary>
         /// Builds one captured use. The capture order follows the list
@@ -1034,7 +1033,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Assert.That(group.OwnBytes,
                     Is.EqualTo(group.TextureBytes + copies * wideVertex),
                     submeshCount + " submeshes");
-                Assert.That(group.CloneBytes, Is.EqualTo(4 * 8));
+                Assert.That(group.FixedCosts.Single().Bytes, Is.EqualTo(4 * 8));
             }
         }
 

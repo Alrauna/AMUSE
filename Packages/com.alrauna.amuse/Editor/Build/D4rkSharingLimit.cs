@@ -2,10 +2,12 @@ namespace Alrauna.Amuse.Editor.Build
 {
     /// <summary>
     /// Why the shared-material mode for d4rk is off for this avatar.
-    /// Each member disables only the shared-material mode. The
-    /// within-renderer mode still runs. <see cref="UsesIdChannel"/>
-    /// also disables stage 2. <see cref="None"/> means no limit
-    /// applies. Spec section 6.2.
+    /// Each member disables the shared-material mode. The
+    /// within-renderer mode still runs. Every member also disables
+    /// stage 2, because a material ID in UV0.zw could break the merged
+    /// look or one of d4rk's merges, so only canonical groups run.
+    /// <see cref="None"/> means no limit applies. Spec sections 6.2
+    /// and 6.8.
     /// </summary>
     internal enum D4rkSharingLimit
     {
@@ -22,5 +24,11 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>d4rk writes the channel that holds the material ID.</summary>
         UsesIdChannel,
+
+        /// <summary>
+        /// d4rk writes material properties as static values, so it
+        /// rewrites every shader, the generated merge shaders too.
+        /// </summary>
+        RewritesShaders,
     }
 }

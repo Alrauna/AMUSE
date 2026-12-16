@@ -59,11 +59,21 @@ namespace Alrauna.Amuse.Editor.Build
         /// <see cref="MaximumSixteenBitVertexCount"/> vertices, the clone
         /// switches from 16-bit to 32-bit indices.
         /// </para>
+        /// <para>
+        /// With <paramref name="padUv0"/> and no IDs, UV0 becomes four
+        /// floats and every vertex gets <c>uv0.zw = (0, 1)</c>, the
+        /// values the input assembler supplies for a missing component,
+        /// so no material reads a change. d4rk merges only renderers
+        /// whose UV0 uses zw alike, so a renderer d4rk might merge gets
+        /// this padding when another one gets IDs (spec section 6.8).
+        /// Padding also needs a two-component UV0.
+        /// </para>
         /// </summary>
         internal static Mesh Build(
             Mesh source,
             IReadOnlyList<IReadOnlyList<int>> submeshGroups,
-            IReadOnlyList<int> idOfSubmesh)
+            IReadOnlyList<int> idOfSubmesh,
+            bool padUv0 = false)
         {
             if (source == null)
             {
@@ -75,25 +85,28 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(submeshGroups));
             }
 
-            if (idOfSubmesh != null)
+            if (idOfSubmesh != null && padUv0)
             {
-                if (idOfSubmesh.Count != source.subMeshCount)
-                {
-                    throw new ArgumentException(
-                        "The IDs name " + idOfSubmesh.Count + " submeshes," +
-                        " and the source mesh has " + source.subMeshCount + ".",
-                        nameof(idOfSubmesh));
-                }
+                throw new ArgumentException(
+                    "A clone carries IDs or padding, not both.", nameof(padUv0));
+            }
 
-                if (!source.HasVertexAttribute(VertexAttribute.TexCoord0) ||
-                    source.GetVertexAttributeDimension(
-                        VertexAttribute.TexCoord0) != 2)
-                {
-                    throw new ArgumentException(
-                        "A material ID needs a source mesh whose UV0 has" +
-                        " two components.",
-                        nameof(source));
-                }
+            if (idOfSubmesh != null && idOfSubmesh.Count != source.subMeshCount)
+            {
+                throw new ArgumentException(
+                    "The IDs name " + idOfSubmesh.Count + " submeshes," +
+                    " and the source mesh has " + source.subMeshCount + ".",
+                    nameof(idOfSubmesh));
+            }
+
+            if ((idOfSubmesh != null || padUv0) &&
+                (!source.HasVertexAttribute(VertexAttribute.TexCoord0) ||
+                 source.GetVertexAttributeDimension(VertexAttribute.TexCoord0) != 2))
+            {
+                throw new ArgumentException(
+                    "A material ID or its padding needs a source mesh whose" +
+                    " UV0 has two components.",
+                    nameof(source));
             }
 
             var sourceCount = source.subMeshCount;
@@ -135,6 +148,18 @@ namespace Alrauna.Amuse.Editor.Build
                 if (idOfSubmesh != null)
                 {
                     WriteIds(source, clone, sourceIndices, sourceTopology, idOfSubmesh);
+                }
+
+                if (padUv0)
+                {
+                    var uvs = new List<Vector4>(clone.vertexCount);
+                    clone.GetUVs(0, uvs);
+                    for (var vertex = 0; vertex < uvs.Count; vertex++)
+                    {
+                        uvs[vertex] = new Vector4(uvs[vertex].x, uvs[vertex].y, 0f, 1f);
+                    }
+
+                    clone.SetUVs(0, uvs);
                 }
 
                 clone.subMeshCount = ordered.Count;

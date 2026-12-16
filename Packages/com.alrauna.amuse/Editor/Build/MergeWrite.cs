@@ -65,6 +65,9 @@ namespace Alrauna.Amuse.Editor.Build
 
             internal int MeshInstanceId { get; }
 
+            /// <summary>The lowest capture order of the renderer's grouped uses.</summary>
+            internal int FirstCaptureOrder { get; set; } = int.MaxValue;
+
             /// <summary>The captured slot materials, in slot order.</summary>
             internal List<Material> CapturedSlots { get; } = new List<Material>();
 
@@ -135,6 +138,7 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
+            var padded = PaddedRenderers(analysis, kept, writes);
             var generated = BuildGeneratedMaterials(
                 state, analysis, kept, textures, context);
             foreach (var write in writes)
@@ -146,7 +150,7 @@ namespace Alrauna.Amuse.Editor.Build
             DuplicatePerIdCurves(analysis, kept);
             var replaced = new List<UnityEngine.Object>();
             var keepAlive = new HashSet<UnityEngine.Object>();
-            WriteMeshes(state, analysis, writes, replaced, keepAlive);
+            WriteMeshes(state, analysis, writes, padded, replaced, keepAlive);
             foreach (var write in writes)
             {
                 write.Renderer.sharedMaterials = write.NewSlots;
@@ -162,6 +166,106 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// The renderers whose mesh gets padding in UV0.zw, each with the
+        /// mesh it held at capture. When a kept generated group writes
+        /// the material ID on a mesh of a renderer d4rk might merge,
+        /// every other mesh of those renderers gets padding, so d4rk
+        /// finds the same UV0 width on each and still merges them (spec
+        /// section 6.8). Every renderer of the avatar that draws a padded
+        /// mesh gets the padded clone, so the mesh is never duplicated.
+        /// A renderer that the plan writes without an ID keeps its write
+        /// and gets the padding on its clone. It throws when a padded
+        /// renderer holds another mesh than at capture.
+        /// </summary>
+        private static Dictionary<Renderer, int> PaddedRenderers(
+            MergeAnalysisResult analysis,
+            IReadOnlyList<MergeGroupPlan> kept,
+            List<RendererWrite> writes)
+        {
+            var padded = new Dictionary<Renderer, int>();
+            var mayMerge = analysis.D4rk.IdChannelRenderers;
+            if (mayMerge.Count == 0)
+            {
+                return padded;
+            }
+
+            var idMeshes = new HashSet<int>();
+            foreach (var group in kept)
+            {
+                if (group.Stage != MergeStage.Generated)
+                {
+                    continue;
+                }
+
+                foreach (var part in group.MeshParts)
+                {
+                    idMeshes.Add(part.MeshInstanceId);
+                }
+            }
+
+            var widens = false;
+            foreach (var renderer in mayMerge.Values)
+            {
+                widens |= idMeshes.Contains(renderer.MeshInstanceId);
+            }
+
+            if (!widens)
+            {
+                return padded;
+            }
+
+            if (analysis.D4rk.UvRefusalDetail != null)
+            {
+                throw new InvalidOperationException(
+                    "A generated group writes the material ID on a renderer" +
+                    " d4rk might merge, although one of them cannot take a" +
+                    " widened UV0.");
+            }
+
+            var paddedMeshes = new HashSet<int>();
+            foreach (var renderer in mayMerge.Values)
+            {
+                if (!idMeshes.Contains(renderer.MeshInstanceId))
+                {
+                    paddedMeshes.Add(renderer.MeshInstanceId);
+                }
+            }
+
+            foreach (var renderer in analysis.Renderers)
+            {
+                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+                if (mesh != null && paddedMeshes.Contains(mesh.GetInstanceID()))
+                {
+                    padded.Add(renderer, mesh.GetInstanceID());
+                }
+            }
+
+            foreach (var pair in mayMerge)
+            {
+                var renderer = analysis.Renderers[pair.Key];
+                if (paddedMeshes.Contains(pair.Value.MeshInstanceId) &&
+                    !padded.ContainsKey(renderer))
+                {
+                    throw new InvalidOperationException(
+                        "A renderer d4rk might merge changed its mesh between" +
+                        " the capture and the write.");
+                }
+            }
+
+            foreach (var write in writes)
+            {
+                if (padded.TryGetValue(write.Renderer, out var mesh) &&
+                    mesh != write.MeshInstanceId)
+                {
+                    throw new InvalidOperationException(
+                        "A padded renderer holds another mesh than its write.");
+                }
+            }
+
+            return padded;
+        }
+
+        /// <summary>
         /// One write per renderer that holds one of
         /// <paramref name="groups"/>, in capture order, with the
         /// captured slot array of every outcome of that renderer.
@@ -174,35 +278,38 @@ namespace Alrauna.Amuse.Editor.Build
             var writeOf = new Dictionary<Renderer, RendererWrite>();
             foreach (var group in groups)
             {
-                if (group.Mode != MergeGroupMode.WithinRenderer)
-                {
-                    throw new InvalidOperationException(
-                        "The merge write builds groups inside one renderer" +
-                        " only.");
-                }
-
-                var renderer =
-                    analysis.AdmittedOutcomes[group.UseIndices[0]].Renderer;
-                if (!writeOf.TryGetValue(renderer, out var write))
-                {
-                    write = new RendererWrite(
-                        renderer,
-                        analysis.Uses[group.UseIndices[0]].MeshInstanceId);
-                    writeOf.Add(renderer, write);
-                    writes.Add(write);
-                }
-
+                var renderers = new List<Renderer>();
                 foreach (var index in group.UseIndices)
                 {
-                    if (analysis.AdmittedOutcomes[index].Renderer != renderer)
+                    var renderer = analysis.AdmittedOutcomes[index].Renderer;
+                    if (!writeOf.TryGetValue(renderer, out var write))
                     {
-                        throw new InvalidOperationException(
-                            "A within-renderer merge group spans two" +
-                            " renderers.");
+                        write = new RendererWrite(
+                            renderer, analysis.Uses[index].MeshInstanceId);
+                        writeOf.Add(renderer, write);
+                        writes.Add(write);
+                    }
+
+                    write.FirstCaptureOrder = Math.Min(
+                        write.FirstCaptureOrder, analysis.Uses[index].CaptureOrder);
+                    if (!renderers.Contains(renderer))
+                    {
+                        renderers.Add(renderer);
+                        write.Groups.Add(group);
                     }
                 }
 
-                write.Groups.Add(group);
+                if (group.Mode == MergeGroupMode.WithinRenderer && renderers.Count != 1)
+                {
+                    throw new InvalidOperationException(
+                        "A within-renderer merge group spans two renderers.");
+                }
+
+                if (group.Mode == MergeGroupMode.SharedForD4rk && renderers.Count < 2)
+                {
+                    throw new InvalidOperationException(
+                        "A shared merge group lies on one renderer.");
+                }
             }
 
             foreach (var outcome in analysis.Outcomes)
@@ -221,15 +328,27 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             writes.Sort((left, right) =>
-                CaptureOrderOf(analysis, left).CompareTo(
-                    CaptureOrderOf(analysis, right)));
+                left.FirstCaptureOrder.CompareTo(right.FirstCaptureOrder));
             return writes;
         }
 
-        private static int CaptureOrderOf(
-            MergeAnalysisResult analysis, RendererWrite write)
+        /// <summary>
+        /// The uses of <paramref name="group"/> on the renderer of
+        /// <paramref name="write"/>, in the group's order.
+        /// </summary>
+        private static List<int> MembersOn(
+            MergeAnalysisResult analysis, MergeGroupPlan group, RendererWrite write)
         {
-            return analysis.Uses[write.Groups[0].UseIndices[0]].CaptureOrder;
+            var members = new List<int>();
+            foreach (var index in group.UseIndices)
+            {
+                if (analysis.AdmittedOutcomes[index].Renderer == write.Renderer)
+                {
+                    members.Add(index);
+                }
+            }
+
+            return members;
         }
 
         /// <summary>
@@ -272,13 +391,14 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>
         /// Computes the new slot array and the new index of every old
-        /// slot. A group takes the place of its first slot. A canonical
-        /// group draws with the material of its first use in capture
-        /// order, and a generated group with its generated material.
-        /// Every other slot keeps its material and moves up past the
-        /// slots that groups absorbed. A slot index is its submesh index
-        /// for every grouped use, because the capture refuses a slot
-        /// that shares a submesh.
+        /// slot. A group takes the place of its first slot on the
+        /// renderer. A canonical group draws with the material of its
+        /// first use in capture order, on every renderer of the group,
+        /// and a generated group with its generated material. Every
+        /// other slot keeps its material and moves up past the slots
+        /// that groups absorbed. A slot index is its submesh index for
+        /// every grouped use, because the capture refuses a slot that
+        /// shares a submesh.
         /// </summary>
         private static void PlanSlots(
             MergeAnalysisResult analysis,
@@ -289,9 +409,18 @@ namespace Alrauna.Amuse.Editor.Build
             var firstSlotOf = new Dictionary<int, int>();
             foreach (var group in write.Groups)
             {
-                var members = group.UseIndices;
+                var canonicalUse = group.UseIndices[0];
+                foreach (var index in group.UseIndices)
+                {
+                    if (analysis.Uses[index].CaptureOrder <
+                        analysis.Uses[canonicalUse].CaptureOrder)
+                    {
+                        canonicalUse = index;
+                    }
+                }
+
+                var members = MembersOn(analysis, group, write);
                 var firstSlot = int.MaxValue;
-                var canonicalUse = members[0];
                 foreach (var index in members)
                 {
                     var use = analysis.Uses[index];
@@ -303,11 +432,6 @@ namespace Alrauna.Amuse.Editor.Build
                     }
 
                     firstSlot = Math.Min(firstSlot, use.SlotIndex);
-                    if (use.CaptureOrder <
-                        analysis.Uses[canonicalUse].CaptureOrder)
-                    {
-                        canonicalUse = index;
-                    }
                 }
 
                 canonicalOfFirstSlot.Add(
@@ -564,14 +688,15 @@ namespace Alrauna.Amuse.Editor.Build
         {
             foreach (var pair in new List<KeyValuePair<MergeGroupPlan, string>>(withdrawn))
             {
-                var submesh = analysis.Uses[pair.Key.UseIndices[0]].SubmeshIndex;
-                foreach (var group in analysis.Plan.Groups)
+                foreach (var part in pair.Key.MeshParts)
                 {
-                    if (!withdrawn.ContainsKey(group) &&
-                        group.MeshInstanceId == pair.Key.MeshInstanceId &&
-                        analysis.Uses[group.UseIndices[0]].SubmeshIndex == submesh)
+                    foreach (var group in analysis.Plan.Groups)
                     {
-                        withdrawn.Add(group, pair.Value);
+                        if (!withdrawn.ContainsKey(group) &&
+                            MergeGroupPlanner.Contains(group.MeshParts, part))
+                        {
+                            withdrawn.Add(group, pair.Value);
+                        }
                     }
                 }
             }
@@ -755,21 +880,25 @@ namespace Alrauna.Amuse.Editor.Build
         /// same way, so the first one decides. A renderer with an atlas
         /// group first gets the atlas mesh, which maps the UV0 of each
         /// atlas use onto its page region, and the merge clone is built
-        /// from it. The atlas mesh is a step only and goes away. Each
-        /// clone registers as the replacement of its source mesh, and
-        /// each replaced mesh becomes a cleanup candidate. Only an
-        /// AMUSE-owned one, such as an alpha separation clone, can be
-        /// destroyed later.
+        /// from it. The atlas mesh is a step only and goes away. A
+        /// clone of a <paramref name="padded"/> mesh gets its UV0 padded,
+        /// and a padded renderer that the plan does not write gets a
+        /// padded clone that keeps every submesh. Each clone registers
+        /// as the replacement of its source mesh, and each replaced mesh
+        /// becomes a cleanup candidate. Only an AMUSE-owned one, such as
+        /// an alpha separation clone, can be destroyed later.
         /// </summary>
         private static void WriteMeshes(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
             List<RendererWrite> writes,
+            Dictionary<Renderer, int> padded,
             List<UnityEngine.Object> replaced,
             HashSet<UnityEngine.Object> keepAlive)
         {
             var registry = ObjectRegistry.ActiveRegistry;
             var cloneOfMesh = new Dictionary<int, (Mesh Clone, string Grouping)>();
+            var written = new HashSet<Renderer>();
             foreach (var write in writes)
             {
                 var source = UnityRendererGeometryExtractor.SharedMeshOf(
@@ -777,47 +906,95 @@ namespace Alrauna.Amuse.Editor.Build
                 var groups = SubmeshGroupsOf(analysis, write, source);
                 var ids = IdsOfSubmeshes(analysis, write, source);
                 var remaps = AtlasRemapsOf(analysis, write);
+                var pad = padded.ContainsKey(write.Renderer);
                 var grouping = GroupingText(groups) + "|" +
-                               (ids == null ? "no IDs" : string.Join(",", ids)) +
+                               (ids == null ? (pad ? "padded" : "no IDs") : string.Join(",", ids)) +
                                "|" + RemapText(remaps);
-                if (cloneOfMesh.TryGetValue(write.MeshInstanceId, out var built))
+                SetClone(
+                    state, registry, cloneOfMesh, write.Renderer, source, grouping,
+                    () => BuildClone(source, groups, ids, remaps, pad),
+                    replaced, keepAlive);
+                written.Add(write.Renderer);
+            }
+
+            foreach (var pair in padded)
+            {
+                if (written.Contains(pair.Key))
                 {
-                    if (built.Grouping != grouping)
-                    {
-                        throw new InvalidOperationException(
-                            "Two renderers of the merge plan share a mesh" +
-                            " and group it differently.");
-                    }
-                }
-                else
-                {
-                    built = (BuildClone(source, groups, ids, remaps), grouping);
-                    cloneOfMesh.Add(write.MeshInstanceId, built);
-                    state.AmuseOwnedObjects.Add(built.Clone);
-                    ReplacedObjectCleanup.Register(
-                        registry, source, built.Clone, keepAlive);
-                    replaced.Add(source);
+                    continue;
                 }
 
-                SetMesh(write.Renderer, built.Clone);
+                var source = UnityRendererGeometryExtractor.SharedMeshOf(pair.Key);
+                var groups = new List<IReadOnlyList<int>>(source.subMeshCount);
+                for (var submesh = 0; submesh < source.subMeshCount; submesh++)
+                {
+                    groups.Add(new[] { submesh });
+                }
+
+                SetClone(
+                    state, registry, cloneOfMesh, pair.Key, source,
+                    GroupingText(groups) + "|padded|",
+                    () => MergeMeshBuilder.Build(source, groups, null, true),
+                    replaced, keepAlive);
             }
+        }
+
+        /// <summary>
+        /// Sets the clone of <paramref name="source"/> on the renderer,
+        /// building and registering it on the first renderer of the
+        /// mesh. It throws when another renderer of the mesh asked for
+        /// another clone.
+        /// </summary>
+        private static void SetClone(
+            AmusePlatformFinishState state,
+            IObjectRegistry registry,
+            Dictionary<int, (Mesh Clone, string Grouping)> cloneOfMesh,
+            Renderer renderer,
+            Mesh source,
+            string grouping,
+            Func<Mesh> build,
+            List<UnityEngine.Object> replaced,
+            HashSet<UnityEngine.Object> keepAlive)
+        {
+            if (cloneOfMesh.TryGetValue(source.GetInstanceID(), out var built))
+            {
+                if (built.Grouping != grouping)
+                {
+                    throw new InvalidOperationException(
+                        "Two renderers of the merge plan share a mesh" +
+                        " and group it differently.");
+                }
+            }
+            else
+            {
+                built = (build(), grouping);
+                cloneOfMesh.Add(source.GetInstanceID(), built);
+                state.AmuseOwnedObjects.Add(built.Clone);
+                ReplacedObjectCleanup.Register(
+                    registry, source, built.Clone, keepAlive);
+                replaced.Add(source);
+            }
+
+            SetMesh(renderer, built.Clone);
         }
 
         private static Mesh BuildClone(
             Mesh source,
             IReadOnlyList<IReadOnlyList<int>> groups,
             int[] ids,
-            List<AtlasSubmeshRemap> remaps)
+            List<AtlasSubmeshRemap> remaps,
+            bool pad)
         {
+            var padUv0 = pad && ids == null;
             if (remaps.Count == 0)
             {
-                return MergeMeshBuilder.Build(source, groups, ids);
+                return MergeMeshBuilder.Build(source, groups, ids, padUv0);
             }
 
             var atlasMesh = AtlasMeshBuilder.Build(source, remaps);
             try
             {
-                var clone = MergeMeshBuilder.Build(atlasMesh, groups, ids);
+                var clone = MergeMeshBuilder.Build(atlasMesh, groups, ids, padUv0);
                 clone.name = source.name + " (AMUSE merge)";
                 return clone;
             }
@@ -830,7 +1007,8 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>
         /// The atlas map of every submesh of the renderer's atlas
         /// groups: each use's own source rectangle onto its placement on
-        /// the main page.
+        /// the main page. A shared group maps only the uses on this
+        /// renderer.
         /// </summary>
         private static List<AtlasSubmeshRemap> AtlasRemapsOf(
             MergeAnalysisResult analysis, RendererWrite write)
@@ -843,12 +1021,23 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
+                var onRenderer = new HashSet<int>();
+                foreach (var index in MembersOn(analysis, group, write))
+                {
+                    onRenderer.Add(analysis.Uses[index].CaptureOrder);
+                }
+
                 var page = group.AtlasPlan.Pages[0];
                 foreach (var placement in page.Placements)
                 {
                     foreach (var rank in placement.UseIndices)
                     {
                         var atlasUse = group.AtlasUses[rank];
+                        if (!onRenderer.Contains(atlasUse.CaptureOrder))
+                        {
+                            continue;
+                        }
+
                         remaps.Add(new AtlasSubmeshRemap(
                             atlasUse.SubmeshIndex,
                             atlasUse.SourceWidth,
@@ -914,7 +1103,7 @@ namespace Alrauna.Amuse.Editor.Build
             foreach (var group in write.Groups)
             {
                 var submeshes = new List<int>();
-                foreach (var index in group.UseIndices)
+                foreach (var index in MembersOn(analysis, group, write))
                 {
                     submeshes.Add(analysis.Uses[index].SubmeshIndex);
                 }
@@ -968,7 +1157,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
-                foreach (var index in group.UseIndices)
+                foreach (var index in MembersOn(analysis, group, write))
                 {
                     ids[analysis.Uses[index].SubmeshIndex] = group.IdOfUse[index];
                 }
@@ -1168,7 +1357,10 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>
         /// Duplicates the curves of every per-ID animated property of the
         /// kept generated groups onto its per-ID uniforms, on every
-        /// renderer path of the group.
+        /// renderer path of the group. A shared group holds a use on
+        /// every renderer d4rk is predicted to merge with it, so each of
+        /// them gets the copies, and d4rk still finds identical curves
+        /// on each (spec section 6.7).
         /// </summary>
         private static void DuplicatePerIdCurves(
             MergeAnalysisResult analysis,
@@ -1219,22 +1411,21 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>
         /// Records one group record per kept group and the merge totals
-        /// of the avatar. When a withdrawn group held the fixed cost of
-        /// a clone that kept groups still use, the first of them holds
-        /// it instead, so the totals state the bytes the build adds.
+        /// of the avatar. When a withdrawn group held a fixed cost that
+        /// kept groups still need, the first of them holds it instead,
+        /// so the totals state the bytes the build adds. Every use of a
+        /// shared group saves its draw call only when d4rk merges the
+        /// meshes, so it counts as d4rk-dependent.
         /// </summary>
         private static void Record(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
             IReadOnlyList<MergeGroupPlan> kept)
         {
-            var paidClones = new HashSet<int>();
+            var paid = new HashSet<string>(StringComparer.Ordinal);
             foreach (var group in kept)
             {
-                if (group.ChargesClone)
-                {
-                    paidClones.Add(group.MeshInstanceId);
-                }
+                paid.UnionWith(group.ChargedCosts);
             }
 
             foreach (var group in kept)
@@ -1248,11 +1439,15 @@ namespace Alrauna.Amuse.Editor.Build
                 }
 
                 var addedBytes = group.AddedBytes;
-                if (group.CloneBytes > 0 && paidClones.Add(group.MeshInstanceId))
+                foreach (var cost in group.FixedCosts)
                 {
-                    addedBytes += group.CloneBytes;
+                    if (paid.Add(cost.Key))
+                    {
+                        addedBytes += cost.Bytes;
+                    }
                 }
 
+                var d4rkDependent = group.Mode == MergeGroupMode.SharedForD4rk;
                 state.MergeGroups.Add(new MergeGroupRecord(
                     group.Mode,
                     group.Stage,
@@ -1260,9 +1455,13 @@ namespace Alrauna.Amuse.Editor.Build
                     uses,
                     group.TextureRoutes,
                     addedBytes,
-                    d4rkDependent: false));
+                    d4rkDependent));
                 state.MergedUseCount += group.UseIndices.Count;
                 state.MergeAddedBytes += addedBytes;
+                if (d4rkDependent)
+                {
+                    state.D4rkDependentUseCount += group.UseIndices.Count;
+                }
             }
         }
     }
