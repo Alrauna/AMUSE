@@ -32,7 +32,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             IEnumerable<string> chargedCosts,
             IEnumerable<(int MeshInstanceId, int FirstSubmesh)> meshParts,
             int firstCaptureOrder,
-            IEnumerable<(int Use, int Head)> placementDependencies = null)
+            IEnumerable<(int Use, int Head)> placementDependencies = null,
+            SwapTupleGroup tuples = null)
         {
             Mode = mode;
             Stage = stage;
@@ -114,7 +115,43 @@ namespace Alrauna.Amuse.Editor.Analysis
             PlacementDependencies = new ReadOnlyCollection<(int Use, int Head)>(
                 new List<(int Use, int Head)>(
                     placementDependencies ?? new (int Use, int Head)[0]));
+            Tuples = tuples;
+            if (tuples != null &&
+                (mode != MergeGroupMode.WithinRenderer ||
+                 tuples.Refusal != Build.MergeUseRefusal.None ||
+                 !SameIndices(tuples.UseIndices, UseIndices)))
+            {
+                throw new ArgumentException(
+                    "A swap group lies inside one renderer and holds exactly the uses of its group.",
+                    nameof(tuples));
+            }
         }
+
+        private static bool SameIndices(IReadOnlyList<int> left, IReadOnlyList<int> right)
+        {
+            if (left.Count != right.Count)
+            {
+                return false;
+            }
+
+            for (var index = 0; index < left.Count; index++)
+            {
+                if (left[index] != right[index])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// The tuples of a swap group, or null for a group whose uses do
+        /// not swap. A swap group draws one material per tuple, all on
+        /// the group's one shader and layout, and its merged slot swaps
+        /// between them (spec section 6.9, tuple route).
+        /// </summary>
+        internal SwapTupleGroup Tuples { get; }
 
         /// <summary>
         /// The slots whose move this shared group relies on to keep the
@@ -296,7 +333,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 chargedCosts,
                 MeshParts,
                 FirstCaptureOrder,
-                PlacementDependencies);
+                PlacementDependencies,
+                Tuples);
         }
     }
 }

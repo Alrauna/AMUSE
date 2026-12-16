@@ -51,7 +51,10 @@ namespace Alrauna.Amuse.Editor.Host
             IEnumerable<string> slotZeroLacks,
             IDictionary<string, string> animatedCurveSignatures,
             IDictionary<string, IReadOnlyList<int>> slotsReadingAnimated,
-            int captureOrder)
+            int captureOrder,
+            int materialInstanceId = 0,
+            IEnumerable<(string ClipName, float Time, int MaterialInstanceId)> swapKeys = null,
+            IDictionary<int, CapturedMergeUse> swapTargets = null)
         {
             RendererIndex = rendererIndex;
             SlotIndex = slotIndex;
@@ -146,6 +149,22 @@ namespace Alrauna.Amuse.Editor.Host
 
             SlotsReadingAnimated = new ReadOnlyDictionary<string, IReadOnlyList<int>>(reading);
             CaptureOrder = captureOrder;
+            MaterialInstanceId = materialInstanceId;
+            SwapKeys = new ReadOnlyCollection<(string ClipName, float Time, int MaterialInstanceId)>(
+                new List<(string ClipName, float Time, int MaterialInstanceId)>(
+                    swapKeys ?? Array.Empty<(string, float, int)>()));
+            SwapTargets = new ReadOnlyDictionary<int, CapturedMergeUse>(
+                new Dictionary<int, CapturedMergeUse>(
+                    swapTargets ?? new Dictionary<int, CapturedMergeUse>()));
+            foreach (var target in SwapTargets.Values)
+            {
+                if (target == null || target.SwapKeys.Count != 0 || target.SwapTargets.Count != 0)
+                {
+                    throw new ArgumentException(
+                        "A swap target is captured without swaps of its own.",
+                        nameof(swapTargets));
+                }
+            }
         }
 
         internal int RendererIndex { get; }
@@ -208,6 +227,27 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>Whether an animation swaps the material of this slot.</summary>
         internal bool Swapped { get; }
+
+        /// <summary>The instance id of the slot material at capture.</summary>
+        internal int MaterialInstanceId { get; }
+
+        /// <summary>
+        /// Every key of every material slot curve of the committed graph
+        /// that swaps this slot, clip by clip in walk order, each curve
+        /// in key order. The clip name stays apart from another clip of
+        /// the same name by its walk position. The material id is 0 for
+        /// a key without a material. It is empty for a slot that does
+        /// not swap. Spec section 6.9.
+        /// </summary>
+        internal IReadOnlyList<(string ClipName, float Time, int MaterialInstanceId)> SwapKeys { get; }
+
+        /// <summary>
+        /// The evidence of each material of <see cref="SwapKeys"/> that
+        /// the merge model admits, captured as if it sat in this slot,
+        /// by instance id. A key material outside this map is not
+        /// admitted, and its slot is in <see cref="UnadmittedSlots"/>.
+        /// </summary>
+        internal IReadOnlyDictionary<int, CapturedMergeUse> SwapTargets { get; }
 
         /// <summary>
         /// The row property names that a property block on the
@@ -289,18 +329,18 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>
         /// The slot indices of the renderer whose material the merge
-        /// model does not admit, ascending. An empty slot counts. Such
-        /// a material may read UV0.zw, so no ID may be written on the
-        /// mesh. It is a renderer fact: every use of one renderer holds
-        /// the same list. Spec section 6.8.
+        /// model does not admit, or that an animation swaps to such a
+        /// material, ascending. An empty slot, or a swap to no material,
+        /// counts. Such a material may read UV0.zw, so no ID may be
+        /// written on the mesh. It is a renderer fact: every use of one
+        /// renderer holds the same list. Spec sections 6.8 and 6.9.
         /// </summary>
         internal IReadOnlyList<int> UnadmittedSlots { get; }
 
         /// <summary>
         /// The slot indices of the renderer that an animation swaps,
-        /// ascending. The swap targets are not captured, so they may
-        /// read UV0.zw. It is a renderer fact: every use of one
-        /// renderer holds the same list. Spec section 6.8.
+        /// ascending. It is a renderer fact: every use of one renderer
+        /// holds the same list.
         /// </summary>
         internal IReadOnlyList<int> SwappedSlots { get; }
 

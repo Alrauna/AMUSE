@@ -3447,5 +3447,184 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 UnityEngine.Object.DestroyImmediate(cameraObject);
             }
         }
+
+        // --- swap groups (spec 6.9, tuple route) ----------------------------
+
+        /// <summary>
+        /// --- Falsifier 25: a tuple route that keeps the swap curves on
+        /// the old slots, which swap nothing once the slots merge; one
+        /// that gives each clip its own tuple material, so equal tuples
+        /// draw two materials; one that maps a key back to the defaults
+        /// to a tuple of its own; one that fills a tuple's table with
+        /// the defaults' values; and one that edits a source clip,
+        /// material or mesh. Each tuple renders the two halves with the
+        /// colors of its two materials, and every sample of every clip
+        /// renders as before. ---
+        /// </summary>
+        [Test]
+        public void TheMergedSlotRendersLikeTheOriginalsInEveryTuple()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge swap tuples", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            AnimatorController controller = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon("tuple red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon("tuple blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var darkRed = NewHiddenFallbackLilToon("tuple dark red", new Color(0.4f, 0.05f, 0.05f, 1f));
+                var darkBlue = NewHiddenFallbackLilToon("tuple dark blue", new Color(0.05f, 0.1f, 0.4f, 1f));
+                var green = NewHiddenFallbackLilToon("tuple green", new Color(0.2f, 0.75f, 0.3f, 1f));
+                var yellow = NewHiddenFallbackLilToon("tuple yellow", new Color(0.9f, 0.8f, 0.1f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
+                var dark = Track(NewTupleClip("tuple dark", (0f, darkRed, darkBlue), (1f, red, blue)));
+                var light = Track(NewTupleClip("tuple light", (0f, green, yellow)));
+                var lightAgain = Track(NewTupleClip("tuple light again", (0f, green, yellow)));
+                var sources = new[] { dark, light, lightAgain };
+                controller = AlphaSeparationTestLifecycle.NewController(
+                    root, "AMUSE merge swap tuple graph", sources);
+                var samples = new[] { (Clip: 0, Time: 0f), (Clip: 0, Time: 1f), (Clip: 1, Time: 0f), (Clip: 2, Time: 0f) };
+
+                var defaultsBefore = AtlasEndToEndTests.RenderQuad(renderer);
+                var before = new List<Color32[]>();
+                foreach (var (clip, time) in samples)
+                {
+                    sources[clip].SampleAnimation(root, time);
+                    if (clip == 0 && time == 0f)
+                    {
+                        Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { darkRed, darkBlue }),
+                            "fixture precondition: sampling a clip must swap the slots");
+                    }
+
+                    before.Add(AtlasEndToEndTests.RenderQuad(renderer));
+                    renderer.sharedMaterials = new[] { red, blue };
+                }
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(defaultsBefore, before[0]),
+                    Is.GreaterThan(20),
+                    "fixture precondition: a tuple renders far from the defaults");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(before[0], before[2]),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the two swap tuples render far apart");
+                var materials = new[] { red, blue, darkRed, darkBlue, green, yellow };
+                var materialsBefore = materials.Select(MaterialDigest).ToArray();
+                var meshBefore = MeshDigest(sourceMesh);
+                var clipsBefore = sources.Select(SwapClipDigest).ToArray();
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                var tupleZero = renderer.sharedMaterials[0];
+                StringAssert.StartsWith(MergeShaderSource.ShaderNamePrefix, tupleZero.shader.name);
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        defaultsBefore, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the defaults render as before");
+
+                var committed = AlphaSeparationTestLifecycle.CommittedClips(root).ToList();
+                Assert.That(committed, Has.Count.EqualTo(3));
+                foreach (var clip in committed)
+                {
+                    Assert.That(sources, Has.No.Member(clip), "the build animates copies");
+                    Assert.That(
+                        AnimationUtility.GetObjectReferenceCurveBindings(clip)
+                            .Select(binding => binding.path + "/" + binding.propertyName),
+                        Is.EqualTo(new[] { "body/m_Materials.Array.data[0]" }),
+                        "one curve swaps the merged slot, and none stays on an old slot");
+                }
+
+                var shown = new List<Material>();
+                for (var sample = 0; sample < samples.Length; sample++)
+                {
+                    committed[samples[sample].Clip].SampleAnimation(root, samples[sample].Time);
+                    Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                    shown.Add(renderer.sharedMaterials[0]);
+                    Assert.That(
+                        AtlasEndToEndTests.LargestChannelDifference(
+                            before[sample], AtlasEndToEndTests.RenderQuad(renderer)),
+                        Is.LessThanOrEqualTo(1),
+                        "sample " + sample + " renders as before");
+                    renderer.sharedMaterials = new[] { tupleZero };
+                }
+
+                Assert.That(shown[1], Is.SameAs(tupleZero), "a key back to the defaults selects tuple 0");
+                Assert.That(shown[3], Is.SameAs(shown[2]), "equal tuples share one material");
+                var tuples = new[] { tupleZero, shown[0], shown[2] };
+                Assert.That(tuples.Distinct().Count(), Is.EqualTo(3));
+                foreach (var tuple in tuples)
+                {
+                    Assert.That(tuple.shader, Is.SameAs(tupleZero.shader), "every tuple draws on one shader");
+                    Assert.That(state.AmuseOwnedObjects, Does.Contain(tuple));
+                    Assert.That(
+                        state.AmuseOwnedObjects,
+                        Does.Contain(tuple.GetTexture(LilToonMergeShaderGenerator.TableProperty)));
+                }
+
+                Assert.That(
+                    tuples.Select(tuple => tuple.GetTexture(LilToonMergeShaderGenerator.TableProperty)).Distinct().Count(),
+                    Is.EqualTo(3),
+                    "each tuple material has its own table");
+                Assert.That(
+                    state.AmuseOwnedObjects.OfType<Material>(),
+                    Is.EquivalentTo(tuples),
+                    "three tuples make three materials, and equal tuples of two clips make one");
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(meshBefore));
+                Assert.That(materials.Select(MaterialDigest), Is.EqualTo(materialsBefore));
+                Assert.That(sources.Select(SwapClipDigest), Is.EqualTo(clipsBefore));
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+                if (controller != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(controller);
+                }
+            }
+        }
+
+        /// <summary>
+        /// A clip that swaps slots 0 and 1 of the mesh renderer on
+        /// "body" together, one key per pair.
+        /// </summary>
+        private static AnimationClip NewTupleClip(
+            string name, params (float Time, Material First, Material Second)[] keys)
+        {
+            var clip = new AnimationClip { name = name };
+            for (var slot = 0; slot < 2; slot++)
+            {
+                AnimationUtility.SetObjectReferenceCurve(
+                    clip,
+                    EditorCurveBinding.PPtrCurve("body", typeof(MeshRenderer), "m_Materials.Array.data[" + slot + "]"),
+                    keys.Select(key => new ObjectReferenceKeyframe
+                    {
+                        time = key.Time,
+                        value = slot == 0 ? key.First : key.Second,
+                    }).ToArray());
+            }
+
+            return clip;
+        }
+
+        /// <summary>Every material slot curve of the clip with its keys, as text.</summary>
+        private static string SwapClipDigest(AnimationClip clip)
+        {
+            return string.Join(
+                ";",
+                AnimationUtility.GetObjectReferenceCurveBindings(clip).Select(binding =>
+                    binding.path + "/" + binding.type.Name + "/" + binding.propertyName + "=" +
+                    string.Join(",", AnimationUtility.GetObjectReferenceCurve(clip, binding)
+                        .Select(key => key.time.ToString("R") + ":" + key.value.GetInstanceID()))));
+        }
     }
 }

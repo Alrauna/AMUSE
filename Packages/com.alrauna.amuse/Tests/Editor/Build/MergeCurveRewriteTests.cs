@@ -12,9 +12,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
     /// The duplication of material property curves onto per-ID uniform
-    /// names. Every fixture is a committed graph built by hand from
-    /// in-memory clips, so each test changes one fact. Spec section
-    /// 6.7.
+    /// names, and the rewrite of the swap curves of a swap group onto
+    /// its tuple materials. Every fixture is a committed graph built by
+    /// hand from in-memory clips, so each test changes one fact. Spec
+    /// sections 6.7 and 6.9.
     /// </summary>
     public sealed class MergeCurveRewriteTests
     {
@@ -232,6 +233,64 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        // --- Falsifier 6: tuple materials indexed by clip order instead of tuple identity, or a rewrite that leaves a curve on an old slot. Each key selects the material of its tuple, a key back to the defaults selects tuple 0, and one curve on the new slot replaces the old ones. ---
+        [Test]
+        public void EachSwapKeySelectsTheMaterialOfItsTuple()
+        {
+            var m = NewMaterials(6);
+            var (red, darkRed, blue, darkBlue, tupleZero, tupleOne) = (m[0], m[1], m[2], m[3], m[4], m[5]);
+            var dark = NewClip("dark");
+            Swap(dark, 0, (0f, darkRed), (1f, red));
+            Swap(dark, 1, (0f, darkBlue), (1f, blue));
+            var again = NewClip("again");
+            Swap(again, 0, (0.5f, darkRed));
+            Swap(again, 1, (0.5f, darkBlue));
+
+            MergeCurveRewrite.RewriteTupleSwaps(
+                GraphOf(dark, again),
+                Body,
+                typeof(SkinnedMeshRenderer),
+                1,
+                new[] { 0, 1 },
+                TuplesOf((red, darkRed), (blue, darkBlue)),
+                new Dictionary<int, Material> { [0] = tupleZero, [1] = tupleOne });
+
+            Assert.That(SwapsOf(dark), Is.EqualTo(new[] { "data[1]@0=" + tupleOne.name + ",1=" + tupleZero.name }));
+            Assert.That(SwapsOf(again), Is.EqualTo(new[] { "data[1]@0.5=" + tupleOne.name }));
+        }
+
+        // --- Falsifier 7: a rewrite that maps an unknown mix of materials to some tuple, or that changes the clips it already read. The graph no longer matches the plan, so it throws before any change. ---
+        [Test]
+        public void AKeyOutsideThePlannedTuplesThrowsBeforeAnyChange()
+        {
+            var m = NewMaterials(6);
+            var (red, darkRed, blue, darkBlue, tupleZero, tupleOne) = (m[0], m[1], m[2], m[3], m[4], m[5]);
+            var good = NewClip("good");
+            Swap(good, 0, (0f, darkRed));
+            Swap(good, 1, (0f, darkBlue));
+            var mixed = NewClip("mixed");
+            Swap(mixed, 0, (0f, darkRed));
+            Swap(mixed, 1, (0f, blue));
+            var partial = NewClip("partial");
+            Swap(partial, 0, (0f, darkRed));
+            var goodBefore = SwapsOf(good);
+
+            foreach (var bad in new[] { mixed, partial })
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    MergeCurveRewrite.RewriteTupleSwaps(
+                        GraphOf(good, bad),
+                        Body,
+                        typeof(SkinnedMeshRenderer),
+                        0,
+                        new[] { 0, 1 },
+                        TuplesOf((red, darkRed), (blue, darkBlue)),
+                        new Dictionary<int, Material> { [0] = tupleZero, [1] = tupleOne }),
+                    bad.name);
+                Assert.That(SwapsOf(good), Is.EqualTo(goodBefore), "no clip changes before the throw");
+            }
+        }
+
         // --- fixtures ------------------------------------------------------
 
         private T Track<T>(T tracked) where T : UnityEngine.Object
@@ -277,6 +336,49 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 Animate(clip, path, "material._Color." + Channels[channel], value + channel * 0.2f);
             }
+        }
+
+        private Material[] NewMaterials(int count)
+        {
+            var materials = new Material[count];
+            for (var index = 0; index < count; index++)
+            {
+                materials[index] = Track(new Material(Shader.Find("Standard")) { name = "m" + index });
+            }
+
+            return materials;
+        }
+
+        private static void Swap(AnimationClip clip, int slot, params (float Time, Material Value)[] keys)
+        {
+            AnimationUtility.SetObjectReferenceCurve(
+                clip,
+                EditorCurveBinding.PPtrCurve(Body, typeof(SkinnedMeshRenderer), "m_Materials.Array.data[" + slot + "]"),
+                keys.Select(key => new ObjectReferenceKeyframe { time = key.Time, value = key.Value }).ToArray());
+        }
+
+        /// <summary>The tuples of two uses, each with its default and its one target.</summary>
+        private static IReadOnlyList<IReadOnlyList<int>> TuplesOf(
+            (Material Default, Material Target) first, (Material Default, Material Target) second)
+        {
+            return new IReadOnlyList<int>[]
+            {
+                new[] { first.Default.GetInstanceID(), first.Target.GetInstanceID() },
+                new[] { second.Default.GetInstanceID(), second.Target.GetInstanceID() },
+            };
+        }
+
+        /// <summary>Every material slot curve of the clip on the body, as "data[slot]@time=material,...".</summary>
+        private static string[] SwapsOf(AnimationClip clip)
+        {
+            return AnimationUtility.GetObjectReferenceCurveBindings(clip)
+                .Where(binding => binding.path == Body)
+                .Select(binding =>
+                    binding.propertyName.Substring("m_Materials.Array.".Length) + "@" +
+                    string.Join(",", AnimationUtility.GetObjectReferenceCurve(clip, binding)
+                        .Select(key => key.time.ToString("R") + "=" + key.value.name)))
+                .OrderBy(text => text, StringComparer.Ordinal)
+                .ToArray();
         }
 
         private static Keyframe[] KeysOf(AnimationClip clip, string path, string property)

@@ -30,7 +30,11 @@ namespace Alrauna.Amuse.Editor.Host
     /// </para>
     /// <para>
     /// A material swap does not refuse. The use records
-    /// <see cref="CapturedMergeUse.Swapped"/>, and the analysis decides.
+    /// <see cref="CapturedMergeUse.Swapped"/>, every key of its swap
+    /// curves, and the evidence of each swap target the merge model
+    /// admits, captured as if the target sat in the slot. A slot that
+    /// swaps to a material the model does not admit, or to none, counts
+    /// as unadmitted. The analysis decides.
     /// </para>
     /// </summary>
     internal static class MergeUseCapture
@@ -469,6 +473,9 @@ namespace Alrauna.Amuse.Editor.Host
             /// <summary>
             /// Admits every slot once, on the first use the capture
             /// reaches, so a renderer that refuses earlier pays nothing.
+            /// A slot that an animation swaps to a material the merge
+            /// model does not admit, or to no material, counts as
+            /// unadmitted too, because that material may read UV0.zw.
             /// </summary>
             private void AdmitSlots()
             {
@@ -479,16 +486,127 @@ namespace Alrauna.Amuse.Editor.Host
 
                 rowNames = new string[Slots.Length];
                 unadmittedSlots = new List<int>();
+                ReadSwaps();
                 for (var slot = 0; slot < Slots.Length; slot++)
                 {
                     if (Slots[slot] != null &&
                         LilToonMergeModel.AdmitsRow(Slots[slot], out var row))
                     {
                         rowNames[slot] = row;
+                        if (!unadmittedSwapSlots.Contains(slot))
+                        {
+                            continue;
+                        }
                     }
-                    else
+
+                    unadmittedSlots.Add(slot);
+                }
+            }
+
+            private Dictionary<int, List<(string ClipName, float Time, int MaterialInstanceId)>> swapKeys;
+            private Dictionary<int, Dictionary<int, (Material Material, string Row)>> swapTargets;
+            private HashSet<int> unadmittedSwapSlots;
+
+            /// <summary>
+            /// The swap keys of the slot, see <see cref="CapturedMergeUse.SwapKeys"/>.
+            /// </summary>
+            internal List<(string ClipName, float Time, int MaterialInstanceId)> SwapKeysOf(int slot)
+            {
+                ReadSwaps();
+                return swapKeys.TryGetValue(slot, out var keys)
+                    ? keys
+                    : new List<(string, float, int)>();
+            }
+
+            /// <summary>
+            /// Each material the slot swaps to that the merge model
+            /// admits, with its row, by instance id.
+            /// </summary>
+            internal Dictionary<int, (Material Material, string Row)> SwapTargetsOf(int slot)
+            {
+                ReadSwaps();
+                return swapTargets.TryGetValue(slot, out var targets)
+                    ? targets
+                    : new Dictionary<int, (Material, string)>();
+            }
+
+            /// <summary>
+            /// Reads, once, every key of every material slot curve on
+            /// the renderer's path whose binding type the renderer is.
+            /// A binding of another type does not drive this renderer.
+            /// A clip whose name another such clip shares gets its walk
+            /// position appended, so the two stay apart. Spec section 6.9.
+            /// </summary>
+            private void ReadSwaps()
+            {
+                if (swapKeys != null)
+                {
+                    return;
+                }
+
+                swapKeys = new Dictionary<int, List<(string, float, int)>>();
+                swapTargets = new Dictionary<int, Dictionary<int, (Material, string)>>();
+                unadmittedSwapSlots = new HashSet<int>();
+                var curves = new List<(int Position, int Slot, ObjectReferenceKeyframe[] Keys)>();
+                var nameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (var position = 0; position < Clips.Count; position++)
+                {
+                    var swaps = false;
+                    foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(Clips[position]))
                     {
-                        unadmittedSlots.Add(slot);
+                        if (!string.Equals(binding.path, Path, StringComparison.Ordinal) ||
+                            binding.type == null ||
+                            !binding.type.IsInstanceOfType(Renderer) ||
+                            !LiveAnimationObservation.TryParseMaterialSlotBinding(
+                                binding.propertyName, out var slot) ||
+                            slot < 0 || slot >= Slots.Length)
+                        {
+                            continue;
+                        }
+
+                        swaps = true;
+                        curves.Add((
+                            position,
+                            slot,
+                            AnimationUtility.GetObjectReferenceCurve(Clips[position], binding)));
+                    }
+
+                    if (swaps)
+                    {
+                        nameCounts.TryGetValue(Clips[position].name, out var count);
+                        nameCounts[Clips[position].name] = count + 1;
+                    }
+                }
+
+                foreach (var (position, slot, keys) in curves)
+                {
+                    var name = Clips[position].name;
+                    if (nameCounts[name] > 1)
+                    {
+                        name += "#" + position.ToString(CultureInfo.InvariantCulture);
+                    }
+
+                    if (!swapKeys.TryGetValue(slot, out var slotKeys))
+                    {
+                        slotKeys = new List<(string, float, int)>();
+                        swapKeys.Add(slot, slotKeys);
+                        swapTargets.Add(slot, new Dictionary<int, (Material, string)>());
+                    }
+
+                    foreach (var key in keys)
+                    {
+                        var value = key.value;
+                        var id = value == null ? 0 : value.GetInstanceID();
+                        slotKeys.Add((name, key.time, id));
+                        if (value is Material material &&
+                            LilToonMergeModel.AdmitsRow(material, out var row))
+                        {
+                            swapTargets[slot][id] = (material, row);
+                        }
+                        else
+                        {
+                            unadmittedSwapSlots.Add(slot);
+                        }
                     }
                 }
             }
@@ -608,7 +726,9 @@ namespace Alrauna.Amuse.Editor.Host
             string rowName,
             int slotIndex,
             int submeshIndex,
-            int captureOrder)
+            int captureOrder,
+            bool withSwaps = true,
+            List<int> submeshVertices = null)
         {
             var renderer = facts.Renderer;
             var animation = facts.Animation;
@@ -687,6 +807,30 @@ namespace Alrauna.Amuse.Editor.Host
             var swappedSlots = new List<int>(animation.SwappedSlots);
             swappedSlots.Sort();
             var hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
+            submeshVertices ??= SubmeshVerticesOf(mesh, submeshIndex);
+
+            // A swap target is captured as if it sat in the slot, with
+            // the same renderer facts, so the planner reads each tuple
+            // with the rules of every other use.
+            var swapTargets = new Dictionary<int, CapturedMergeUse>();
+            if (withSwaps)
+            {
+                foreach (var pair in facts.SwapTargetsOf(slotIndex))
+                {
+                    swapTargets.Add(
+                        pair.Key,
+                        CaptureUse(
+                            facts,
+                            pair.Value.Material,
+                            pair.Value.Row,
+                            slotIndex,
+                            submeshIndex,
+                            captureOrder,
+                            false,
+                            submeshVertices));
+                }
+            }
+
             return new CapturedMergeUse(
                 facts.RendererIndex,
                 slotIndex,
@@ -719,14 +863,17 @@ namespace Alrauna.Amuse.Editor.Host
                 mesh.subMeshCount,
                 BoneWeightBytesOf(mesh),
                 BlendShapeBytesOf(mesh),
-                SubmeshVerticesOf(mesh, submeshIndex),
+                submeshVertices,
                 facts.UnadmittedSlots,
                 swappedSlots,
                 facts.SlotZeroValues,
                 facts.SlotZeroLacks,
                 facts.CurveSignatures,
                 facts.SlotsReading,
-                captureOrder);
+                captureOrder,
+                material.GetInstanceID(),
+                withSwaps ? facts.SwapKeysOf(slotIndex) : null,
+                swapTargets);
         }
 
         // --- mesh facts ----------------------------------------------------

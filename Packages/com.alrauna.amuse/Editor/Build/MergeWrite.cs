@@ -54,6 +54,16 @@ namespace Alrauna.Amuse.Editor.Build
     /// of them and still merges them.
     /// </para>
     /// <para>
+    /// A swap group draws one material per tuple in its one merged
+    /// slot. A generated swap group builds each tuple material like a
+    /// generated material, from the ID 0 use's material of that tuple,
+    /// on the group's one shader, with its own table of that tuple's
+    /// values. A canonical swap group draws each tuple with the
+    /// existing material of its first use. The swap curves of the
+    /// group's slots become one curve that swaps the merged slot
+    /// between the tuple materials (spec section 6.9).
+    /// </para>
+    /// <para>
     /// A group whose page or array cannot read a source withdraws
     /// before any change: its uses refuse with
     /// <see cref="MergeUseRefusal.SourceAcquisitionFailed"/>, and so do
@@ -95,6 +105,12 @@ namespace Alrauna.Amuse.Editor.Build
 
             /// <summary>The old slots that a group absorbed into another slot.</summary>
             internal HashSet<int> GroupedSlots { get; } = new HashSet<int>();
+
+            /// <summary>
+            /// The old first slot of each swap group, which carries the
+            /// rewritten swap curve of the merged slot.
+            /// </summary>
+            internal HashSet<int> TupleFirstSlots { get; } = new HashSet<int>();
         }
 
         /// <summary>The pages and arrays of one generated group.</summary>
@@ -153,12 +169,13 @@ namespace Alrauna.Amuse.Editor.Build
 
             var padded = PaddedRenderers(analysis, kept, writes);
             var generated = BuildGeneratedMaterials(
-                state, analysis, kept, textures, context);
+                state, analysis, kept, textures, context, out var tupleMaterials);
             foreach (var write in writes)
             {
                 PlanSlots(analysis, write, generated);
             }
 
+            RewriteTupleCurves(analysis, writes, tupleMaterials);
             RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes);
             DuplicatePerIdCurves(analysis, kept);
             var replaced = new List<UnityEngine.Object>();
@@ -458,6 +475,11 @@ namespace Alrauna.Amuse.Editor.Build
                     firstSlotOf.Add(slot, firstSlot);
                     write.GroupedSlots.Add(slot);
                 }
+
+                if (group.Tuples != null)
+                {
+                    write.TupleFirstSlots.Add(firstSlot);
+                }
             }
 
             var newSlotOf = new int[write.CapturedSlots.Count];
@@ -485,11 +507,12 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>
         /// Moves every material slot curve of a changed renderer to the
         /// new index of its slot. A slot curve on a grouped slot means
-        /// the capture missed a swap, so it throws. Two renderers on one
-        /// transform path share their curves, so their new indices must
-        /// agree, or it throws. All old bindings of a clip are removed
-        /// before the new ones are set, so a moved curve never
-        /// overwrites another one.
+        /// the capture missed a swap, so it throws, except on the first
+        /// slot of a swap group, which holds the rewritten curve of the
+        /// merged slot. Two renderers on one transform path share their
+        /// curves, so their new indices must agree, or it throws. All
+        /// old bindings of a clip are removed before the new ones are
+        /// set, so a moved curve never overwrites another one.
         /// </summary>
         private static void RemapSlotCurves(
             GameObject avatarRoot,
@@ -560,7 +583,7 @@ namespace Alrauna.Amuse.Editor.Build
                         continue;
                     }
 
-                    if (write.GroupedSlots.Contains(slot))
+                    if (write.GroupedSlots.Contains(slot) && !write.TupleFirstSlots.Contains(slot))
                     {
                         throw new InvalidOperationException(
                             "A material slot curve targets a slot of a" +
@@ -1208,128 +1231,246 @@ namespace Alrauna.Amuse.Editor.Build
         // --- materials and records -----------------------------------------
 
         /// <summary>
-        /// One generated material per kept generated group. The shader
-        /// comes from the store, so groups of one row and layout share
-        /// it. The material starts as a copy of the material of the ID 0
-        /// use whose array textures are cleared, because a 2D texture on
-        /// an array property makes Unity log a dimension error on every
-        /// later array assignment. It takes the shader, keeps the source
-        /// render queue, and binds the group's pages and arrays. The
-        /// table holds each ID's captured values in ID order, and a group
-        /// whose IDs differ only in textures has no table. It throws when
-        /// the copy loses a keyword, because the header proved that every
+        /// One generated material per kept generated group, and one per
+        /// tuple of a generated swap group. The shader comes from the
+        /// store, so groups of one row and layout share it, and every
+        /// tuple material of a group draws on it. A material starts as
+        /// a copy of the material of the ID 0 use (in its tuple) whose
+        /// array textures are cleared, because a 2D texture on an array
+        /// property makes Unity log a dimension error on every later
+        /// array assignment. It takes the shader, keeps the source
+        /// render queue, and binds the group's pages and arrays. Its
+        /// table holds each ID's captured values in ID order, from the
+        /// swap target evidence of its tuple, and a group whose IDs
+        /// differ only in textures has no table. It throws when the
+        /// copy loses a keyword, because the header proved that every
         /// ID draws with those keywords.
+        /// <paramref name="tupleMaterials"/> holds the material of each
+        /// tuple of every kept swap group: the generated ones, or the
+        /// existing material of the first use in each tuple of a
+        /// canonical swap group. Spec sections 6.5 and 6.9.
         /// </summary>
         private static Dictionary<MergeGroupPlan, Material> BuildGeneratedMaterials(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
             IReadOnlyList<MergeGroupPlan> groups,
             Dictionary<MergeGroupPlan, GroupTextures> textures,
-            BuildContext context)
+            BuildContext context,
+            out Dictionary<MergeGroupPlan, Dictionary<int, Material>> tupleMaterials)
         {
             var generated = new Dictionary<MergeGroupPlan, Material>();
+            tupleMaterials = new Dictionary<MergeGroupPlan, Dictionary<int, Material>>();
             foreach (var group in groups)
             {
+                var tupleCount = group.Tuples?.TupleCount ?? 1;
                 if (group.Stage != MergeStage.Generated)
                 {
+                    if (group.Tuples != null)
+                    {
+                        var existing = new Dictionary<int, Material>();
+                        for (var tuple = 0; tuple < tupleCount; tuple++)
+                        {
+                            existing.Add(tuple, TupleSource(analysis, group, tuple));
+                        }
+
+                        tupleMaterials.Add(group, existing);
+                    }
+
                     continue;
                 }
 
-                var source = analysis.AdmittedOutcomes[group.UseIndices[0]].Material;
                 var shader = MergeShaderStore.Persist(
                     context,
                     LilToonMergeShaderGenerator.Generate(
                         group.ShaderRowName, group.Layout));
-                var cleared = new Material(source);
-                Material material;
-                try
+                textures.TryGetValue(group, out var built);
+                var byTuple = new Dictionary<int, Material>();
+                for (var tuple = 0; tuple < tupleCount; tuple++)
                 {
-                    foreach (var property in group.Layout.ArrayTextures)
-                    {
-                        cleared.SetTexture(property, null);
-                    }
-
-                    material = new Material(cleared)
-                    {
-                        name = source.name + " (AMUSE merge)",
-                    };
-                }
-                finally
-                {
-                    UnityEngine.Object.DestroyImmediate(cleared);
+                    byTuple.Add(
+                        tuple,
+                        NewGeneratedMaterial(
+                            state, analysis, group, tuple, TupleSource(analysis, group, tuple), shader, built));
                 }
 
-                state.AmuseOwnedObjects.Add(material);
-                material.shader = shader;
-                material.renderQueue = source.renderQueue;
-                if (!SameKeywords(source, material))
+                generated.Add(group, byTuple[0]);
+                if (group.Tuples != null)
                 {
-                    throw new InvalidOperationException(
-                        "The generated material lost a keyword of its" +
-                        " source material.");
+                    tupleMaterials.Add(group, byTuple);
                 }
-
-                if (textures.TryGetValue(group, out var built))
-                {
-                    foreach (var (property, texture) in built.Bindings)
-                    {
-                        material.SetTexture(property, texture);
-                    }
-                }
-
-                if (group.Layout.Entries.Count > 0)
-                {
-                    var entries = new List<string>(group.Layout.Entries.Count);
-                    foreach (var entry in group.Layout.Entries)
-                    {
-                        entries.Add(entry.Property);
-                    }
-
-                    var table = MergeTableTexture.Build(
-                        shader, group.Layout, ValuesById(analysis, group, entries));
-                    state.AmuseOwnedObjects.Add(table);
-                    material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
-                }
-
-                if (group.Layout.PerIdAnimated.Count > 0)
-                {
-                    SetPerIdUniforms(
-                        material,
-                        group.Layout,
-                        ValuesById(analysis, group, group.Layout.PerIdAnimated));
-                }
-
-                generated.Add(group, material);
             }
 
             return generated;
         }
 
         /// <summary>
+        /// The material of the ID 0 use of the group in one tuple: the
+        /// captured slot material in tuple 0, otherwise the swap target.
+        /// It throws when a swap target is gone, because the plan read
+        /// it in this build.
+        /// </summary>
+        private static Material TupleSource(MergeAnalysisResult analysis, MergeGroupPlan group, int tuple)
+        {
+            if (tuple == 0)
+            {
+                return analysis.AdmittedOutcomes[group.UseIndices[0]].Material;
+            }
+
+            var id = group.Tuples.TupleMaterialIdsByUse[0][tuple];
+            if (!(EditorUtility.InstanceIDToObject(id) is Material target) || target == null)
+            {
+                throw new InvalidOperationException(
+                    "A swap target of a merge group is gone between the capture and the write.");
+            }
+
+            return target;
+        }
+
+        private static Material NewGeneratedMaterial(
+            AmusePlatformFinishState state,
+            MergeAnalysisResult analysis,
+            MergeGroupPlan group,
+            int tuple,
+            Material source,
+            Shader shader,
+            GroupTextures built)
+        {
+            var cleared = new Material(source);
+            Material material;
+            try
+            {
+                foreach (var property in group.Layout.ArrayTextures)
+                {
+                    cleared.SetTexture(property, null);
+                }
+
+                material = new Material(cleared)
+                {
+                    name = source.name + " (AMUSE merge)",
+                };
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(cleared);
+            }
+
+            state.AmuseOwnedObjects.Add(material);
+            material.shader = shader;
+            material.renderQueue = source.renderQueue;
+            if (!SameKeywords(source, material))
+            {
+                throw new InvalidOperationException(
+                    "The generated material lost a keyword of its" +
+                    " source material.");
+            }
+
+            if (built != null)
+            {
+                foreach (var (property, texture) in built.Bindings)
+                {
+                    material.SetTexture(property, texture);
+                }
+            }
+
+            if (group.Layout.Entries.Count > 0)
+            {
+                var entries = new List<string>(group.Layout.Entries.Count);
+                foreach (var entry in group.Layout.Entries)
+                {
+                    entries.Add(entry.Property);
+                }
+
+                var table = MergeTableTexture.Build(
+                    shader, group.Layout, ValuesById(analysis, group, entries, tuple));
+                state.AmuseOwnedObjects.Add(table);
+                material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
+            }
+
+            if (group.Layout.PerIdAnimated.Count > 0)
+            {
+                SetPerIdUniforms(
+                    material,
+                    group.Layout,
+                    ValuesById(analysis, group, group.Layout.PerIdAnimated, tuple));
+            }
+
+            return material;
+        }
+
+        /// <summary>
         /// The captured value of each property for each ID of the
-        /// group, in ID order.
+        /// group, in ID order, in one tuple of a swap group (tuple 0
+        /// otherwise).
         /// </summary>
         private static IReadOnlyDictionary<string, MergeValue>[] ValuesById(
             MergeAnalysisResult analysis,
             MergeGroupPlan group,
-            IReadOnlyList<string> properties)
+            IReadOnlyList<string> properties,
+            int tuple)
         {
             var valuesById =
                 new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
-            foreach (var index in group.UseIndices)
+            for (var position = 0; position < group.UseIndices.Count; position++)
             {
+                var index = group.UseIndices[position];
+                var use = group.Tuples == null
+                    ? analysis.Uses[index]
+                    : SwapTupleGroups.EvidenceOf(analysis.Uses[index], group.Tuples, position, tuple);
+                if (use == null)
+                {
+                    throw new InvalidOperationException(
+                        "A merge group holds a swap target without evidence.");
+                }
+
                 var values = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
                 foreach (var property in properties)
                 {
-                    values.Add(
-                        property,
-                        MergeGroupPlanner.EntryValueOf(analysis.Uses[index], property));
+                    values.Add(property, MergeGroupPlanner.EntryValueOf(use, property));
                 }
 
                 valuesById[group.IdOfUse[index]] = values;
             }
 
             return valuesById;
+        }
+
+        /// <summary>
+        /// Rewrites the swap curves of every kept swap group so that its
+        /// merged slot swaps between its tuple materials (spec section
+        /// 6.9). The one curve goes on the group's old first slot, and
+        /// the slot remap that follows moves it to the new index with
+        /// every other slot curve, so no moved curve lands on it.
+        /// </summary>
+        private static void RewriteTupleCurves(
+            MergeAnalysisResult analysis,
+            List<RendererWrite> writes,
+            Dictionary<MergeGroupPlan, Dictionary<int, Material>> tupleMaterials)
+        {
+            foreach (var write in writes)
+            {
+                foreach (var group in write.Groups)
+                {
+                    if (group.Tuples == null)
+                    {
+                        continue;
+                    }
+
+                    var oldSlots = new List<int>(group.UseIndices.Count);
+                    foreach (var index in group.UseIndices)
+                    {
+                        oldSlots.Add(analysis.Uses[index].SlotIndex);
+                    }
+
+                    MergeCurveRewrite.RewriteTupleSwaps(
+                        analysis.Graph,
+                        analysis.Uses[group.UseIndices[0]].RendererPath,
+                        write.Renderer.GetType(),
+                        oldSlots[0],
+                        oldSlots,
+                        group.Tuples.TupleMaterialIdsByUse,
+                        tupleMaterials[group]);
+                }
+            }
         }
 
         /// <summary>

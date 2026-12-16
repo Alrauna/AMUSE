@@ -597,8 +597,41 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(AssertCaptured(outcomes[1]).Swapped, Is.False);
             Assert.That(
                 AssertCaptured(outcomes[1]).SwappedSlots, Is.EqualTo(new[] { 0 }),
-                "every use of the renderer names the swapped slot, so stage" +
-                " 2 can refuse the unseen swap targets");
+                "every use of the renderer names the swapped slot");
+        }
+
+        // --- Falsifier 15: a capture that keeps the swap keys but not the swap targets, or that admits a renderer whose slot swaps to a material the merge model does not admit. That material may read UV0.zw. ---
+        [Test]
+        public void ASwappedSlotCapturesItsKeysAndTheEvidenceOfEachAdmittedTarget()
+        {
+            var root = NewRoot();
+            AddSkinnedRenderer(root, "Body", NewOpaque(), NewOpaque(), NewOpaque());
+            var target = NewOpaque(Color.green);
+            var unadmitted = Track(new Material(Shader.Find("Standard")));
+            var swap = NewClip("Swap");
+            AnimateSwap(swap, "Body", 0, target);
+            var other = NewClip("Other");
+            AnimateSwap(other, "Body", 2, unadmitted);
+
+            var outcomes = CaptureUses(root, GraphOf(root, swap, other));
+
+            var use = AssertCaptured(outcomes[0]);
+            Assert.That(
+                use.SwapKeys,
+                Is.EqualTo(new[] { ("Swap", 0f, target.GetInstanceID()) }));
+            Assert.That(use.SwapTargets.Keys, Is.EqualTo(new[] { target.GetInstanceID() }));
+            var evidence = use.SwapTargets[target.GetInstanceID()];
+            Assert.That(evidence.SlotIndex, Is.EqualTo(0));
+            Assert.That(
+                evidence.TableValues["_Color"],
+                Is.EqualTo(MergeValue.Vector(Color.green)),
+                "the target evidence holds the target's own values");
+            Assert.That(use.MaterialInstanceId, Is.Not.EqualTo(target.GetInstanceID()));
+            Assert.That(AssertCaptured(outcomes[1]).SwapKeys, Is.Empty);
+            Assert.That(AssertCaptured(outcomes[2]).SwapTargets, Is.Empty);
+            Assert.That(
+                AssertCaptured(outcomes[1]).UnadmittedSlots, Is.EqualTo(new[] { 2 }),
+                "a slot that swaps to a material the model does not admit counts as unadmitted");
         }
 
         // --- Falsifier 12: a capture that names only the captured slots, so the planner writes an ID on a renderer whose other material may read UV0.zw. ---

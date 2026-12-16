@@ -680,17 +680,20 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(DetailOf(plan, 0), Does.Contain("Slot 2"));
         }
 
-        // --- Falsifier 13: a planner that writes the ID on a renderer whose swap targets it never saw. Live-equal slots still collapse. ---
+        // --- Falsifier 13: a planner that writes the ID on a renderer whose slot an animation swaps to a material the merge model does not admit. Live-equal slots still collapse. ---
         [Test]
-        public void ASwappedSlotRefusesStageTwoButLiveEqualSlotsStillCollapse()
+        public void ASlotSwappedToAnUnadmittedMaterialRefusesStageTwoButLiveEqualSlotsStillCollapse()
         {
             var swaps = new[] { 3 };
             var list = new UseList()
-                .Add(0, 0, "red", values: Color(1f, 0f, 0f), swappedSlots: swaps)
-                .Add(0, 1, "red", values: Color(1f, 0f, 0f), swappedSlots: swaps)
-                .Add(0, 2, "blue", values: Color(0f, 0f, 1f), swappedSlots: swaps)
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), swappedSlots: swaps,
+                    unadmittedSlots: swaps)
+                .Add(0, 1, "red", values: Color(1f, 0f, 0f), swappedSlots: swaps,
+                    unadmittedSlots: swaps)
+                .Add(0, 2, "blue", values: Color(0f, 0f, 1f), swappedSlots: swaps,
+                    unadmittedSlots: swaps)
                 .Add(0, 3, "red", values: Color(1f, 0f, 0f), swapped: true,
-                    swappedSlots: swaps);
+                    swappedSlots: swaps, unadmittedSlots: swaps);
 
             var plan = Plan(list, AllowDrawOrder);
 
@@ -700,8 +703,28 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(
                 RefusalOf(plan, 2),
                 Is.EqualTo(MergeUseRefusal.IdChannelReadByMaterial));
-            Assert.That(DetailOf(plan, 2), Does.Contain("swap targets"));
+            Assert.That(DetailOf(plan, 2), Does.Contain("Slot 3"));
             Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.None));
+        }
+
+        // --- Falsifier 44: a planner that still refuses the ID channel for every swap once the capture names each swap target. A swap to an admitted material reads no UV0.zw. ---
+        [Test]
+        public void ASlotSwappedToAdmittedMaterialsLeavesTheIdChannelFree()
+        {
+            var swaps = new[] { 3 };
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), swappedSlots: swaps)
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), swappedSlots: swaps)
+                .Add(0, 2, "green", values: Color(0f, 1f, 0f), swappedSlots: swaps)
+                .Add(0, 3, "red", values: Color(1f, 0f, 0f), swapped: true,
+                    swappedSlots: swaps);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            var group = plan.Groups.Single();
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 0, 1, 2 }));
+            Assert.That(plan.Refusals, Is.Empty);
         }
 
         /// <summary>

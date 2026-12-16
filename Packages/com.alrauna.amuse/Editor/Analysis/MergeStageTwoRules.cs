@@ -89,12 +89,18 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>
         /// The stage 2 rules on uses with one header, on one renderer or
         /// on the renderers of a shared group, in order: the ID channel
-        /// of every member renderer (swaps, unadmitted materials, UV0),
-        /// the texture routes, the values outside the table, then each
-        /// differing property: fallback visibility, animation, property
-        /// blocks and the table route. Spec sections 6.4 to 6.6 and 6.8.
+        /// of every member renderer (unadmitted materials, swap targets
+        /// included, and UV0), the texture routes, the values outside
+        /// the table, then each differing property: fallback
+        /// visibility, animation, property blocks and the table route.
+        /// Uses that differ in no captured value refuse, because their
+        /// live keys differ in something the model does not capture,
+        /// unless <paramref name="liveEqual"/> states that they are
+        /// live-equal, as one tuple of a generated swap group may be.
+        /// Spec sections 6.4 to 6.6, 6.8 and 6.9.
         /// </summary>
-        internal static Stage2Verdict Stage2(MergeGroupPlanner.Context context, List<int> members)
+        internal static Stage2Verdict Stage2(
+            MergeGroupPlanner.Context context, List<int> members, bool liveEqual = false)
         {
             var uses = context.Uses;
             var first = uses[members[0]];
@@ -179,7 +185,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             differing.Sort(StringComparer.Ordinal);
-            if (differing.Count == 0 && verdict.Routes.Count == 0)
+            if (differing.Count == 0 && verdict.Routes.Count == 0 && !liveEqual)
             {
                 return Stage2Verdict.Refused(
                     MergeUseRefusal.NoMergeModel,
@@ -296,30 +302,23 @@ namespace Alrauna.Amuse.Editor.Analysis
 
         /// <summary>
         /// Null when the renderer of <paramref name="use"/> may carry the
-        /// material ID, otherwise the refusal: a swap whose targets are
-        /// not captured, a material the merge model does not admit, or a
-        /// UV0 that is missing or already wider than two components.
-        /// The detail names the renderer when the group spans several.
+        /// material ID, otherwise the refusal: a material the merge model
+        /// does not admit, in a slot or as a swap target, or a UV0 that
+        /// is missing or already wider than two components. The capture
+        /// names every swap target, so a swap to an admitted material
+        /// reads no UV0.zw. The detail names the renderer when the group
+        /// spans several.
         /// </summary>
         private static Stage2Verdict IdChannelOfRenderer(CapturedMergeUse use, bool spansRenderers)
         {
             var where = spansRenderers ? " of renderer '" + use.RendererPath + "'" : string.Empty;
-            if (use.SwappedSlots.Count > 0)
-            {
-                return Stage2Verdict.Refused(
-                    MergeUseRefusal.IdChannelReadByMaterial,
-                    "Slot " + MergeGroupPlanner.Text(use.SwappedSlots[0]) + where +
-                    " has an animated material swap. Its swap targets are not" +
-                    " captured, so they could read UV0.zw.");
-            }
-
             if (use.UnadmittedSlots.Count > 0)
             {
                 return Stage2Verdict.Refused(
                     MergeUseRefusal.IdChannelReadByMaterial,
                     "Slot " + MergeGroupPlanner.Text(use.UnadmittedSlots[0]) + where +
-                    " has a material that the merge model does not admit. It could" +
-                    " read UV0.zw.");
+                    " has or swaps to a material that the merge model does not admit." +
+                    " It could read UV0.zw.");
             }
 
             var mesh = spansRenderers ? "The mesh of renderer '" + use.RendererPath + "'" : "The mesh";

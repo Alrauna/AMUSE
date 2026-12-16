@@ -955,7 +955,7 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.mergeUse.AnimatedPropertyNotAdmitted:short"] =
                 "an animation changes a value that AMUSE cannot merge",
             ["amuse.mergeUse.SwapGroupNotClosed:short"] =
-                "an animation swaps in a material outside the group",
+                "a clip swaps some of these slots but not the others",
             ["amuse.mergeUse.TableLimit:short"] =
                 "the group has too many materials or too many values",
             ["amuse.mergeUse.ExtraMemoryBudget:short"] =

@@ -87,6 +87,13 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// header fact. A use alone on its renderer is not a refusal.
     /// </para>
     /// <para>
+    /// Swapped uses join no run. Uses that the same clips swap at the
+    /// same key times form a swap group instead
+    /// (<see cref="SwapTupleGroups"/>, spec section 6.9, tuple route):
+    /// each run of it that draw order allows merges into one slot that
+    /// swaps between one material per tuple.
+    /// </para>
+    /// <para>
     /// Shared groups are planned first, and only under the pending
     /// Standard d4rk presence, which predicts d4rk's merge groups:
     /// </para>
@@ -147,11 +154,42 @@ namespace Alrauna.Amuse.Editor.Analysis
                 IReadOnlyList<CapturedAtlasUse> atlasUses,
                 MergePlanSettings settings,
                 MergeD4rkSharing d4rk = null)
+                : this(
+                    uses,
+                    atlasUses,
+                    settings,
+                    d4rk,
+                    new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
+                        StringComparer.Ordinal),
+                    new Dictionary<(string Row, string Property), bool>())
+            {
+            }
+
+            private Context(
+                IReadOnlyList<CapturedMergeUse> uses,
+                IReadOnlyList<CapturedAtlasUse> atlasUses,
+                MergePlanSettings settings,
+                MergeD4rkSharing d4rk,
+                Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
+                Dictionary<(string Row, string Property), bool> arraySupport)
             {
                 Uses = uses;
                 AtlasUses = atlasUses;
                 Settings = settings;
                 D4rk = d4rk ?? MergeD4rkSharing.None;
+                UniformFacts = uniformFacts;
+                ArraySupport = arraySupport;
+            }
+
+            /// <summary>
+            /// The same plan with other evidence per use, such as the
+            /// swap targets of one tuple. It shares the caches, because
+            /// they depend on the rows only.
+            /// </summary>
+            internal Context WithUses(
+                IReadOnlyList<CapturedMergeUse> uses, IReadOnlyList<CapturedAtlasUse> atlasUses)
+            {
+                return new Context(uses, atlasUses, Settings, D4rk, UniformFacts, ArraySupport);
             }
 
             internal IReadOnlyList<CapturedMergeUse> Uses { get; }
@@ -166,17 +204,14 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             /// <summary>The attested uniform facts of each row, read once per plan.</summary>
             internal readonly Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>
-                UniformFacts =
-                    new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
-                        StringComparer.Ordinal);
+                UniformFacts;
 
             /// <summary>
             /// Whether each row and texture can become an array, read
             /// once per plan, because every answer reads and attests the
             /// sources again.
             /// </summary>
-            internal readonly Dictionary<(string Row, string Property), bool> ArraySupport =
-                new Dictionary<(string Row, string Property), bool>();
+            internal readonly Dictionary<(string Row, string Property), bool> ArraySupport;
         }
 
         /// <summary>
@@ -205,6 +240,9 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             /// <summary>The shared group this candidate is a part of, or null.</summary>
             internal SharedGroup Shared { get; set; }
+
+            /// <summary>The tuples of a swap group, or null.</summary>
+            internal SwapTupleGroup Tuples { get; set; }
 
             /// <summary>
             /// The position of the first member in the members of its
@@ -345,6 +383,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                     uses[left].SubmeshIndex.CompareTo(uses[right].SubmeshIndex));
             }
 
+            var tupleGroups = SwapTupleGroups.Plan(uses);
+
             var cross = new Dictionary<int, (MergeUseRefusal, string)>();
             var shared = PlanSharedGroups(context, rendererOf, cross);
             var partsOf = new Dictionary<int, List<Candidate>>();
@@ -370,7 +410,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 partsOf.TryGetValue(uses[rendererUses[0]].RendererIndex, out var parts);
                 groupsOfRenderer.Add(GroupsOf(
-                    context, rendererUses, refusals, parts, taken, cross));
+                    context, rendererUses, refusals, parts, taken, cross, tupleGroups));
             }
 
             var refusedRenderers = RefuseDifferingSharedMeshes(
@@ -426,7 +466,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                             : MergeGroupMode.SharedForD4rk,
                         widens ? widening : 0,
                         widens && !wideningCharged,
-                        candidate.Shared?.Dependencies));
+                        candidate.Shared?.Dependencies,
+                        candidate.Tuples));
                     wideningCharged |= widens;
                 }
             }
@@ -485,7 +526,7 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// renderer d4rk might merge cannot take a widened UV0. Spec
         /// sections 6.2 and 6.8.
         /// </summary>
-        private static (MergeUseRefusal Refusal, string Detail)? IdChannelRefusal(
+        internal static (MergeUseRefusal Refusal, string Detail)? IdChannelRefusal(
             Context context, List<int> members)
         {
             var d4rk = context.D4rk;
@@ -562,7 +603,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals,
             List<Candidate> sharedParts,
             HashSet<int> taken,
-            Dictionary<int, (MergeUseRefusal, string)> cross)
+            Dictionary<int, (MergeUseRefusal, string)> cross,
+            IReadOnlyList<SwapTupleGroup> tupleGroups)
         {
             var uses = context.Uses;
             var settings = context.Settings;
@@ -633,6 +675,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
+            PlanSwapGroups(context, rendererUses, useOfSubmesh, blockSlots, tupleGroups, plan);
+
             RefuseGroupsThatMoveASlotBlock(uses, plan, blockSlots);
             if (sharedParts != null && plan.Groups.Count < sharedParts.Count)
             {
@@ -702,6 +746,70 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             return true;
+        }
+
+        /// <summary>
+        /// Plans the swap groups of one renderer (spec section 6.9,
+        /// tuple route). A group that a clip swaps only in part refuses
+        /// every use. Otherwise each run that draw order allows, among
+        /// the uses without their own property block, becomes one
+        /// group, or refuses every use of the run with the cause from
+        /// <see cref="SwapTupleGroups.PlanRun"/>.
+        /// </summary>
+        private static void PlanSwapGroups(
+            Context context,
+            List<int> rendererUses,
+            Dictionary<int, int> useOfSubmesh,
+            IReadOnlyList<int> blockSlots,
+            IReadOnlyList<SwapTupleGroup> tupleGroups,
+            RendererPlan plan)
+        {
+            var uses = context.Uses;
+            foreach (var group in tupleGroups)
+            {
+                if (uses[group.UseIndices[0]].RendererIndex != uses[rendererUses[0]].RendererIndex)
+                {
+                    continue;
+                }
+
+                if (group.Refusal != MergeUseRefusal.None)
+                {
+                    foreach (var index in group.UseIndices)
+                    {
+                        plan.Stage2[index] = (group.Refusal, group.Detail);
+                    }
+
+                    continue;
+                }
+
+                var members = WithoutSlotBlocks(
+                    uses, new List<int>(group.UseIndices), blockSlots, plan.Ordinary);
+                if (members.Count < 2)
+                {
+                    continue;
+                }
+
+                foreach (var run in RunsOf(
+                    uses, useOfSubmesh, members, context.Settings, plan.Ordinary))
+                {
+                    var (candidate, refusal, detail) = SwapTupleGroups.PlanRun(context, group, run);
+                    if (candidate != null)
+                    {
+                        plan.Groups.Add(candidate);
+                        continue;
+                    }
+
+                    if (refusal == MergeUseRefusal.None)
+                    {
+                        continue;
+                    }
+
+                    foreach (var index in run)
+                    {
+                        plan.Stage2[index] = (refusal, detail);
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -1934,9 +2042,10 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>
         /// The plan of one group from its parts. A within-renderer group
         /// has one part. Its own bytes are the bytes of its parts and of
-        /// its pages and arrays. It needs the clone of each mesh a
-        /// generated part writes, and the UV0 widening of the renderers
-        /// d4rk might merge when <paramref name="widening"/> is not 0.
+        /// its pages, arrays and tuple tables. It needs the clone of
+        /// each mesh a generated part writes, and the UV0 widening of
+        /// the renderers d4rk might merge when
+        /// <paramref name="widening"/> is not 0.
         /// </summary>
         private static MergeGroupPlan PlanOf(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1947,7 +2056,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             MergeGroupMode mode,
             long widening,
             bool chargesWidening,
-            List<(int Use, int Head)> dependencies)
+            List<(int Use, int Head)> dependencies,
+            SwapTupleGroup tuples)
         {
             var idOfUse = new Dictionary<int, int>();
             var firstCaptureOrder = int.MaxValue;
@@ -2009,7 +2119,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 charged,
                 meshParts,
                 firstCaptureOrder,
-                dependencies);
+                dependencies,
+                tuples);
         }
 
         /// <summary>

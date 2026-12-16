@@ -78,7 +78,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>An animation drives a property that the merge model does not admit.</summary>
         AnimatedPropertyNotAdmitted,
 
-        /// <summary>An animation swaps the material to one outside the group.</summary>
+        /// <summary>A clip swaps only some slots of a swap group.</summary>
         SwapGroupNotClosed,
 
         /// <summary>The group exceeds the ID count or the table size limit.</summary>
