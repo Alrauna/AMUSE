@@ -527,8 +527,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 group.Layout.Entries.Select(entry => (entry.Property, entry.Kind)),
                 Is.EqualTo(new[] { ("_Color", MergeValueKind.Vector) }));
             Assert.That(
-                group.AddedBytes, Is.EqualTo(6 * 8),
-                "UV0 grows by two floats on each of the 6 vertices");
+                group.AddedBytes, Is.EqualTo(2 * 16 + 6 * 8),
+                "the table holds one color per ID, and UV0 grows by two" +
+                " floats on each of the 6 vertices");
             Assert.That(plan.Refusals, Is.Empty);
         }
 
@@ -552,7 +553,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var wideVertex = VertexBytes - Uv0Bytes + 16;
             Assert.That(
                 plan.Groups.Single().AddedBytes,
-                Is.EqualTo(4 * 8 + 2 * wideVertex));
+                Is.EqualTo(2 * 16 + 4 * 8 + 2 * wideVertex));
         }
 
         /// <summary>
@@ -574,7 +575,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(plan.Groups, Has.Count.EqualTo(2));
             Assert.That(
                 plan.Groups.Select(group => group.AddedBytes),
-                Is.EqualTo(new[] { 4L * 8, 0L }));
+                Is.EqualTo(new[] { 2L * 16 + 4 * 8, 2L * 16 }),
+                "each group holds its own table");
         }
 
         // --- Falsifier 11: a planner that lets two renderers share one clone although one writes IDs and the other does not. ---
@@ -707,7 +709,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.None));
         }
 
-        // --- Falsifier 44: a planner that still refuses the ID channel for every swap once the capture names each swap target. A swap to an admitted material reads no UV0.zw. ---
+        // --- Falsifier 50: a planner that still refuses the ID channel for every swap once the capture names each swap target. A swap to an admitted material reads no UV0.zw. ---
         [Test]
         public void ASlotSwappedToAdmittedMaterialsLeavesTheIdChannelFree()
         {
@@ -789,6 +791,71 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(
                 plan.Refusals.Select(refusal => (refusal.UseIndex, refusal.Refusal)),
                 Is.EqualTo(new[] { (32, MergeUseRefusal.TableLimit) }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 51: a byte count that leaves out the table
+        /// texture of a generated group. The table holds 16 bytes per
+        /// entry and ID, and the budget refuses the group one byte
+        /// below its own bytes plus its clone. ---
+        /// </summary>
+        [Test]
+        public void AGeneratedGroupCountsItsTableTextureAndRefusesOneByteBelowIt()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f),
+                    vertices: new[] { 0, 1, 2 }, vertexCount: 6)
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f),
+                    vertices: new[] { 3, 4, 5 }, vertexCount: 6);
+
+            var group = Plan(list, Strict).Groups.Single();
+
+            Assert.That(group.Layout.TableBytes, Is.EqualTo(1 * 2 * 16));
+            Assert.That(group.TextureBytes, Is.EqualTo(group.Layout.TableBytes));
+            Assert.That(group.OwnBytes, Is.EqualTo(group.Layout.TableBytes),
+                "the IDs share no vertex, so nothing splits");
+            Assert.That(group.AddedBytes, Is.EqualTo(32 + 6 * 8));
+            Assert.That(MergeBudget.Admit(new[] { group }, group.AddedBytes),
+                Is.EqualTo(new[] { true }));
+            Assert.That(MergeBudget.Admit(new[] { group }, group.AddedBytes - 1),
+                Is.EqualTo(new[] { false }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 52: a table counted once per split run, or once
+        /// per part of a shared group. Each piece of a run past the ID
+        /// limit has its own table. A shared group has one table for
+        /// the IDs of all its renderers. ---
+        /// </summary>
+        [Test]
+        public void EachSplitPieceCountsItsOwnTableAndASharedGroupCountsOne()
+        {
+            var list = new UseList();
+            for (var slot = 0; slot < 34; slot++)
+            {
+                list.Add(0, slot, "color " + slot, values: Color(slot / 34f, 0f, 0f));
+            }
+
+            var pieces = Plan(list, Strict).Groups;
+
+            Assert.That(pieces.Select(group => group.Layout.IdCount),
+                Is.EqualTo(new[] { 32, 2 }));
+            Assert.That(pieces.Select(group => group.TextureBytes),
+                Is.EqualTo(new[] { 32L * 16, 2L * 16 }));
+            Assert.That(pieces.Select(group => group.OwnBytes),
+                Is.EqualTo(new[] { 32L * 16, 2L * 16 }));
+
+            var shared = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f));
+            var d4rk = Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1));
+
+            var group = Plan(shared, Strict, d4rk).Groups.Single();
+
+            Assume.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk),
+                "fixture precondition: the two renderers share one group");
+            Assert.That(group.TextureBytes, Is.EqualTo(2 * 16));
+            Assert.That(group.OwnBytes, Is.EqualTo(2 * 16));
         }
 
         // --- Falsifier 15: a planner that writes the ID over data the mesh already holds in UV0.zw. Live-equal slots still collapse. ---
@@ -1155,7 +1222,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var wideVertex = VertexBytes - Uv0Bytes + 16 + 41 + 80;
             Assert.That(
                 plan.Groups.Single().AddedBytes,
-                Is.EqualTo(4 * 8 + 2 * wideVertex));
+                Is.EqualTo(2 * 16 + 4 * 8 + 2 * wideVertex));
         }
 
         /// <summary>
@@ -1625,7 +1692,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
             Assert.That(plan.Groups[0].ChargedCosts, Is.EqualTo(new[] { MergeD4rkSharing.WideningCostKey }));
             Assert.That(plan.Groups[1].ChargedCosts, Is.Empty);
-            Assert.That(plan.Groups.Sum(group => group.AddedBytes), Is.EqualTo(widening));
+            Assert.That(
+                plan.Groups.Sum(group => group.AddedBytes),
+                Is.EqualTo(widening + plan.Groups.Sum(group => group.Layout.TableBytes)));
         }
 
         // --- Falsifier 41: per-ID animated uniforms in a shared group while another renderer of the predicted d4rk group holds none of its uses. The write copies the curves of the per-ID uniforms onto every renderer d4rk merges, and AMUSE never compared the curves of that renderer. Renderer 2 holds a use of another class, so a check for any use of the renderer would miss it. ---
@@ -2062,7 +2131,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 .Add(0, 1, "blue", values: Color(0f, 0f, 1f), vertices: new[] { 2, 3, 4 },
                     vertexCount: vertexCount, indexCount: 6, indexBytes: 4);
 
-            var widened = (long)vertexCount * 8 + (VertexBytes - Uv0Bytes + 16);
+            // The table holds one color per ID.
+            var widened = 2 * 16 + (long)vertexCount * 8 + (VertexBytes - Uv0Bytes + 16);
             Assert.That(
                 Plan(list, Strict).Groups.Single().AddedBytes,
                 Is.EqualTo(widened + 6 * 2),

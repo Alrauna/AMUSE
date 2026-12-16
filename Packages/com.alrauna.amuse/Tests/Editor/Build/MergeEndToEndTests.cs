@@ -980,10 +980,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(built.subMeshCount, Is.EqualTo(1));
                 Assert.That(built.vertexCount, Is.EqualTo(6),
                     "the two diagonal vertices split");
+                var table = (Texture2D)merged.GetTexture(
+                    LilToonMergeShaderGenerator.TableProperty);
+                Assert.That(table.isReadable, Is.False);
                 Assert.That(
                     state.MergeAddedBytes,
-                    Is.EqualTo(VertexBufferBytes(built) - VertexBufferBytes(sourceMesh)),
-                    "the counted bytes are the bytes the clone added");
+                    Is.EqualTo(VertexBufferBytes(built) - VertexBufferBytes(sourceMesh) +
+                               table.width * table.height * 16L),
+                    "the counted bytes are the bytes the clone and the table added");
                 Assert.That(group.AddedBytes, Is.EqualTo(state.MergeAddedBytes));
 
                 Assert.That(
@@ -3577,6 +3581,112 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     state.AmuseOwnedObjects.OfType<Material>(),
                     Is.EquivalentTo(tuples),
                     "three tuples make three materials, and equal tuples of two clips make one");
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(meshBefore));
+                Assert.That(materials.Select(MaterialDigest), Is.EqualTo(materialsBefore));
+                Assert.That(sources.Select(SwapClipDigest), Is.EqualTo(clipsBefore));
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+                if (controller != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(controller);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Catches: a canonical tuple route that still makes a material
+        /// of its own, or one that edits a source clip, material or
+        /// mesh. Each tuple's slots are live-equal, so the merged slot
+        /// draws one source material of the tuple, no AMUSE-owned
+        /// material exists, and every sample of the clip renders as
+        /// before.
+        /// </summary>
+        [Test]
+        public void ACanonicalSwapGroupDrawsOneSourceMaterialPerTupleAndChangesNoSource()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge canonical swap", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            AnimatorController controller = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon("canonical red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var redTwin = NewHiddenFallbackLilToon("canonical red twin", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var green = NewHiddenFallbackLilToon("canonical green", new Color(0.2f, 0.75f, 0.3f, 1f));
+                var greenTwin = NewHiddenFallbackLilToon("canonical green twin", new Color(0.2f, 0.75f, 0.3f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, redTwin);
+                var swap = Track(NewTupleClip("canonical swap", (0f, green, greenTwin), (1f, red, redTwin)));
+                var sources = new[] { swap };
+                controller = AlphaSeparationTestLifecycle.NewController(
+                    root, "AMUSE merge canonical swap graph", sources);
+                var times = new[] { 0f, 1f };
+
+                var defaultsBefore = AtlasEndToEndTests.RenderQuad(renderer);
+                var before = new List<Color32[]>();
+                foreach (var time in times)
+                {
+                    swap.SampleAnimation(root, time);
+                    before.Add(AtlasEndToEndTests.RenderQuad(renderer));
+                    renderer.sharedMaterials = new[] { red, redTwin };
+                }
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(defaultsBefore, before[0]),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the swap tuple renders far from the defaults");
+                var materials = new[] { red, redTwin, green, greenTwin };
+                var materialsBefore = materials.Select(MaterialDigest).ToArray();
+                var meshBefore = MeshDigest(sourceMesh);
+                var clipsBefore = sources.Select(SwapClipDigest).ToArray();
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Canonical));
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                var defaults = renderer.sharedMaterials[0];
+                Assert.That(new[] { red, redTwin }, Has.Member(defaults));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        defaultsBefore, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the defaults render as before");
+
+                var committed = AlphaSeparationTestLifecycle.CommittedClips(root).Single();
+                Assert.That(sources, Has.No.Member(committed), "the build animates a copy");
+                Assert.That(
+                    AnimationUtility.GetObjectReferenceCurveBindings(committed)
+                        .Select(binding => binding.path + "/" + binding.propertyName),
+                    Is.EqualTo(new[] { "body/m_Materials.Array.data[0]" }),
+                    "one curve swaps the merged slot, and none stays on an old slot");
+
+                var shown = new List<Material>();
+                for (var sample = 0; sample < times.Length; sample++)
+                {
+                    committed.SampleAnimation(root, times[sample]);
+                    Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                    shown.Add(renderer.sharedMaterials[0]);
+                    Assert.That(
+                        AtlasEndToEndTests.LargestChannelDifference(
+                            before[sample], AtlasEndToEndTests.RenderQuad(renderer)),
+                        Is.LessThanOrEqualTo(1),
+                        "sample " + sample + " renders as before");
+                    renderer.sharedMaterials = new[] { defaults };
+                }
+
+                Assert.That(new[] { green, greenTwin }, Has.Member(shown[0]),
+                    "the swap tuple draws one of its own source materials");
+                Assert.That(shown[1], Is.SameAs(defaults), "a key back to the defaults selects tuple 0");
+                Assert.That(state.AmuseOwnedObjects.OfType<Material>(), Is.Empty,
+                    "a canonical group makes no material");
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(meshBefore));
                 Assert.That(materials.Select(MaterialDigest), Is.EqualTo(materialsBefore));
                 Assert.That(sources.Select(SwapClipDigest), Is.EqualTo(clipsBefore));

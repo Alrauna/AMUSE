@@ -118,7 +118,10 @@ namespace Alrauna.Amuse.Editor.Build
             try
             {
                 table.SetPixelData(texels, 0);
-                table.Apply(false, false);
+                // No CPU copy stays, as on an atlas page. The GPU copy
+                // survives NDMF's asset save (measured on 6000.0.67f1),
+                // and the budget counts it once.
+                table.Apply(false, true);
 
                 // A generated texture starts with streaming off. The
                 // serialized flag is the only way on for a texture

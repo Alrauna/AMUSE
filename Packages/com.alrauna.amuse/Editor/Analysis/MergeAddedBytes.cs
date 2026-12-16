@@ -13,9 +13,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         private const int WideUv0Bytes = 16;
 
         /// <summary>
-        /// Counts the bytes each group adds. Every group starts with the
-        /// bytes of its pages and arrays. On the first renderer of each
-        /// mesh, each generated group then adds the vertices its split
+        /// Counts the vertex bytes each group adds. The planner adds the
+        /// textures of each group once. On the first renderer of each
+        /// mesh, each generated group adds the vertices its split
         /// copies: each copy carries the widened vertex streams, the
         /// bone weights and the blend shape deltas of the original, as
         /// upper bounds the capture states.
@@ -43,8 +43,7 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// the fixed cost that widens every renderer d4rk might merge,
         /// so the clone counts only the index growth. A part of a shared
         /// group counts the splits on its own renderer, with the IDs of
-        /// its group. Its group holds the pages and arrays once. Spec
-        /// sections 6.4 and 6.8.
+        /// its group. Spec sections 6.4 and 6.8.
         /// </para>
         /// </summary>
         internal static void CountAddedBytes(
@@ -54,16 +53,6 @@ namespace Alrauna.Amuse.Editor.Analysis
             HashSet<int> refusedRenderers,
             HashSet<int> widenedMeshes)
         {
-            for (var r = 0; r < renderers.Count; r++)
-            {
-                foreach (var group in groupsOfRenderer[r])
-                {
-                    group.OwnBytes = group.Shared == null
-                        ? group.Verdict?.TextureBytes ?? 0
-                        : 0;
-                }
-            }
-
             var counted = new HashSet<int>();
             for (var r = 0; r < renderers.Count; r++)
             {

@@ -164,6 +164,48 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// --- Falsifier 2: an array without a CPU copy that NDMF's asset
+        /// save writes empty. The array is saved, unloaded and loaded
+        /// from disk. The GPU then holds every level of every layer
+        /// exactly. ---
+        /// </summary>
+        [Test]
+        public void AnArrayWithoutACpuCopyHoldsEveryLayerAfterASaveAndAReload()
+        {
+            var first = ImportSource("array saved red", new Color32(230, 20, 20, 255), new Color32(20, 20, 230, 255));
+            var second = ImportSource("array saved green", new Color32(20, 210, 40, 255), new Color32(250, 250, 250, 255));
+            // The folder deletion owns the saved texture, so the scope never
+            // destroys an asset.
+            var array = MergeTextureArrayBuilder.Build(new[] { first, second }, 1);
+            Assume.That(array.isReadable, Is.False,
+                "fixture precondition: the builder keeps no CPU copy");
+            var path = TempFolder + "/MergeArray.asset";
+            AssetDatabase.CreateAsset(array, path);
+            AssetDatabase.SaveAssets();
+            // The positive control: a change after the save that only the
+            // object in memory holds.
+            array.anisoLevel = 5;
+            Resources.UnloadAsset(array);
+
+            var reloadedArray = AssetDatabase.LoadAssetAtPath<Texture2DArray>(path);
+
+            Assert.That(reloadedArray, Is.Not.Null);
+            Assume.That(reloadedArray.anisoLevel, Is.EqualTo(0),
+                "fixture precondition: the reload came from disk");
+            Assert.That(reloadedArray.isReadable, Is.False,
+                "the array keeps no CPU copy");
+            for (var level = 0; level < first.mipmapCount; level++)
+            {
+                Assert.That(ReadLayer(reloadedArray, 0, level),
+                    Is.EqualTo(first.GetPixelData<byte>(level).ToArray()),
+                    "layer 0, level " + level);
+                Assert.That(ReadLayer(reloadedArray, 1, level),
+                    Is.EqualTo(second.GetPixelData<byte>(level).ToArray()),
+                    "layer 1, level " + level);
+            }
+        }
+
+        /// <summary>
         /// Catches a builder that stretches or reinterprets layers of
         /// another size, mip count or sampler. The planner never sends
         /// such layers, so they are a programming error.

@@ -8,6 +8,7 @@ using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
@@ -18,17 +19,27 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// </summary>
     public sealed class MergeTableTextureTests
     {
-        private readonly TestTransientScope _scope = new TestTransientScope();
+        private const string TempFolder = "Assets/AmuseTests_MergeTableTexture";
+
+        private readonly TestTransientScope _scope =
+            new TestTransientScope(TempFolder);
 
         [TearDown]
         public void TearDown()
         {
             _scope.TearDown();
+            if (AssetDatabase.IsValidFolder(TempFolder))
+            {
+                AssetDatabase.DeleteAsset(TempFolder);
+                AssetDatabase.Refresh();
+            }
         }
 
         /// <summary>
         /// Catches: a lossy, filtered, wrapped or mipmapped table, which
-        /// would blend the values of neighboring IDs or entries.
+        /// would blend the values of neighboring IDs or entries, and a
+        /// table that keeps a readable CPU copy, which doubles its bytes
+        /// beyond what the budget counts.
         /// </summary>
         [Test]
         public void TheTableHoldsOneExactUnfilteredTexelPerEntryAndId()
@@ -55,6 +66,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(table.wrapModeU, Is.EqualTo(UnityEngine.TextureWrapMode.Clamp));
             Assert.That(table.wrapModeV, Is.EqualTo(UnityEngine.TextureWrapMode.Clamp));
             Assert.That(table.isDataSRGB, Is.False);
+            Assert.That(table.isReadable, Is.False,
+                "the table keeps no CPU copy, as an atlas page does");
             using (var serialized = new SerializedObject(table))
             {
                 Assert.That(
@@ -62,7 +75,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.True);
             }
 
-            var texels = table.GetPixelData<float>(0);
+            var texels = ReadTable(table);
             // Row 1 (ID 1), column 1 (_Color2nd), alpha.
             Assert.That(texels[(1 * 2 + 1) * 4 + 3], Is.EqualTo(-2.5f));
             // Row 1 (ID 1), column 0 (_AsUnlit), red.
@@ -107,7 +120,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             // Columns are sorted: _AsUnlit, _Color, _EmissionColor, _Metallic.
             var linear = Mathf.GammaToLinearSpace(0.5f);
-            var texels = table.GetPixelData<float>(0);
+            var texels = ReadTable(table);
             Assert.That(texels[0 * 4 + 0], Is.EqualTo(0.5f), "_AsUnlit");
             Assert.That(texels[1 * 4 + 0], Is.EqualTo(linear), "_Color red");
             Assert.That(texels[1 * 4 + 3], Is.EqualTo(0.5f), "_Color alpha");
@@ -175,7 +188,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var table = _scope.Track(
                 MergeTableTexture.Build(RowShader(), layout, values));
 
-            var texels = table.GetPixelData<float>(0);
+            var texels = ReadTable(table);
             Assert.That(
                 new[] { texels[0], texels[1], texels[2], texels[3] },
                 Is.EqualTo(new[] { 0.5f, 0.5f, 0.25f, 0.75f }));
@@ -200,6 +213,61 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Values(("_AmuseNoSuchTexture_ST", MergeValue.Vector(Vector4.one))),
                     Values(("_AmuseNoSuchTexture_ST", MergeValue.Vector(Vector4.one))),
                 }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 2: a table without a CPU copy that NDMF's asset
+        /// save writes empty. The table is saved, unloaded and loaded
+        /// from disk. The GPU then holds every texel exactly. ---
+        /// </summary>
+        [Test]
+        public void ATableWithoutACpuCopyHoldsEveryTexelAfterASaveAndAReload()
+        {
+            var layout = Layout(
+                new MergeTableEntry("_AsUnlit", MergeValueKind.Float),
+                new MergeTableEntry("_Color2nd", MergeValueKind.Vector));
+            var values = new[]
+            {
+                Values(("_AsUnlit", MergeValue.Float(0.1f)),
+                    ("_Color2nd", MergeValue.Vector(new Vector4(0.2f, 0.4f, 0.6f, 0.3f)))),
+                Values(("_AsUnlit", MergeValue.Float(0.7f)),
+                    ("_Color2nd", MergeValue.Vector(new Vector4(0.9f, 0.8f, 0.05f, -2.5f)))),
+            };
+
+            // The folder deletion owns the saved texture, so the scope never
+            // destroys an asset.
+            var table = MergeTableTexture.Build(RowShader(), layout, values);
+            var expected = ReadTable(table);
+            Assume.That(expected, Has.Some.EqualTo(-2.5f),
+                "fixture precondition: the GPU holds the table before the save");
+            var path = TempFolder + "/MergeTable.asset";
+            _scope.EnsureTempFolder();
+            AssetDatabase.CreateAsset(table, path);
+            AssetDatabase.SaveAssets();
+            // The positive control: a change after the save that only the
+            // object in memory holds.
+            table.anisoLevel = 5;
+            Resources.UnloadAsset(table);
+
+            var reloadedTable = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+
+            Assert.That(reloadedTable, Is.Not.Null);
+            Assume.That(reloadedTable.anisoLevel, Is.EqualTo(0),
+                "fixture precondition: the reload came from disk");
+            Assert.That(reloadedTable.isReadable, Is.False,
+                "the table keeps no CPU copy");
+            Assert.That(ReadTable(reloadedTable), Is.EqualTo(expected));
+        }
+
+        private static float[] ReadTable(Texture2D table)
+        {
+            var request = AsyncGPUReadback.Request(
+                table, 0, 0, table.width, 0, table.height, 0, 1,
+                UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat);
+            request.WaitForCompletion();
+            Assert.That(request.hasError, Is.False,
+                "fixture precondition: the GPU readback must succeed");
+            return request.GetData<float>().ToArray();
         }
 
         private static Shader RowShader()

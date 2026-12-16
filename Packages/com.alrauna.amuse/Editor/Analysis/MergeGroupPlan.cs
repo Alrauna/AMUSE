@@ -223,7 +223,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal IReadOnlyList<CapturedAtlasUse> AtlasUses { get; }
 
         /// <summary>
-        /// The bytes of the pages and arrays of the group.
+        /// The bytes of the pages, arrays and table textures of the
+        /// group: its one table, or one table per tuple in a swap group.
+        /// No texture keeps a CPU copy, so each counts once.
         /// <see cref="OwnBytes"/> holds them. Their sources count as
         /// retained, as in the atlas budget, because proof that a source
         /// has no other reference is not available.

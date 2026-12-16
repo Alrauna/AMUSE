@@ -2068,9 +2068,10 @@ namespace Alrauna.Amuse.Editor.Analysis
                     firstCaptureOrder, uses[members[id]].CaptureOrder);
             }
 
-            var ownBytes = mode == MergeGroupMode.SharedForD4rk
-                ? verdict?.TextureBytes ?? 0
-                : 0;
+            // A swap verdict already holds the table of every tuple.
+            var textureBytes = (verdict?.TextureBytes ?? 0) +
+                               (layout != null && tuples == null ? layout.TableBytes : 0);
+            var ownBytes = textureBytes;
             var costs = new List<(string Key, long Bytes)>();
             var charged = new List<string>();
             var meshParts = new List<(int MeshInstanceId, int FirstSubmesh)>();
@@ -2113,7 +2114,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                     : verdict.Routes,
                 verdict?.Atlas,
                 verdict == null ? new List<CapturedAtlasUse>() : verdict.AtlasUses,
-                verdict?.TextureBytes ?? 0,
+                textureBytes,
                 ownBytes,
                 costs,
                 charged,
