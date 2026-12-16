@@ -2083,5 +2083,323 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+
+        // --- animated material properties (spec 6.7) -----------------------
+
+        private const string AnimatedParameter = "On";
+
+        private static readonly Color SharedColor = new Color(0.8f, 0.25f, 0.2f, 1f);
+        private static readonly Color AnimatedColor = new Color(0.25f, 0.3f, 0.85f, 1f);
+
+        /// <summary>
+        /// Catches a planner that refuses an animated color in a
+        /// generated group although every slot shows one value, one
+        /// that turns it into per-ID uniforms with duplicated curves,
+        /// and a write that changes the shared value. The slots share
+        /// the animated color and differ in the tiling of one texture.
+        /// </summary>
+        [Test]
+        public void AnAnimatedColorThatOnlySharedDefaultsUseStaysOneUniform()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var fixture = NewAnimatedColorFixture("shared", writeDefaults: true);
+            var root = fixture.NewRoot(this);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var renderer = root.GetComponentInChildren<MeshRenderer>();
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                var merged = renderer.sharedMaterials.Single();
+                StringAssert.StartsWith(
+                    MergeShaderSource.ShaderNamePrefix, merged.shader.name);
+                Assert.That(merged.shader.FindPropertyIndex("_Color"), Is.GreaterThanOrEqualTo(0));
+                Assert.That(
+                    merged.shader.FindPropertyIndex(
+                        LilToonMergeShaderGenerator.PerIdName("_Color", 0)),
+                    Is.EqualTo(-1),
+                    "a color every slot shows alike gets no per-ID uniform");
+                Assert.That(
+                    merged.GetVector("_Color"), Is.EqualTo(fixture.First.GetVector("_Color")),
+                    "the merged material keeps the shared value");
+
+                var committed = AlphaSeparationTestLifecycle.CommittedClips(root).ToList();
+                Assert.That(committed, Has.No.Member(fixture.ColorClip),
+                    "fixture precondition: the build animates a copy of the source clip");
+                var bindings = committed
+                    .SelectMany(clip => AnimationUtility.GetCurveBindings(clip))
+                    .Select(binding => binding.propertyName)
+                    .ToList();
+                Assert.That(bindings, Does.Contain("material._Color.r"));
+                Assert.That(
+                    bindings.Where(name => name.Contains("_AmuseId")), Is.Empty,
+                    "a shared uniform needs no duplicated curve");
+                fixture.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, fixture.Controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 15: a merge that keeps the animated color right
+        /// in one view only. The merged slot must render as the two
+        /// slots did with the animator off (the authored values a
+        /// viewer who blocks the avatar's animations sees), and with it
+        /// running: before the first write, while the color state runs
+        /// and after it exits, with write defaults on and off, the
+        /// states Unity was measured in. A table entry would ignore the
+        /// animated value, and a wrong shared value would show before
+        /// the first write. ---
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void TheAnimatedColorRendersAsBeforeInEveryPinnedState(bool writeDefaults)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var fixture = NewAnimatedColorFixture(
+                writeDefaults ? "write defaults" : "no write defaults", writeDefaults);
+            Color32[][] before;
+            var reference = new GameObject("AMUSE merge animated reference");
+            try
+            {
+                before = RenderViews(fixture.AddBody(reference));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(reference);
+            }
+
+            Assert.That(
+                AtlasEndToEndTests.LargestChannelDifference(before[1], before[2]),
+                Is.GreaterThan(20),
+                "fixture precondition: the animated color renders far from the shared one");
+
+            var root = fixture.NewRoot(this);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                var renderer = root.GetComponentInChildren<MeshRenderer>();
+                Assert.That(renderer.sharedMaterials, Has.Length.EqualTo(1));
+
+                var after = RenderViews(renderer);
+
+                var views = new[]
+                {
+                    "the authored view with the animator off",
+                    "the running view before the first write",
+                    "the running view while the color state runs",
+                    "the running view after the color state exits",
+                };
+                for (var view = 0; view < views.Length; view++)
+                {
+                    Assert.That(
+                        AtlasEndToEndTests.LargestChannelDifference(before[view], after[view]),
+                        Is.LessThanOrEqualTo(1),
+                        views[view] + " renders as before");
+                }
+
+                fixture.AssertSourcesUnchanged();
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, fixture.Controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// One body of two hidden-fallback lilToon slots with the same
+        /// color and the same checker texture in different tilings, so
+        /// the slots form a generated group, and an animator whose on
+        /// state sets that color on every channel.
+        /// </summary>
+        private sealed class AnimatedColorFixture
+        {
+            internal Mesh Mesh;
+            internal Material First;
+            internal Material Second;
+            internal Texture2D Texture;
+            internal AnimatorController Controller;
+            internal AnimationClip ColorClip;
+            private string[] _digests;
+
+            /// <summary>Adds the body and the animator to an avatar root.</summary>
+            internal Renderer AddBody(GameObject root)
+            {
+                var renderer = NewMeshRenderer(root, "body", Mesh, First, Second);
+                var animator = root.AddComponent<Animator>();
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                animator.runtimeAnimatorController = Controller;
+                return renderer;
+            }
+
+            internal GameObject NewRoot(MergeEndToEndTests tests)
+            {
+                var root = tests.NewMergeOnlyRoot(
+                    "AMUSE merge animated color", extraMemoryMegabytes: 1);
+                AddBody(root);
+                _digests = Digests();
+                return root;
+            }
+
+            internal void AssertSourcesUnchanged()
+            {
+                Assert.That(Digests(), Is.EqualTo(_digests),
+                    "every source mesh, material, texture and clip stays unchanged");
+            }
+
+            private string[] Digests()
+            {
+                return new[]
+                {
+                    MeshDigest(Mesh), MaterialDigest(First), MaterialDigest(Second),
+                    TextureDigest(Texture), ClipDigest(ColorClip),
+                };
+            }
+        }
+
+        private AnimatedColorFixture NewAnimatedColorFixture(string name, bool writeDefaults)
+        {
+            var texture = ImportTexture(
+                "merge animated " + name,
+                new Color32(230, 230, 230, 255),
+                new Color32(90, 90, 90, 255));
+            var first = NewHiddenFallbackLilToon("merge animated once", SharedColor);
+            var second = NewHiddenFallbackLilToon("merge animated twice", SharedColor);
+            first.SetTexture("_MainTex", texture);
+            second.SetTexture("_MainTex", texture);
+            second.SetTextureScale("_MainTex", new Vector2(2f, 1f));
+
+            var controller = Track(new AnimatorController { name = "AMUSE merge animated color" });
+            controller.AddParameter(AnimatedParameter, AnimatorControllerParameterType.Bool);
+            controller.AddLayer("Base");
+            var machine = controller.layers[0].stateMachine;
+            Track(machine);
+            var off = machine.AddState("Off");
+            off.motion = Track(new AnimationClip { name = "off" });
+            off.writeDefaultValues = writeDefaults;
+            var colorClip = Track(new AnimationClip { name = "color" });
+            var channels = new[] { "r", "g", "b", "a" };
+            for (var channel = 0; channel < channels.Length; channel++)
+            {
+                colorClip.SetCurve(
+                    "body", typeof(MeshRenderer), "material._Color." + channels[channel],
+                    AnimationCurve.Constant(0f, 1f, AnimatedColor[channel]));
+            }
+
+            var on = machine.AddState("On");
+            on.motion = colorClip;
+            on.writeDefaultValues = writeDefaults;
+            machine.defaultState = off;
+            AddInstantTransition(off, on, AnimatorConditionMode.If);
+            AddInstantTransition(on, off, AnimatorConditionMode.IfNot);
+
+            return new AnimatedColorFixture
+            {
+                Mesh = Track(NewSplitQuadMesh()),
+                First = first,
+                Second = second,
+                Texture = texture,
+                Controller = controller,
+                ColorClip = colorClip,
+            };
+        }
+
+        private static void AddInstantTransition(
+            AnimatorState from, AnimatorState to, AnimatorConditionMode mode)
+        {
+            var transition = from.AddTransition(to);
+            transition.AddCondition(mode, 0f, AnimatedParameter);
+            transition.hasExitTime = false;
+            transition.duration = 0f;
+        }
+
+        /// <summary>
+        /// The renders of the renderer in four views: the authored view
+        /// with the animator off, then, with the animator running,
+        /// before any write, while the on state runs and after it
+        /// exits. Each step asserts the state the animator reached.
+        /// <para>
+        /// The NDMF build of the test platform leaves a property block
+        /// on an animated renderer in edit mode, holding the animator's
+        /// slot 0 default. It does so with merging off too, so the merge
+        /// write does not set it. Unity never saves a property block, so
+        /// a loaded avatar starts without one, and the views start from
+        /// no block, as the uploaded avatar does.
+        /// </para>
+        /// </summary>
+        private static Color32[][] RenderViews(Renderer renderer)
+        {
+            var animator = renderer.GetComponentInParent<Animator>();
+            renderer.SetPropertyBlock(null);
+            animator.enabled = false;
+            var authored = AtlasEndToEndTests.RenderQuad(renderer);
+            animator.enabled = true;
+
+            animator.Rebind();
+            animator.Update(0f);
+            Assert.That(animator.isInitialized, Is.True,
+                "the animator must bind in edit mode");
+            AssertAnimatorState(animator, "Off");
+            var rest = AtlasEndToEndTests.RenderQuad(renderer);
+
+            EnterAnimatorState(animator, true);
+            AssertAnimatorState(animator, "On");
+            var running = AtlasEndToEndTests.RenderQuad(renderer);
+
+            EnterAnimatorState(animator, false);
+            AssertAnimatorState(animator, "Off");
+            var exited = AtlasEndToEndTests.RenderQuad(renderer);
+            return new[] { authored, rest, running, exited };
+        }
+
+        /// <summary>
+        /// Sets the parameter and evaluates twice: the first update
+        /// takes the transition and the second one evaluates the new
+        /// state alone.
+        /// </summary>
+        private static void EnterAnimatorState(Animator animator, bool on)
+        {
+            animator.SetBool(AnimatedParameter, on);
+            animator.Update(1f / 60f);
+            animator.Update(1f / 60f);
+        }
+
+        private static void AssertAnimatorState(Animator animator, string state)
+        {
+            Assert.That(
+                animator.GetCurrentAnimatorStateInfo(0).IsName(state), Is.True,
+                "the animator must have evaluated into " + state);
+            Assert.That(animator.IsInTransition(0), Is.False);
+        }
+
+        /// <summary>Every float curve of the clip with its keys, as text.</summary>
+        private static string ClipDigest(AnimationClip clip)
+        {
+            return string.Join(
+                ";",
+                AnimationUtility.GetCurveBindings(clip).Select(binding =>
+                    binding.path + "/" + binding.type.Name + "/" + binding.propertyName + "=" +
+                    string.Join(",", AnimationUtility.GetEditorCurve(clip, binding).keys
+                        .Select(key => key.time.ToString("R") + ":" + key.value.ToString("R")))));
+        }
     }
 }

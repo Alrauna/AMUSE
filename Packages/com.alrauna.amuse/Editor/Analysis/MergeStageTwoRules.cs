@@ -61,11 +61,24 @@ namespace Alrauna.Amuse.Editor.Analysis
             internal long TextureBytes { get; set; }
 
             /// <summary>
+            /// The animated table properties that become one uniform per
+            /// ID, sorted ordinal. They never become table entries.
+            /// </summary>
+            internal List<string> PerIdAnimated { get; } = new List<string>();
+
+            /// <summary>
+            /// The animated table properties that stay one plain
+            /// uniform, sorted ordinal.
+            /// </summary>
+            internal List<string> SharedAnimated { get; } = new List<string>();
+
+            /// <summary>
             /// Whether one material cannot render every use: a table
-            /// entry, an array or an atlas page.
+            /// entry, an array, an atlas page or a per-ID uniform.
             /// </summary>
             internal bool NeedsGeneration =>
-                Entries.Count > 0 || ArrayTextures.Count > 0 || Atlas != null;
+                Entries.Count > 0 || ArrayTextures.Count > 0 || Atlas != null ||
+                PerIdAnimated.Count > 0;
 
             internal static Stage2Verdict Refused(MergeUseRefusal refusal, string detail)
             {
@@ -198,15 +211,10 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
-            foreach (var property in differing)
+            var animated = AnimatedForms(context, members, verdict, out var animatedRefusal);
+            if (animatedRefusal != null)
             {
-                if (MergeGroupPlanner.Contains(first.AnimatedPropertyNames, property))
-                {
-                    return Stage2Verdict.Refused(
-                        MergeUseRefusal.AnimatedPropertyNotAdmitted,
-                        "An animation drives '" + property + "', and it" +
-                        " differs between the slots.");
-                }
+                return animatedRefusal;
             }
 
             foreach (var property in differing)
@@ -257,6 +265,13 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             foreach (var property in differing)
             {
+                // An animated property never becomes a table entry: it
+                // is a per-ID uniform, or no attested text reads it.
+                if (animated.Contains(property))
+                {
+                    continue;
+                }
+
                 var entry = new MergeTableEntry(
                     property, MergeGroupPlanner.EntryValueOf(first, property).Kind);
                 if (facts.HasTableRoute(entry))
@@ -278,6 +293,222 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             return verdict;
+        }
+
+        /// <summary>
+        /// The forms of the animated table properties of the members
+        /// (spec section 6.7, <c>docs/decisions.md</c>, Merging). Two
+        /// views must both stay as they were. While the animator runs,
+        /// every slot of a renderer that a curve of the property binds
+        /// shows the default of slot 0 or the animated value. While it
+        /// does not run, for a viewer who blocks the avatar's
+        /// animations or with the animator off, every slot shows its
+        /// own value. So a use on a bound renderer refuses unless its
+        /// own value equals that default. The own values then decide
+        /// the form with <see cref="MergeAnimatedPropertyRule.Decide"/>.
+        /// The animation never applies in every admitted state, because
+        /// the view without the animator is admitted. Per-ID uniforms
+        /// take their defaults from slot 0, so they also need the
+        /// merged material in slot 0 of every renderer of the members.
+        /// Returns every animated table property. Those that are
+        /// neither shared nor per-ID have no render effect.
+        /// </summary>
+        private static HashSet<string> AnimatedForms(
+            MergeGroupPlanner.Context context,
+            List<int> members,
+            Stage2Verdict verdict,
+            out Stage2Verdict refused)
+        {
+            refused = null;
+            var uses = context.Uses;
+            var first = uses[members[0]];
+            var animated = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var index in members)
+            {
+                foreach (var name in uses[index].AnimatedPropertyNames)
+                {
+                    if (HasEntryValue(first, name))
+                    {
+                        animated.Add(name);
+                    }
+                }
+            }
+
+            foreach (var property in animated)
+            {
+                var ownValues = new List<MergeValue>(members.Count);
+                foreach (var index in members)
+                {
+                    var use = uses[index];
+                    var own = MergeGroupPlanner.EntryValueOf(use, property);
+                    if (MergeGroupPlanner.Contains(use.AnimatedPropertyNames, property))
+                    {
+                        var detail = SlotZeroRefusal(use, property, own);
+                        if (detail != null)
+                        {
+                            refused = Stage2Verdict.Refused(
+                                MergeUseRefusal.AnimatedPropertyNotAdmitted, detail);
+                            return null;
+                        }
+                    }
+
+                    ownValues.Add(own);
+                }
+
+                var form = MergeAnimatedPropertyRule.Decide(
+                    property, ownValues, false, PinnedSemantics.Measured);
+                if (form == null)
+                {
+                    refused = Stage2Verdict.Refused(
+                        MergeUseRefusal.AnimatedPropertyNotAdmitted,
+                        "An animation drives '" + property + "'. No merged" +
+                        " form keeps its value in every state.");
+                    return null;
+                }
+
+                if (form == MergeAnimatedForm.SharedUniform)
+                {
+                    verdict.SharedAnimated.Add(property);
+                    continue;
+                }
+
+                var outsideSlotZero = RendererWithoutSlotZero(uses, members);
+                if (outsideSlotZero != null)
+                {
+                    refused = Stage2Verdict.Refused(
+                        MergeUseRefusal.AnimatedPropertyNotAdmitted,
+                        "An animation drives '" + property + "', and it" +
+                        " differs between the slots. The merged material" +
+                        " would not sit in slot 0 of renderer '" +
+                        outsideSlotZero + "', where the animation reads" +
+                        " its default.");
+                    return null;
+                }
+
+                var facts = FactsOf(context, first.ShaderRowName, out var unattested);
+                if (facts == null)
+                {
+                    refused = unattested;
+                    return null;
+                }
+
+                var entry = new MergeTableEntry(property, ownValues[0].Kind);
+                if (facts.HasPerIdRoute(entry))
+                {
+                    verdict.PerIdAnimated.Add(property);
+                    continue;
+                }
+
+                if (facts.IsNamed(property))
+                {
+                    refused = Stage2Verdict.Refused(
+                        MergeUseRefusal.AnimatedPropertyNotAdmitted,
+                        "An animation drives '" + property + "', and it" +
+                        " differs between the slots. The merge shader" +
+                        " cannot hold it per slot.");
+                    return null;
+                }
+
+                // No attested text names the property outside the
+                // Properties block, so it has no render effect.
+            }
+
+            return new HashSet<string>(animated, StringComparer.Ordinal);
+        }
+
+        /// <summary>
+        /// Null when the use's own value equals the default that slot 0
+        /// of its renderer gives, otherwise the detail of the refusal.
+        /// </summary>
+        private static string SlotZeroRefusal(
+            CapturedMergeUse use, string property, MergeValue own)
+        {
+            var slot = "Slot " + MergeGroupPlanner.Text(use.SlotIndex);
+            if (use.SlotZeroValues.TryGetValue(property, out var shown))
+            {
+                return shown == own
+                    ? null
+                    : "An animation drives '" + property + "'. " + slot +
+                      " holds " + ValueText(own) + ", but its renderer" +
+                      " shows " + ValueText(shown) + " from slot 0 whenever" +
+                      " no curve writes it. A merged slot cannot show both.";
+            }
+
+            if (MergeGroupPlanner.Contains(use.SlotZeroLacks, property))
+            {
+                var zero = new MergeValue(own.Kind, 0f, 0f, 0f, 0f);
+                return zero == own
+                    ? null
+                    : "An animation drives '" + property + "'. " + slot +
+                      " holds " + ValueText(own) + ", but its renderer" +
+                      " shows " + ValueText(zero) + " whenever no curve" +
+                      " writes it, because slot 0 lacks the property. A" +
+                      " merged slot cannot show both.";
+            }
+
+            return "An animation drives '" + property + "'. AMUSE cannot" +
+                   " read the value that slot 0 of renderer '" +
+                   use.RendererPath + "' gives it.";
+        }
+
+        /// <summary>
+        /// The path of the first renderer of the members whose slot 0 is
+        /// not a member, or null. A group takes the place of its lowest
+        /// slot, so the merged material sits in slot 0 exactly when slot
+        /// 0 is a member.
+        /// </summary>
+        private static string RendererWithoutSlotZero(
+            IReadOnlyList<CapturedMergeUse> uses, List<int> members)
+        {
+            var holdsSlotZero = new Dictionary<int, bool>();
+            var pathOf = new Dictionary<int, string>();
+            foreach (var index in members)
+            {
+                var use = uses[index];
+                holdsSlotZero.TryGetValue(use.RendererIndex, out var holds);
+                holdsSlotZero[use.RendererIndex] = holds || use.SlotIndex == 0;
+                pathOf[use.RendererIndex] = use.RendererPath;
+            }
+
+            foreach (var index in members)
+            {
+                var renderer = uses[index].RendererIndex;
+                if (!holdsSlotZero[renderer])
+                {
+                    return pathOf[renderer];
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the use holds a value for the property: a table
+        /// property of the row, or the tiling and offset of a texture
+        /// of the row.
+        /// </summary>
+        private static bool HasEntryValue(CapturedMergeUse use, string property)
+        {
+            if (use.TableValues.ContainsKey(property))
+            {
+                return true;
+            }
+
+            return property.EndsWith(MergeGroupPlanner.TilingSuffix, StringComparison.Ordinal) &&
+                   use.Textures.ContainsKey(
+                       property.Substring(0, property.Length - MergeGroupPlanner.TilingSuffix.Length));
+        }
+
+        /// <summary>A captured value as text, for example "(1, 0, 0, 1)" or "0.5".</summary>
+        private static string ValueText(MergeValue value)
+        {
+            var culture = System.Globalization.CultureInfo.InvariantCulture;
+            return value.Kind == MergeValueKind.Vector
+                ? "(" + value.X.ToString("R", culture) + ", " +
+                  value.Y.ToString("R", culture) + ", " +
+                  value.Z.ToString("R", culture) + ", " +
+                  value.W.ToString("R", culture) + ")"
+                : value.X.ToString("R", culture);
         }
 
         /// <summary>

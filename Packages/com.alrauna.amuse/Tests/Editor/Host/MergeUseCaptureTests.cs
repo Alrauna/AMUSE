@@ -621,6 +621,53 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "an unattested material and an empty slot both count");
         }
 
+        // --- Falsifier 13: a capture that records the use's own value, or the first slot that has the property, as the default. The animator takes it from slot 0, zero when slot 0 lacks it, and nothing is known for an empty slot 0 or a tiling vector. ---
+        [Test]
+        public void EveryUseRecordsTheSlotZeroDefaultOfEachAnimatedProperty()
+        {
+            var root = NewRoot();
+            var slotZero = NewOpaque(Color.blue);
+            slotZero.SetFloat("_Cutoff", 0.3f);
+            AddSkinnedRenderer(root, "Body", slotZero, NewOpaque(Color.red));
+            AddSkinnedRenderer(
+                root, "Plain", Track(new Material(Shader.Find("Unlit/Texture"))),
+                NewOpaque(Color.red));
+            AddSkinnedRenderer(root, "Empty", null, NewOpaque(Color.red));
+            var clip = NewClip("Defaults");
+            foreach (var path in new[] { "Body", "Plain", "Empty" })
+            {
+                AnimateFloat(clip, path, typeof(SkinnedMeshRenderer), "material._Color.r");
+            }
+
+            AnimateFloat(clip, "Body", typeof(SkinnedMeshRenderer), "material._Cutoff");
+            AnimateFloat(clip, "Body", typeof(SkinnedMeshRenderer), "material._MainTex_ST.x");
+
+            var outcomes = CaptureUses(root, GraphOf(root, clip));
+
+            foreach (var index in new[] { 0, 1 })
+            {
+                var body = AssertCaptured(outcomes[index]);
+                Assert.That(
+                    body.SlotZeroValues,
+                    Is.EquivalentTo(new Dictionary<string, MergeValue>
+                    {
+                        ["_Color"] = MergeValue.Vector(Color.blue),
+                        ["_Cutoff"] = MergeValue.Float(0.3f),
+                    }),
+                    "the defaults come from slot 0, never from the use");
+                Assert.That(body.SlotZeroLacks, Is.Empty);
+            }
+
+            var plain = AssertCaptured(outcomes[3]);
+            Assert.That(plain.SlotZeroValues, Is.Empty);
+            Assert.That(plain.SlotZeroLacks, Is.EqualTo(new[] { "_Color" }),
+                "a slot 0 without the property gives zero");
+            var empty = AssertCaptured(outcomes[5]);
+            Assert.That(empty.SlotZeroValues, Is.Empty);
+            Assert.That(empty.SlotZeroLacks, Is.Empty,
+                "an empty slot 0 gives no known default");
+        }
+
         /// <summary>
         /// Catches a capture that drops the base vertex of a submesh, or
         /// that counts the bytes of one vertex stream only. The planner

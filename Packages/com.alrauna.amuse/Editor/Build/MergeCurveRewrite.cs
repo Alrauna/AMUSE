@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Semantics.LilToon;
+using UnityEditor;
+using UnityEngine;
+
+namespace Alrauna.Amuse.Editor.Build
+{
+    /// <summary>
+    /// Rewrites the material property curves of a merge group. It edits
+    /// the clips of the committed controller graph only, which are the
+    /// build's copies inside NDMF's virtual animator, so a source clip
+    /// never changes. The merge write calls it before it sets any mesh
+    /// or material reference. Spec section 6.7.
+    /// </summary>
+    internal static class MergeCurveRewrite
+    {
+        private const string MaterialPrefix = "material.";
+
+        /// <summary>
+        /// For every clip with a <c>material.&lt;property&gt;[.c]</c>
+        /// float curve on any of <paramref name="rendererPaths"/>, adds
+        /// an identical curve for
+        /// <c>material.&lt;property&gt;_AmuseId&lt;k&gt;[.c]</c>, for k
+        /// from 0 to <paramref name="idCount"/> − 1, on every listed
+        /// path. The original curve stays, because other slots of the
+        /// renderers may still read the property. Every listed path
+        /// gets every copy, so the renderers of one group keep identical
+        /// bindings. It throws before any change when two listed paths
+        /// of one clip hold different curves for one component, because
+        /// one copy cannot stand for both.
+        /// </summary>
+        internal static void DuplicatePerId(
+            CommittedControllerGraphResult graph,
+            IReadOnlyList<string> rendererPaths,
+            string property,
+            int idCount)
+        {
+            if (graph == null)
+            {
+                throw new ArgumentNullException(nameof(graph));
+            }
+
+            if (graph.Refusal != AvatarAnimationRefusal.None)
+            {
+                throw new InvalidOperationException(
+                    "The curve rewrite needs the animation graph that the" +
+                    " capture read.");
+            }
+
+            if (rendererPaths == null || rendererPaths.Count == 0)
+            {
+                throw new ArgumentException(
+                    "A merge group has at least one renderer path.",
+                    nameof(rendererPaths));
+            }
+
+            if (string.IsNullOrEmpty(property))
+            {
+                throw new ArgumentException(
+                    "An animated property needs a name.", nameof(property));
+            }
+
+            if (idCount < 1)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(idCount), idCount, "A merge group has at least one ID.");
+            }
+
+            var listed = new HashSet<string>(rendererPaths, StringComparer.Ordinal);
+            var writes = new List<(AnimationClip Clip, EditorCurveBinding Binding, AnimationCurve Curve)>();
+            var seen = new HashSet<AnimationClip>();
+            foreach (var layer in graph.Layers)
+            {
+                foreach (var clip in layer.Clips)
+                {
+                    if (clip == null || !seen.Add(clip))
+                    {
+                        continue;
+                    }
+
+                    foreach (var (component, binding, curve) in SourcesOf(clip, listed, property))
+                    {
+                        foreach (var path in rendererPaths)
+                        {
+                            for (var id = 0; id < idCount; id++)
+                            {
+                                writes.Add((
+                                    clip,
+                                    EditorCurveBinding.FloatCurve(
+                                        path,
+                                        binding.type,
+                                        MaterialPrefix +
+                                        LilToonMergeShaderGenerator.PerIdName(property, id) +
+                                        component),
+                                    curve));
+                            }
+                        }
+                    }
+                }
+            }
+
+            foreach (var (clip, binding, curve) in writes)
+            {
+                AnimationUtility.SetEditorCurve(clip, binding, curve);
+            }
+        }
+
+        /// <summary>
+        /// The curve of each component of the property on the listed
+        /// paths of one clip, by component suffix (empty for a float,
+        /// for example ".r" for a color). It throws when two paths hold
+        /// different curves or renderer types for one component.
+        /// </summary>
+        private static List<(string Component, EditorCurveBinding Binding, AnimationCurve Curve)>
+            SourcesOf(AnimationClip clip, HashSet<string> listed, string property)
+        {
+            var sources = new SortedDictionary<string, (EditorCurveBinding Binding, AnimationCurve Curve)>(
+                StringComparer.Ordinal);
+            foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+            {
+                if (!listed.Contains(binding.path) ||
+                    !RendererAnimationFacts.TryStripMaterialProperty(
+                        binding.propertyName, out var stripped) ||
+                    !string.Equals(stripped, property, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var component = binding.propertyName.Substring(
+                    MaterialPrefix.Length + property.Length);
+                var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                if (!sources.TryGetValue(component, out var known))
+                {
+                    sources.Add(component, (binding, curve));
+                    continue;
+                }
+
+                if (known.Binding.type != binding.type || !SameCurve(known.Curve, curve))
+                {
+                    throw new InvalidOperationException(
+                        "Two renderers of one merge group animate '" + property +
+                        "' differently in one clip.");
+                }
+            }
+
+            var result = new List<(string, EditorCurveBinding, AnimationCurve)>(sources.Count);
+            foreach (var pair in sources)
+            {
+                result.Add((pair.Key, pair.Value.Binding, pair.Value.Curve));
+            }
+
+            return result;
+        }
+
+        private static bool SameCurve(AnimationCurve left, AnimationCurve right)
+        {
+            if (left.preWrapMode != right.preWrapMode ||
+                left.postWrapMode != right.postWrapMode ||
+                left.length != right.length)
+            {
+                return false;
+            }
+
+            var leftKeys = left.keys;
+            var rightKeys = right.keys;
+            for (var index = 0; index < leftKeys.Length; index++)
+            {
+                if (!leftKeys[index].Equals(rightKeys[index]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+}

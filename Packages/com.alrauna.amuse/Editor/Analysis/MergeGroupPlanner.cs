@@ -48,7 +48,10 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// allows. A run beyond <see cref="MergeTableLayout.MaximumIdCount"/>
     /// IDs or <see cref="MergeTableLayout.MaximumTableBytes"/> splits
     /// into groups in submesh order, and a use left alone refuses with
-    /// <see cref="MergeUseRefusal.TableLimit"/>.
+    /// <see cref="MergeUseRefusal.TableLimit"/>. An animated table
+    /// property never enters the table: it stays one shared uniform or
+    /// becomes one uniform per ID, as <see cref="MergeAnimatedPropertyRule"/>
+    /// decides (spec section 6.7).
     /// </para>
     /// <para>
     /// Each texture property of a generated group takes one route
@@ -535,8 +538,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                     members.Count,
                     verdict.Entries,
                     verdict.ArrayTextures,
-                    Array.Empty<string>(),
-                    Array.Empty<string>());
+                    verdict.PerIdAnimated,
+                    verdict.SharedAnimated);
         }
 
         /// <summary>

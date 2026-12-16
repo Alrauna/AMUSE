@@ -79,7 +79,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 int indexBytes = 2,
                 int submeshCount = 8,
                 int boneWeightBytes = 0,
-                int blendShapeBytes = 0)
+                int blendShapeBytes = 0,
+                IDictionary<string, MergeValue> slotZero = null,
+                string[] slotZeroLacks = null)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -113,6 +115,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     vertices ?? new int[0],
                     unadmittedSlots ?? new int[0],
                     swappedSlots ?? (swapped ? new[] { slot } : new int[0]),
+                    slotZero ?? new Dictionary<string, MergeValue>(),
+                    slotZeroLacks ?? new string[0],
                     Uses.Count));
                 return this;
             }
@@ -1129,21 +1133,210 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
         /// <summary>
         /// Catches a planner that puts an animated property into the
-        /// table, where the animation can no longer reach it.
+        /// table, where the animation can no longer reach it, and a
+        /// refusal that does not name the property and both values.
+        /// Inside one renderer every slot shows the slot 0 value while
+        /// the animator runs, but its own value while it does not, so
+        /// the two views need equal values (spec section 6.7).
         /// </summary>
         [Test]
         public void AnAnimatedDifferingColorRefusesWithAnimatedPropertyNotAdmitted()
         {
-            var animated = new[] { "_Color" };
             var list = new UseList()
-                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: animated)
-                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), animated: animated);
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f))
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f));
 
             var plan = Plan(list, Strict);
 
+            Assert.That(plan.Groups, Is.Empty);
             Assert.That(
                 RefusalOf(plan, 0),
                 Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'_Color'"));
+            Assert.That(DetailOf(plan, 0), Does.Contain("(0, 0, 1, 1)"),
+                "the detail names the own value of slot 1");
+            Assert.That(DetailOf(plan, 0), Does.Contain("(1, 0, 0, 1)"),
+                "the detail names the value slot 0 gives");
+        }
+
+        /// <summary>
+        /// Catches a planner that refuses every animated property of a
+        /// generated group, and one that puts an animated color that
+        /// every slot shows alike into the table or into per-ID
+        /// uniforms.
+        /// </summary>
+        [Test]
+        public void AnAnimatedColorThatEverySlotSharesStaysOneSharedUniform()
+        {
+            var list = new UseList()
+                .Add(0, 0, "lit", values: RedWithUnlit(0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f))
+                .Add(0, 1, "unlit", values: RedWithUnlit(1f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f));
+
+            var plan = Plan(list, Strict);
+
+            var layout = plan.Groups.Single().Layout;
+            Assert.That(layout, Is.Not.Null);
+            Assert.That(layout.SharedAnimated, Is.EqualTo(new[] { "_Color" }));
+            Assert.That(layout.PerIdAnimated, Is.Empty);
+            Assert.That(
+                layout.Entries.Select(entry => entry.Property),
+                Is.EqualTo(new[] { "_AsUnlit" }));
+            Assert.That(plan.Refusals, Is.Empty);
+        }
+
+        // --- Falsifier 27: a planner that compares the animated values of the slots only with each other. Slot 0 outside the group gives another default, so the slots show it while the animator runs and their own value while it does not. ---
+        [Test]
+        public void AnAnimatedColorThatDiffersFromTheSlotZeroDefaultRefuses()
+        {
+            var blue = Color(0f, 0f, 1f);
+            var list = new UseList()
+                .Add(0, 0, "blue", state: "_Cull:00000000", values: blue,
+                    animated: AnimatedColor, slotZero: blue)
+                .Add(0, 1, "lit", values: RedWithUnlit(0f), animated: AnimatedColor,
+                    slotZero: blue)
+                .Add(0, 2, "unlit", values: RedWithUnlit(1f), animated: AnimatedColor,
+                    slotZero: blue);
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            foreach (var index in new[] { 1, 2 })
+            {
+                Assert.That(
+                    RefusalOf(plan, index),
+                    Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+                Assert.That(DetailOf(plan, index), Does.Contain("(1, 0, 0, 1)"));
+                Assert.That(DetailOf(plan, index), Does.Contain("(0, 0, 1, 1)"));
+            }
+        }
+
+        // --- Falsifier 28: a planner that reads a slot 0 without the property as no default at all. Unity then shows zero on every slot, so only a zero color is admitted. ---
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ASlotZeroWithoutTheAnimatedColorAdmitsOnlyAZeroColor(bool zero)
+        {
+            var color = zero ? 0f : 1f;
+            var lacks = new[] { "_Color" };
+            var list = new UseList()
+                .Add(0, 1, "lit", values: Values(
+                        ("_Color", MergeValue.Vector(new Vector4(color, 0f, 0f, color))),
+                        ("_AsUnlit", MergeValue.Float(0f))),
+                    animated: AnimatedColor, slotZeroLacks: lacks)
+                .Add(0, 2, "unlit", values: Values(
+                        ("_Color", MergeValue.Vector(new Vector4(color, 0f, 0f, color))),
+                        ("_AsUnlit", MergeValue.Float(1f))),
+                    animated: AnimatedColor, slotZeroLacks: lacks);
+
+            var plan = Plan(list, Strict);
+
+            if (zero)
+            {
+                Assert.That(plan.Groups.Single().Layout.SharedAnimated,
+                    Is.EqualTo(new[] { "_Color" }));
+                Assert.That(plan.Refusals, Is.Empty);
+                return;
+            }
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0),
+                Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(DetailOf(plan, 0), Does.Contain("slot 0 lacks"));
+        }
+
+        // --- Falsifier 29: a planner that assumes a default it never read. The slot 0 default is unknown, so the animated color refuses. ---
+        [Test]
+        public void AnAnimatedColorWithAnUnknownSlotZeroDefaultRefuses()
+        {
+            var list = new UseList()
+                .Add(0, 0, "lit", values: RedWithUnlit(0f), animated: AnimatedColor)
+                .Add(0, 1, "unlit", values: RedWithUnlit(1f), animated: AnimatedColor);
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 1),
+                Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(DetailOf(plan, 1), Does.Contain("cannot read"));
+        }
+
+        // --- Falsifier 30: one shared uniform, or a table entry, for uses of two renderers that show different defaults. Each ID keeps its own uniform, which the animation can still reach. ---
+        [Test]
+        public void UsesOfTwoRenderersThatShowDifferentDefaultsGetOneUniformPerId()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(verdict.Refusal, Is.EqualTo(MergeUseRefusal.None), verdict.Detail);
+            Assert.That(verdict.PerIdAnimated, Is.EqualTo(new[] { "_Color" }));
+            Assert.That(verdict.SharedAnimated, Is.Empty);
+            Assert.That(verdict.Entries, Is.Empty,
+                "an animated property never becomes a table entry");
+            Assert.That(verdict.NeedsGeneration, Is.True);
+        }
+
+        // --- Falsifier 31: per-ID uniforms where the merged material leaves slot 0. The animator then takes each per-ID default from another material, so the use refuses. ---
+        [Test]
+        public void PerIdUniformsRefuseWhereTheMergedMaterialWouldNotSitInSlotZero()
+        {
+            var list = new UseList()
+                .Add(0, 1, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(
+                verdict.Refusal, Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(verdict.Detail, Does.Contain("slot 0"));
+            Assert.That(verdict.Detail, Does.Contain("'Body0'"));
+        }
+
+        // --- Falsifier 32: a planner that needs a slot 0 default on every renderer. A renderer that no curve binds shows its own values, so its use needs none. ---
+        [Test]
+        public void AUseOnARendererThatNoCurveBindsNeedsNoSlotZeroDefault()
+        {
+            var list = new UseList()
+                .Add(0, 0, "lit", values: RedWithUnlit(0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f))
+                .Add(1, 0, "unlit", values: RedWithUnlit(1f));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(verdict.Refusal, Is.EqualTo(MergeUseRefusal.None), verdict.Detail);
+            Assert.That(verdict.SharedAnimated, Is.EqualTo(new[] { "_Color" }));
+            Assert.That(
+                verdict.Entries.Select(entry => entry.Property),
+                Is.EqualTo(new[] { "_AsUnlit" }));
+        }
+
+        private static readonly string[] AnimatedColor = { "_Color" };
+
+        private static IDictionary<string, MergeValue> RedWithUnlit(float asUnlit)
+        {
+            return Values(
+                ("_Color", MergeValue.Vector(new Vector4(1f, 0f, 0f, 1f))),
+                ("_AsUnlit", MergeValue.Float(asUnlit)));
+        }
+
+        private static MergeStageTwoRules.Stage2Verdict Stage2Of(
+            UseList list, params int[] members)
+        {
+            return MergeStageTwoRules.Stage2(
+                new MergeGroupPlanner.Context(
+                    list.Uses, new CapturedAtlasUse[list.Uses.Count], Strict),
+                members.ToList());
         }
 
         /// <summary>

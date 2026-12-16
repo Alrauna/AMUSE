@@ -47,6 +47,8 @@ namespace Alrauna.Amuse.Editor.Host
             IEnumerable<int> submeshVertices,
             IEnumerable<int> unadmittedSlots,
             IEnumerable<int> swappedSlots,
+            IDictionary<string, MergeValue> slotZeroValues,
+            IEnumerable<string> slotZeroLacks,
             int captureOrder)
         {
             RendererIndex = rendererIndex;
@@ -118,6 +120,16 @@ namespace Alrauna.Amuse.Editor.Host
                     swappedSlots ??
                         throw new ArgumentNullException(
                             nameof(swappedSlots))));
+            SlotZeroValues = new ReadOnlyDictionary<string, MergeValue>(
+                new Dictionary<string, MergeValue>(
+                    slotZeroValues ??
+                        throw new ArgumentNullException(nameof(slotZeroValues)),
+                    StringComparer.Ordinal));
+            SlotZeroLacks = new ReadOnlyCollection<string>(
+                new List<string>(
+                    slotZeroLacks ??
+                        throw new ArgumentNullException(
+                            nameof(slotZeroLacks))));
             CaptureOrder = captureOrder;
         }
 
@@ -276,6 +288,30 @@ namespace Alrauna.Amuse.Editor.Host
         /// renderer holds the same list. Spec section 6.8.
         /// </summary>
         internal IReadOnlyList<int> SwappedSlots { get; }
+
+        /// <summary>
+        /// The value that the material in slot 0 of the renderer holds
+        /// for each animated property of
+        /// <see cref="AnimatedPropertyNames"/> that it declares as a
+        /// number. The animator takes the default of such a property
+        /// from slot 0 and shows it on every slot whenever no curve
+        /// writes it (<see cref="Analysis.PinnedSemantics.DefaultComesFromSlotZero"/>).
+        /// It is a renderer fact: every use of one renderer holds the
+        /// same values. Spec section 6.7.
+        /// </summary>
+        internal IReadOnlyDictionary<string, MergeValue> SlotZeroValues { get; }
+
+        /// <summary>
+        /// The animated properties of <see cref="AnimatedPropertyNames"/>
+        /// that the material in slot 0 does not declare, so their
+        /// default is zero
+        /// (<see cref="Analysis.PinnedSemantics.SlotZeroWithoutThePropertyGivesZero"/>).
+        /// An animated property in neither this list nor
+        /// <see cref="SlotZeroValues"/> has a default the capture does
+        /// not know, such as one of an empty slot 0 or a tiling and
+        /// offset vector. It is a renderer fact.
+        /// </summary>
+        internal IReadOnlyList<string> SlotZeroLacks { get; }
 
         internal int CaptureOrder { get; }
     }

@@ -15,8 +15,9 @@ namespace Alrauna.Amuse.Editor.Build
     /// changes on the build copy, in contract order: revalidate every
     /// touched renderer against the capture, build the atlas pages and
     /// texture arrays, build the generated materials, then remap the
-    /// material slot curves, then set the meshes and the slot arrays.
-    /// Spec sections 6.1, 6.3, 6.5, 6.6 and 6.8.
+    /// material slot curves and duplicate the curves of per-ID animated
+    /// properties, then set the meshes and the slot arrays.
+    /// Spec sections 6.1, 6.3, 6.5 to 6.8.
     /// <para>
     /// A canonical group draws with the material of its first use in
     /// capture order. No material is copied or changed. A generated
@@ -142,6 +143,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes);
+            DuplicatePerIdCurves(analysis, kept);
             var replaced = new List<UnityEngine.Object>();
             var keepAlive = new HashSet<UnityEngine.Object>();
             WriteMeshes(state, analysis, writes, replaced, keepAlive);
@@ -1006,12 +1008,6 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                if (group.Layout.PerIdAnimated.Count > 0)
-                {
-                    throw new InvalidOperationException(
-                        "The merge write builds no per-ID animated uniforms.");
-                }
-
                 var source = analysis.AdmittedOutcomes[group.UseIndices[0]].Material;
                 var shader = MergeShaderStore.Persist(
                     context,
@@ -1056,31 +1052,151 @@ namespace Alrauna.Amuse.Editor.Build
 
                 if (group.Layout.Entries.Count > 0)
                 {
-                    var valuesById =
-                        new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
-                    foreach (var index in group.UseIndices)
+                    var entries = new List<string>(group.Layout.Entries.Count);
+                    foreach (var entry in group.Layout.Entries)
                     {
-                        var values = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
-                        foreach (var entry in group.Layout.Entries)
-                        {
-                            values.Add(
-                                entry.Property,
-                                MergeGroupPlanner.EntryValueOf(
-                                    analysis.Uses[index], entry.Property));
-                        }
-
-                        valuesById[group.IdOfUse[index]] = values;
+                        entries.Add(entry.Property);
                     }
 
-                    var table = MergeTableTexture.Build(shader, group.Layout, valuesById);
+                    var table = MergeTableTexture.Build(
+                        shader, group.Layout, ValuesById(analysis, group, entries));
                     state.AmuseOwnedObjects.Add(table);
                     material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
+                }
+
+                if (group.Layout.PerIdAnimated.Count > 0)
+                {
+                    SetPerIdUniforms(
+                        material,
+                        group.Layout,
+                        ValuesById(analysis, group, group.Layout.PerIdAnimated));
                 }
 
                 generated.Add(group, material);
             }
 
             return generated;
+        }
+
+        /// <summary>
+        /// The captured value of each property for each ID of the
+        /// group, in ID order.
+        /// </summary>
+        private static IReadOnlyDictionary<string, MergeValue>[] ValuesById(
+            MergeAnalysisResult analysis,
+            MergeGroupPlan group,
+            IReadOnlyList<string> properties)
+        {
+            var valuesById =
+                new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
+            foreach (var index in group.UseIndices)
+            {
+                var values = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
+                foreach (var property in properties)
+                {
+                    values.Add(
+                        property,
+                        MergeGroupPlanner.EntryValueOf(analysis.Uses[index], property));
+                }
+
+                valuesById[group.IdOfUse[index]] = values;
+            }
+
+            return valuesById;
+        }
+
+        /// <summary>
+        /// Sets the uniform of each ID of every per-ID animated property
+        /// of the layout to that ID's own value. The animator takes each
+        /// per-ID default from the material in slot 0, so these values
+        /// are what each ID shows whenever no curve writes them, and
+        /// what it shows when the animator does not run. The generated
+        /// shader declares each uniform in its Properties block, so the
+        /// values survive a save. Spec section 6.7.
+        /// </summary>
+        internal static void SetPerIdUniforms(
+            Material material,
+            MergeTableLayout layout,
+            IReadOnlyList<IReadOnlyDictionary<string, MergeValue>> valuesById)
+        {
+            if (material == null)
+            {
+                throw new ArgumentNullException(nameof(material));
+            }
+
+            if (layout == null)
+            {
+                throw new ArgumentNullException(nameof(layout));
+            }
+
+            if (valuesById == null || valuesById.Count != layout.IdCount)
+            {
+                throw new ArgumentException(
+                    "The per-ID values need one entry per ID.", nameof(valuesById));
+            }
+
+            foreach (var property in layout.PerIdAnimated)
+            {
+                for (var id = 0; id < layout.IdCount; id++)
+                {
+                    var name = LilToonMergeShaderGenerator.PerIdName(property, id);
+                    if (!material.HasProperty(name))
+                    {
+                        throw new InvalidOperationException(
+                            "The generated material does not declare the" +
+                            " per-ID uniform '" + name + "'.");
+                    }
+
+                    var value = valuesById[id][property];
+                    switch (value.Kind)
+                    {
+                        case MergeValueKind.Vector:
+                            material.SetVector(
+                                name, new Vector4(value.X, value.Y, value.Z, value.W));
+                            break;
+                        case MergeValueKind.Int:
+                            material.SetInteger(name, (int)value.X);
+                            break;
+                        default:
+                            material.SetFloat(name, value.X);
+                            break;
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Duplicates the curves of every per-ID animated property of the
+        /// kept generated groups onto its per-ID uniforms, on every
+        /// renderer path of the group.
+        /// </summary>
+        private static void DuplicatePerIdCurves(
+            MergeAnalysisResult analysis,
+            IReadOnlyList<MergeGroupPlan> kept)
+        {
+            foreach (var group in kept)
+            {
+                if (group.Layout == null || group.Layout.PerIdAnimated.Count == 0)
+                {
+                    continue;
+                }
+
+                var paths = new List<string>();
+                foreach (var index in group.UseIndices)
+                {
+                    var path = analysis.Uses[index].RendererPath;
+                    if (!paths.Contains(path))
+                    {
+                        paths.Add(path);
+                    }
+                }
+
+                foreach (var property in group.Layout.PerIdAnimated)
+                {
+                    MergeCurveRewrite.DuplicatePerId(
+                        analysis.Graph, paths, property, group.Layout.IdCount);
+                }
+            }
         }
 
         private static bool SameKeywords(Material left, Material right)

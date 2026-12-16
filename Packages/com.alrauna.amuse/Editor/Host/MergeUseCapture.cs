@@ -85,6 +85,20 @@ namespace Alrauna.Amuse.Editor.Host
             "_HDR",
         };
 
+        /// <summary>Whether the name is a uniform Unity derives from a texture, such as its tiling vector.</summary>
+        private static bool IsTextureUniform(string name)
+        {
+            foreach (var suffix in TextureUniformSuffixes)
+            {
+                if (name.EndsWith(suffix, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static readonly ISet<string> NoSkippedTextures =
             new HashSet<string>();
 
@@ -236,6 +250,79 @@ namespace Alrauna.Amuse.Editor.Host
                 {
                     AdmitSlots();
                     return unadmittedSlots;
+                }
+            }
+
+            private Dictionary<string, MergeValue> slotZeroValues;
+            private List<string> slotZeroLacks;
+
+            /// <summary>
+            /// The value of the slot 0 material of each animated
+            /// property it declares as a number. See
+            /// <see cref="CapturedMergeUse.SlotZeroValues"/>.
+            /// </summary>
+            internal Dictionary<string, MergeValue> SlotZeroValues
+            {
+                get
+                {
+                    ReadSlotZero();
+                    return slotZeroValues;
+                }
+            }
+
+            /// <summary>
+            /// The animated properties the slot 0 material does not
+            /// declare. See <see cref="CapturedMergeUse.SlotZeroLacks"/>.
+            /// </summary>
+            internal List<string> SlotZeroLacks
+            {
+                get
+                {
+                    ReadSlotZero();
+                    return slotZeroLacks;
+                }
+            }
+
+            /// <summary>
+            /// Reads the default the animator gives each animated
+            /// property of the renderer, once. The default is the value
+            /// of the slot 0 material, or zero when that material does
+            /// not declare the property. An empty slot 0, a texture and
+            /// a texture uniform such as a tiling vector give no known
+            /// default, because no test measured them. Spec section 6.7.
+            /// </summary>
+            private void ReadSlotZero()
+            {
+                if (slotZeroValues != null)
+                {
+                    return;
+                }
+
+                slotZeroValues = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
+                slotZeroLacks = new List<string>();
+                var material = Slots.Length > 0 ? Slots[0] : null;
+                if (material == null)
+                {
+                    return;
+                }
+
+                var shader = material.shader;
+                foreach (var name in Animation.AnimatedMaterialPropertyNames)
+                {
+                    if (IsTextureUniform(name))
+                    {
+                        continue;
+                    }
+
+                    var index = shader.FindPropertyIndex(name);
+                    if (index < 0)
+                    {
+                        slotZeroLacks.Add(name);
+                    }
+                    else if (shader.GetPropertyType(index) != ShaderPropertyType.Texture)
+                    {
+                        slotZeroValues[name] = ValueOf(material, shader, index);
+                    }
                 }
             }
 
@@ -495,6 +582,8 @@ namespace Alrauna.Amuse.Editor.Host
                 SubmeshVerticesOf(mesh, submeshIndex),
                 facts.UnadmittedSlots,
                 swappedSlots,
+                facts.SlotZeroValues,
+                facts.SlotZeroLacks,
                 captureOrder);
         }
 

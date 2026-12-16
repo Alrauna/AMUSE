@@ -462,21 +462,118 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 LilToonMergeShaderGenerator.Attest(edited));
         }
 
+        // --- per-ID animated uniforms ---------------------------------------
+
         /// <summary>
-        /// Catches: an ID path that later code depends on but that only
-        /// exists for animated per-ID uniforms, which Task 10 adds.
+        /// Catches: per-ID uniforms that break the HLSL of a row or a
+        /// pass, for example a uniform declared where only a static may
+        /// stand, or a Properties line whose type the row declares in
+        /// another form, such as a range.
         /// </summary>
         [Test]
-        public void APerIdAnimatedPropertyIsNotGeneratedYet()
+        public void EachAdmittedRowCompilesWithPerIdUniforms()
         {
-            Assert.Throws<NotSupportedException>(() =>
+            foreach (var row in AdmittedRows)
+            {
+                var shader = Persist(row, PerIdLayout(3));
+
+                Assert.That(
+                    CompileErrors(shader), Is.Empty,
+                    "compile errors of the generated shader for " + row);
+                Assert.That(
+                    shader.FindPropertyIndex("_Cutoff_AmuseId2"), Is.GreaterThanOrEqualTo(0),
+                    "every per-ID uniform is a property of " + row);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 4: per-ID uniforms read at a fixed ID, or the
+        /// plain uniform read instead. ID 0 and ID 1 hold red and green
+        /// per-ID colors, and the plain color is a blue decoy. ---
+        /// </summary>
+        [Test]
+        public void EachIdRendersItsOwnPerIdUniform()
+        {
+            var row = LilToonSourceAttestation.SupportedShaderName;
+            var layout = PerIdLayout(2);
+            var shader = Persist(row, layout);
+            var red = NewSource(row, Red);
+            var green = NewSource(row, Green);
+            var expectedRed = RenderWith(red, 0f);
+            var expectedGreen = RenderWith(green, 0f);
+            Assume.That(
+                AtlasEndToEndTests.LargestChannelDifference(
+                    expectedRed, expectedGreen),
+                Is.GreaterThan(20),
+                "fixture precondition: the two IDs render far apart");
+
+            var generated = NewPerIdGenerated(shader, layout, red, green);
+
+            Assert.That(
+                AtlasEndToEndTests.LargestChannelDifference(
+                    expectedGreen, RenderWith(generated, 1f)),
+                Is.LessThanOrEqualTo(1),
+                "ID 1 renders its own per-ID color");
+            Assert.That(
+                AtlasEndToEndTests.LargestChannelDifference(
+                    expectedRed, RenderWith(generated, 0f)),
+                Is.LessThanOrEqualTo(1),
+                "ID 0 renders its own per-ID color");
+        }
+
+        /// <summary>
+        /// --- Falsifier 5: per-ID values held where Unity does not
+        /// serialize them, such as uniforms that the Properties block
+        /// does not declare. The material renders the same after a save
+        /// and a reload. ---
+        /// </summary>
+        [Test]
+        public void PerIdUniformsRenderTheSameAfterASaveAndAReload()
+        {
+            var row = LilToonSourceAttestation.SupportedShaderName;
+            var layout = PerIdLayout(2);
+            var shader = Persist(row, layout);
+            var red = NewSource(row, Red);
+            var green = NewSource(row, Green);
+            var generated = NewPerIdGenerated(shader, layout, red, green);
+            var before = RenderWith(generated, 1f);
+            Assume.That(
+                AtlasEndToEndTests.LargestChannelDifference(
+                    before, RenderWith(red, 0f)),
+                Is.GreaterThan(20),
+                "fixture precondition: ID 1 renders far from ID 0");
+
+            // The saved copy belongs to the folder, so the scope never
+            // destroys an asset.
+            var saved = new Material(generated);
+            var materialPath = TempFolder + "/PerIdMaterial.mat";
+            AssetDatabase.CreateAsset(saved, materialPath);
+            AssetDatabase.SaveAssets();
+            Resources.UnloadAsset(saved);
+
+            var reloaded = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+
+            Assert.That(
+                AtlasEndToEndTests.LargestChannelDifference(
+                    before, RenderWith(reloaded, 1f)),
+                Is.LessThanOrEqualTo(1));
+        }
+
+        /// <summary>
+        /// Catches: a generator that emits a Properties line for a
+        /// per-ID property that the row does not declare as a number.
+        /// </summary>
+        [Test]
+        public void APerIdPropertyTheRowDoesNotDeclareAsANumberIsRefused()
+        {
+            Assert.Throws<ArgumentException>(() =>
                 LilToonMergeShaderGenerator.Generate(
                     LilToonSourceAttestation.SupportedShaderName,
                     new MergeTableLayout(
                         2,
-                        new[] { ColorEntry() },
+                        Array.Empty<MergeTableEntry>(),
                         Array.Empty<string>(),
-                        new[] { "_Color2nd" },
+                        new[] { "_MainTex" },
                         Array.Empty<string>())));
         }
 
@@ -503,6 +600,55 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         private static MergeTableLayout TwoIdLayout()
         {
             return Layout(2, RichEntries());
+        }
+
+        /// <summary>
+        /// The color and the cutoff as per-ID uniforms, a vector and a
+        /// range, beside two table entries.
+        /// </summary>
+        private static MergeTableLayout PerIdLayout(int idCount)
+        {
+            return new MergeTableLayout(
+                idCount,
+                new[]
+                {
+                    new MergeTableEntry("_AsUnlit", MergeValueKind.Float),
+                    new MergeTableEntry("_Invisible", MergeValueKind.Float),
+                },
+                Array.Empty<string>(),
+                new[] { "_Color", "_Cutoff" },
+                Array.Empty<string>());
+        }
+
+        /// <summary>
+        /// The generated material of a per-ID layout: a copy of the
+        /// first source with a blue decoy as its plain color, its table,
+        /// and each ID's color and cutoff in the per-ID uniforms, set
+        /// the way the merge write sets them.
+        /// </summary>
+        private Material NewPerIdGenerated(
+            Shader shader,
+            MergeTableLayout layout,
+            params Material[] idSources)
+        {
+            var material = _scope.Track(new Material(idSources[0]) { shader = shader });
+            material.renderQueue = idSources[0].renderQueue;
+            material.SetColor("_Color", Color.blue);
+            material.SetTexture(
+                "_AmuseMergeTable",
+                _scope.Track(TableOf(shader, layout, idSources)));
+            MergeWrite.SetPerIdUniforms(
+                material,
+                layout,
+                idSources
+                    .Select(source => (IReadOnlyDictionary<string, MergeValue>)
+                        layout.PerIdAnimated.ToDictionary(
+                            property => property,
+                            property => property == "_Color"
+                                ? MergeValue.Vector(source.GetVector(property))
+                                : MergeValue.Float(source.GetFloat(property))))
+                    .ToList());
+            return material;
         }
 
         private static MergeTableLayout Layout(

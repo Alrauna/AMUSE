@@ -58,6 +58,14 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     /// names at the site. Only a texture that lilToon declares once and
     /// samples only through those macros, after <c>lil_common.hlsl</c>,
     /// can become an array.</item>
+    /// <item>Each per-ID animated property <c>X</c> becomes a static
+    /// variable that the load function sets from the uniform
+    /// <c>X_AmuseId&lt;k&gt;</c> of ID <c>k</c>, selected by
+    /// <c>amuseMaterialId</c>. Each per-ID uniform is declared next to
+    /// the declaration of <c>X</c> in the input base and, hidden, in the
+    /// Properties block with the type and default of <c>X</c>, so a
+    /// saved material keeps its value and an animator binds it. Spec
+    /// section 6.7.</item>
     /// </list>
     /// <para>
     /// Facts this generator depends on (read in the installed sources on
@@ -116,6 +124,9 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
 
         /// <summary>The texture property of the per-ID table.</summary>
         internal const string TableProperty = "_AmuseMergeTable";
+
+        /// <summary>The suffix of a per-ID animated uniform, before the ID.</summary>
+        private const string PerIdSuffix = "_AmuseId";
 
         private const string IdVariable = "amuseMaterialId";
         private const string IdMember = "amuseMaterialIdV2F";
@@ -387,15 +398,19 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         {
             private readonly Dictionary<string, List<string>> declaredTypes;
             private readonly HashSet<string> namedTokens;
+            private readonly string[] rowLines;
 
             internal UniformFacts(
                 Dictionary<string, List<string>> declaredTypes,
-                HashSet<string> namedTokens)
+                HashSet<string> namedTokens,
+                string[] rowLines)
             {
                 this.declaredTypes = declaredTypes ??
                     throw new ArgumentNullException(nameof(declaredTypes));
                 this.namedTokens = namedTokens ??
                     throw new ArgumentNullException(nameof(namedTokens));
+                this.rowLines = rowLines ??
+                    throw new ArgumentNullException(nameof(rowLines));
             }
 
             /// <summary>
@@ -419,6 +434,18 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 }
 
                 return true;
+            }
+
+            /// <summary>
+            /// Whether the generated shader can hold the entry as one
+            /// uniform per ID: it has a table route, and the row
+            /// declares it once as a number in its Properties block, so
+            /// each per-ID uniform can copy that declaration.
+            /// </summary>
+            internal bool HasPerIdRoute(MergeTableEntry entry)
+            {
+                return HasTableRoute(entry) &&
+                       PerIdPropertyLine(rowLines, entry.Property) >= 0;
             }
 
             /// <summary>
@@ -489,7 +516,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             AddTokens(
                 WithoutPropertiesBlock(sources.PassText, "the pass shader"),
                 tokens);
-            facts = new UniformFacts(declaredTypes, tokens);
+            facts = new UniformFacts(declaredTypes, tokens, Lines(sources.RowText));
             return true;
         }
 
@@ -644,12 +671,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             if (layout == null)
             {
                 throw new ArgumentNullException(nameof(layout));
-            }
-
-            if (layout.PerIdAnimated.Count > 0)
-            {
-                throw new NotSupportedException(
-                    "Per-ID animated uniforms are not generated yet.");
             }
 
             var row = RowOf(sources.ShaderRowName);
@@ -926,6 +947,29 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 arrayLines.Add(index, ArrayPropertyText(rowLines[index], property));
             }
 
+            var perIdProperties = new List<string>();
+            foreach (var property in layout.PerIdAnimated)
+            {
+                var index = PerIdPropertyLine(rowLines, property);
+                if (index < 0)
+                {
+                    throw new ArgumentException(
+                        "The row '" + sources.ShaderRowName + "' does not" +
+                        " declare '" + property + "' once as a number.",
+                        nameof(layout));
+                }
+
+                var match = PerIdPropertyPattern(property).Match(rowLines[index]);
+                for (var id = 0; id < layout.IdCount; id++)
+                {
+                    var name = PerIdName(property, id);
+                    perIdProperties.Add(
+                        "[HideInInspector] " + name + " (\"" + name + "\", " +
+                        match.Groups["type"].Value + ") = " +
+                        match.Groups["default"].Value);
+                }
+            }
+
             var customEditor = SingleLine(
                 rowLines,
                 line => line.Trim() == "CustomEditor \"lilToon.lilToonInspector\"",
@@ -967,6 +1011,10 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     output.Add(Indent(line) + "    [HideInInspector] " +
                                TableProperty +
                                " (\"AMUSE merge table\", 2D) = \"black\" {}");
+                    foreach (var perIdProperty in perIdProperties)
+                    {
+                        output.Add(Indent(line) + "    " + perIdProperty);
+                    }
                 }
 
                 if (index == subShader + 2)
@@ -1334,6 +1382,22 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 loads.Add("#endif");
             }
 
+            foreach (var property in layout.PerIdAnimated)
+            {
+                var loadMacro = "AMUSE_LOAD" + property;
+                if (PerIdDeclarations(lines, property, layout.IdCount, loadMacro) == 0)
+                {
+                    throw new ArgumentException(
+                        "The attested lilToon input base declares no" +
+                        " uniform '" + property + "'.",
+                        nameof(layout));
+                }
+
+                loads.Add("#if defined(" + loadMacro + ")");
+                loads.Add("    " + loadMacro);
+                loads.Add("#endif");
+            }
+
             loads.Add("}");
             loads.Add(string.Empty);
             end = lines.FindLastIndex(line => line.Trim().Length > 0);
@@ -1395,6 +1459,118 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 "The table entry '" + entry.Property + "' is a " +
                 entry.Kind + " value, but lilToon declares a " + type + ".",
                 "layout");
+        }
+
+        // --- per-ID animated uniforms ------------------------------------
+
+        /// <summary>
+        /// The name of the per-ID uniform of <paramref name="property"/>
+        /// for one ID, for example <c>_Color_AmuseId1</c>. The merge
+        /// write fills it, and the curve rewrite animates it.
+        /// </summary>
+        internal static string PerIdName(string property, int id)
+        {
+            if (string.IsNullOrEmpty(property))
+            {
+                throw new ArgumentException(
+                    "A per-ID uniform needs a property name.", nameof(property));
+            }
+
+            if (id < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(id), id, "An ID is not negative.");
+            }
+
+            return property + PerIdSuffix +
+                   id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Turns every input base declaration of the property into a
+        /// static of its declared type, declares one uniform of that
+        /// type per ID right after it, and defines
+        /// <paramref name="loadMacro"/> next to it, which sets the
+        /// static to the uniform of <c>amuseMaterialId</c>. Returns the
+        /// number of declarations.
+        /// </summary>
+        private static int PerIdDeclarations(
+            List<string> lines,
+            string property,
+            int idCount,
+            string loadMacro)
+        {
+            var declaration = new Regex(
+                "^(?<lead>\\s*)(?<type>float4|float|int|uint|lilBool)\\s+" +
+                Regex.Escape(property) + "\\s*;\\s*$");
+            var selected = PerIdName(property, 0);
+            for (var id = 1; id < idCount; id++)
+            {
+                selected = "(" + IdVariable + " == " + id + "u ? " +
+                           PerIdName(property, id) + " : " + selected + ")";
+            }
+
+            var found = 0;
+            for (var index = 0; index < lines.Count; index++)
+            {
+                var match = declaration.Match(lines[index]);
+                if (!match.Success)
+                {
+                    continue;
+                }
+
+                found++;
+                var lead = match.Groups["lead"].Value;
+                var type = match.Groups["type"].Value;
+                lines[index] = lead + "static " + type + " " + property + ";";
+                var added = new List<string>();
+                for (var id = 0; id < idCount; id++)
+                {
+                    added.Add(lead + type + " " + PerIdName(property, id) + ";");
+                }
+
+                added.Add(lead + "#define " + loadMacro + " " + property + " = " +
+                          selected + ";");
+                lines.InsertRange(index + 1, added);
+                index += added.Count;
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// The only line of the row that declares the property as a
+        /// number (a float, a range, an int, a color or a vector), or
+        /// -1 when no line or more than one line does.
+        /// </summary>
+        private static int PerIdPropertyLine(string[] rowLines, string property)
+        {
+            var declaration = PerIdPropertyPattern(property);
+            var found = -1;
+            for (var index = 0; index < rowLines.Length; index++)
+            {
+                if (!declaration.IsMatch(rowLines[index]))
+                {
+                    continue;
+                }
+
+                if (found >= 0)
+                {
+                    return -1;
+                }
+
+                found = index;
+            }
+
+            return found;
+        }
+
+        private static Regex PerIdPropertyPattern(string property)
+        {
+            return new Regex(
+                "^(?<lead>.*?)(?<![\\w])" + Regex.Escape(property) +
+                "\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*" +
+                "(?<type>Range\\s*\\([^)]*\\)|Float|Int|Integer|Color|Vector)" +
+                "\\s*\\)\\s*=\\s*(?<default>\\S.*?)\\s*$");
         }
 
         /// <summary>
