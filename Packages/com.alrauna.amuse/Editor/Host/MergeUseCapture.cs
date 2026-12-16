@@ -129,6 +129,7 @@ namespace Alrauna.Amuse.Editor.Host
                     ? RendererAnimationFacts.ObserveGraph(graph, bindings)
                     : null;
             var particleTargets = ParticleShapeTargetsOf(avatarRoot);
+            var clips = graphReady ? ClipsOf(graph) : null;
 
             var outcomes = new List<MergeUseOutcome>();
             var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
@@ -154,7 +155,8 @@ namespace Alrauna.Amuse.Editor.Host
                         particleTargets.TryGetValue(
                             renderer, out var particleSystem)
                             ? particleSystem
-                            : null)
+                            : null,
+                        clips)
                     : null;
                 for (var slotIndex = 0; slotIndex < slots.Length; slotIndex++)
                 {
@@ -191,6 +193,83 @@ namespace Alrauna.Amuse.Editor.Host
             return outcomes;
         }
 
+        /// <summary>The distinct clips of the committed graph, in walk order.</summary>
+        private static List<AnimationClip> ClipsOf(CommittedControllerGraphResult graph)
+        {
+            var clips = new List<AnimationClip>();
+            var seen = new HashSet<AnimationClip>();
+            foreach (var layer in graph.Layers)
+            {
+                foreach (var clip in layer.Clips)
+                {
+                    if (clip != null && seen.Add(clip))
+                    {
+                        clips.Add(clip);
+                    }
+                }
+            }
+
+            return clips;
+        }
+
+        /// <summary>
+        /// The instance-free text of every <c>material.&lt;property&gt;[.c]</c>
+        /// float curve on <paramref name="path"/>, clip by clip: the clip
+        /// position, then per curve the component, the renderer type,
+        /// the wrap modes and the bits of every key field, sorted.
+        /// </summary>
+        private static string CurveSignatureOf(
+            List<AnimationClip> clips, string path, string property)
+        {
+            var text = new StringBuilder();
+            for (var position = 0; position < clips.Count; position++)
+            {
+                var clip = clips[position];
+                var curves = new List<string>();
+                foreach (var binding in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (!string.Equals(binding.path, path, StringComparison.Ordinal) ||
+                        !RendererAnimationFacts.TryStripMaterialProperty(
+                            binding.propertyName, out var stripped) ||
+                        !string.Equals(stripped, property, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var curve = AnimationUtility.GetEditorCurve(clip, binding);
+                    var line = new StringBuilder();
+                    line.Append(binding.propertyName.Substring("material.".Length + property.Length))
+                        .Append('|').Append(binding.type == null ? "?" : binding.type.FullName)
+                        .Append('|').Append((int)curve.preWrapMode)
+                        .Append('|').Append((int)curve.postWrapMode);
+                    foreach (var key in curve.keys)
+                    {
+                        line.Append('|')
+                            .Append(Bits(key.time)).Append(',')
+                            .Append(Bits(key.value)).Append(',')
+                            .Append(Bits(key.inTangent)).Append(',')
+                            .Append(Bits(key.outTangent)).Append(',')
+                            .Append(Bits(key.inWeight)).Append(',')
+                            .Append(Bits(key.outWeight)).Append(',')
+                            .Append((int)key.weightedMode);
+                    }
+
+                    curves.Add(line.ToString());
+                }
+
+                if (curves.Count == 0)
+                {
+                    continue;
+                }
+
+                curves.Sort(StringComparer.Ordinal);
+                text.Append('c').Append(position.ToString(CultureInfo.InvariantCulture))
+                    .Append(':').Append(string.Join(";", curves)).Append('\n');
+            }
+
+            return text.ToString();
+        }
+
         /// <summary>The per-renderer facts every slot of the renderer reads.</summary>
         private sealed class RendererFacts
         {
@@ -202,7 +281,8 @@ namespace Alrauna.Amuse.Editor.Host
                 Mesh mesh,
                 RendererAnimationFacts animation,
                 string unrecognizedBinding,
-                ParticleSystem particleSystem)
+                ParticleSystem particleSystem,
+                List<AnimationClip> clips)
             {
                 Renderer = renderer;
                 RendererIndex = rendererIndex;
@@ -212,6 +292,66 @@ namespace Alrauna.Amuse.Editor.Host
                 Animation = animation;
                 UnrecognizedBinding = unrecognizedBinding;
                 ParticleSystem = particleSystem;
+                Clips = clips;
+            }
+
+            /// <summary>The distinct clips of the committed graph, in walk order.</summary>
+            internal List<AnimationClip> Clips { get; }
+
+            private Dictionary<string, string> curveSignatures;
+            private Dictionary<string, IReadOnlyList<int>> slotsReading;
+
+            /// <summary>See <see cref="CapturedMergeUse.AnimatedCurveSignatures"/>.</summary>
+            internal Dictionary<string, string> CurveSignatures
+            {
+                get
+                {
+                    ReadAnimatedCurves();
+                    return curveSignatures;
+                }
+            }
+
+            /// <summary>See <see cref="CapturedMergeUse.SlotsReadingAnimated"/>.</summary>
+            internal Dictionary<string, IReadOnlyList<int>> SlotsReading
+            {
+                get
+                {
+                    ReadAnimatedCurves();
+                    return slotsReading;
+                }
+            }
+
+            /// <summary>
+            /// Reads, once, the curve signature of every animated
+            /// property on the renderer's path and the slots whose
+            /// material declares it.
+            /// </summary>
+            private void ReadAnimatedCurves()
+            {
+                if (curveSignatures != null)
+                {
+                    return;
+                }
+
+                curveSignatures = new Dictionary<string, string>(StringComparer.Ordinal);
+                slotsReading = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
+                foreach (var name in Animation.AnimatedMaterialPropertyNames)
+                {
+                    curveSignatures[name] = CurveSignatureOf(Clips, Path, name);
+                    var reading = new List<int>();
+                    for (var slot = 0; slot < Slots.Length; slot++)
+                    {
+                        var material = Slots[slot];
+                        if (material != null &&
+                            (IsTextureUniform(name) ||
+                             material.shader.FindPropertyIndex(name) >= 0))
+                        {
+                            reading.Add(slot);
+                        }
+                    }
+
+                    slotsReading[name] = reading;
+                }
             }
 
             internal Renderer Renderer { get; }
@@ -584,6 +724,8 @@ namespace Alrauna.Amuse.Editor.Host
                 swappedSlots,
                 facts.SlotZeroValues,
                 facts.SlotZeroLacks,
+                facts.CurveSignatures,
+                facts.SlotsReading,
                 captureOrder);
         }
 

@@ -81,7 +81,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 int boneWeightBytes = 0,
                 int blendShapeBytes = 0,
                 IDictionary<string, MergeValue> slotZero = null,
-                string[] slotZeroLacks = null)
+                string[] slotZeroLacks = null,
+                IDictionary<string, string> curves = null,
+                IDictionary<string, IReadOnlyList<int>> readingSlots = null)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -117,6 +119,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     swappedSlots ?? (swapped ? new[] { slot } : new int[0]),
                     slotZero ?? new Dictionary<string, MergeValue>(),
                     slotZeroLacks ?? new string[0],
+                    curves ?? new Dictionary<string, string>(),
+                    readingSlots ?? new Dictionary<string, IReadOnlyList<int>>(),
                     Uses.Count));
                 return this;
             }
@@ -1265,15 +1269,17 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(DetailOf(plan, 1), Does.Contain("cannot read"));
         }
 
-        // --- Falsifier 30: one shared uniform, or a table entry, for uses of two renderers that show different defaults. Each ID keeps its own uniform, which the animation can still reach. ---
+        // --- Falsifier 30: one shared uniform, or a table entry, for uses of two renderers that show different defaults. Both renderers animate the color with identical curves, and no other slot reads it, so each ID keeps its own uniform, which the animation still reaches. ---
         [Test]
         public void UsesOfTwoRenderersThatShowDifferentDefaultsGetOneUniformPerId()
         {
             var list = new UseList()
                 .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
-                    slotZero: Color(1f, 0f, 0f))
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0))
                 .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
-                    slotZero: Color(0f, 0f, 1f));
+                    slotZero: Color(0f, 0f, 1f), curves: Curves("same"),
+                    readingSlots: Reading(0));
 
             var verdict = Stage2Of(list, 0, 1);
 
@@ -1283,6 +1289,75 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(verdict.Entries, Is.Empty,
                 "an animated property never becomes a table entry");
             Assert.That(verdict.NeedsGeneration, Is.True);
+        }
+
+        // --- Falsifier 33: per-ID uniforms with a member on a renderer that no curve binds. The rewrite would copy the other renderer's curves onto it, so its slots would follow an animation that never reached them. ---
+        [Test]
+        public void PerIdUniformsRefuseAMemberOnARendererThatNoCurveBinds()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(
+                verdict.Refusal, Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(verdict.Detail, Does.Contain("'Body1'"));
+            Assert.That(verdict.Detail, Does.Contain("no curve"));
+        }
+
+        // --- Falsifier 34: per-ID uniforms on a renderer where a slot outside the group reads the property. That slot keeps the plain uniform, whose default the animator would then take from the merged material, a copy of another renderer's ID 0. ---
+        [Test]
+        public void PerIdUniformsRefuseWhereASlotOutsideTheGroupReadsTheProperty()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0, 2))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f), curves: Curves("same"),
+                    readingSlots: Reading(0));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(
+                verdict.Refusal, Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(verdict.Detail, Does.Contain("Slot 2"));
+            Assert.That(verdict.Detail, Does.Contain("'Body0'"));
+        }
+
+        // --- Falsifier 35: per-ID uniforms for renderers that animate the property differently, or whose curves the capture did not record. One copy of the curves cannot serve both, and the write would throw on avatar input. ---
+        [TestCase("other")]
+        [TestCase(null)]
+        public void PerIdUniformsRefuseRenderersWhoseCurvesDiffer(string secondCurves)
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f),
+                    curves: secondCurves == null ? null : Curves(secondCurves),
+                    readingSlots: Reading(0));
+
+            var verdict = Stage2Of(list, 0, 1);
+
+            Assert.That(
+                verdict.Refusal, Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(verdict.Detail, Does.Contain("differently"));
+        }
+
+        private static IDictionary<string, string> Curves(string signature)
+        {
+            return new Dictionary<string, string> { ["_Color"] = signature };
+        }
+
+        private static IDictionary<string, IReadOnlyList<int>> Reading(params int[] slots)
+        {
+            return new Dictionary<string, IReadOnlyList<int>> { ["_Color"] = slots };
         }
 
         // --- Falsifier 31: per-ID uniforms where the merged material leaves slot 0. The animator then takes each per-ID default from another material, so the use refuses. ---

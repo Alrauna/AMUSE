@@ -668,6 +668,47 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "an empty slot 0 gives no known default");
         }
 
+        // --- Falsifier 14: a capture that compares curves by property name only, or that names only the captured slots as readers. Per-ID uniforms need renderers with identical curves, clip by clip, and no other slot that reads the property. ---
+        [Test]
+        public void EveryUseRecordsItsCurvesAndTheSlotsThatReadEachAnimatedProperty()
+        {
+            var root = NewRoot();
+            AddSkinnedRenderer(
+                root, "Body", NewOpaque(Color.red),
+                Track(new Material(Shader.Find("Unlit/Texture"))),
+                Track(new Material(Shader.Find("Unlit/Color"))),
+                null);
+            AddSkinnedRenderer(root, "Hair", NewOpaque(Color.red));
+            AddSkinnedRenderer(root, "Face", NewOpaque(Color.red));
+            var first = NewClip("First");
+            AnimateFloat(first, "Body", typeof(SkinnedMeshRenderer), "material._Color.r", 0.5f);
+            AnimateFloat(first, "Hair", typeof(SkinnedMeshRenderer), "material._Color.r", 0.5f);
+            AnimateFloat(first, "Face", typeof(SkinnedMeshRenderer), "material._Color.r", 0.7f);
+            var second = NewClip("Second");
+            AnimateFloat(second, "Body", typeof(SkinnedMeshRenderer), "material._Color.g", 0.2f);
+            AnimateFloat(second, "Hair", typeof(SkinnedMeshRenderer), "material._Color.g", 0.2f);
+            AnimateFloat(second, "Face", typeof(SkinnedMeshRenderer), "material._Color.g", 0.2f);
+
+            var outcomes = CaptureUses(root, GraphOf(root, first, second));
+
+            var body = AssertCaptured(outcomes[0]);
+            var hair = AssertCaptured(outcomes[4]);
+            var face = AssertCaptured(outcomes[5]);
+            Assert.That(body.AnimatedCurveSignatures["_Color"], Is.Not.Empty);
+            Assert.That(
+                hair.AnimatedCurveSignatures["_Color"],
+                Is.EqualTo(body.AnimatedCurveSignatures["_Color"]),
+                "identical curves on two paths give one signature");
+            Assert.That(
+                face.AnimatedCurveSignatures["_Color"],
+                Is.Not.EqualTo(body.AnimatedCurveSignatures["_Color"]),
+                "another key value gives another signature");
+            Assert.That(
+                body.SlotsReadingAnimated["_Color"], Is.EqualTo(new[] { 0, 2 }),
+                "a refused slot whose material declares the property reads it too");
+            Assert.That(hair.SlotsReadingAnimated["_Color"], Is.EqualTo(new[] { 0 }));
+        }
+
         /// <summary>
         /// Catches a capture that drops the base vertex of a submesh, or
         /// that counts the bytes of one vertex stream only. The planner

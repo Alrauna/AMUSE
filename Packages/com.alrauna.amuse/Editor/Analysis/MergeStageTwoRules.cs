@@ -309,7 +309,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// The animation never applies in every admitted state, because
         /// the view without the animator is admitted. Per-ID uniforms
         /// take their defaults from slot 0, so they also need the
-        /// merged material in slot 0 of every renderer of the members.
+        /// merged material in slot 0 of every renderer of the members,
+        /// and every such renderer bound with identical curves, with no
+        /// slot outside the group that reads the property.
         /// Returns every animated table property. Those that are
         /// neither shared nor per-ID have no render effect.
         /// </summary>
@@ -385,6 +387,14 @@ namespace Alrauna.Amuse.Editor.Analysis
                     return null;
                 }
 
+                var unshared = PerIdAnimationRefusal(uses, members, property);
+                if (unshared != null)
+                {
+                    refused = Stage2Verdict.Refused(
+                        MergeUseRefusal.AnimatedPropertyNotAdmitted, unshared);
+                    return null;
+                }
+
                 var facts = FactsOf(context, first.ShaderRowName, out var unattested);
                 if (facts == null)
                 {
@@ -449,6 +459,78 @@ namespace Alrauna.Amuse.Editor.Analysis
             return "An animation drives '" + property + "'. AMUSE cannot" +
                    " read the value that slot 0 of renderer '" +
                    use.RendererPath + "' gives it.";
+        }
+
+        /// <summary>
+        /// Null when per-ID uniforms of the property are exact on every
+        /// renderer of the members, otherwise the detail of the refusal.
+        /// The write copies the curves of the property onto every
+        /// renderer path of the group, and the plain uniform of the
+        /// merged material is a copy of ID 0. So every member renderer
+        /// must be bound, all of them must animate the property with
+        /// identical curves, and no slot of theirs outside the group may
+        /// read the property. Spec section 6.7.
+        /// </summary>
+        private static string PerIdAnimationRefusal(
+            IReadOnlyList<CapturedMergeUse> uses, List<int> members, string property)
+        {
+            var prefix = "An animation drives '" + property + "', and it differs" +
+                         " between the slots. ";
+            foreach (var index in members)
+            {
+                var use = uses[index];
+                if (!MergeGroupPlanner.Contains(use.AnimatedPropertyNames, property))
+                {
+                    return prefix + "Renderer '" + use.RendererPath + "' has no curve" +
+                           " of it, so its slots show their own values. One uniform per" +
+                           " slot would make them follow another renderer's animation.";
+                }
+            }
+
+            var first = uses[members[0]];
+            first.AnimatedCurveSignatures.TryGetValue(property, out var curves);
+            foreach (var index in members)
+            {
+                var use = uses[index];
+                if (curves == null ||
+                    !use.AnimatedCurveSignatures.TryGetValue(property, out var other) ||
+                    !string.Equals(other, curves, StringComparison.Ordinal))
+                {
+                    return prefix + "Renderers '" + first.RendererPath + "' and '" +
+                           use.RendererPath + "' animate it differently, so one copy" +
+                           " of the curves cannot serve both.";
+                }
+            }
+
+            foreach (var index in members)
+            {
+                var use = uses[index];
+                if (!use.SlotsReadingAnimated.TryGetValue(property, out var reading))
+                {
+                    return prefix + "AMUSE did not read which slots of renderer '" +
+                           use.RendererPath + "' read it.";
+                }
+
+                foreach (var slot in reading)
+                {
+                    var member = false;
+                    foreach (var other in members)
+                    {
+                        member |= uses[other].RendererIndex == use.RendererIndex &&
+                                  uses[other].SlotIndex == slot;
+                    }
+
+                    if (!member)
+                    {
+                        return prefix + "Slot " + MergeGroupPlanner.Text(slot) +
+                               " of renderer '" + use.RendererPath + "' reads it" +
+                               " outside the group, and the animator would take its" +
+                               " default from the merged material.";
+                    }
+                }
+            }
+
+            return null;
         }
 
         /// <summary>

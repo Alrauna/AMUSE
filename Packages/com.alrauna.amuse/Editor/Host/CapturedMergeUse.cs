@@ -49,6 +49,8 @@ namespace Alrauna.Amuse.Editor.Host
             IEnumerable<int> swappedSlots,
             IDictionary<string, MergeValue> slotZeroValues,
             IEnumerable<string> slotZeroLacks,
+            IDictionary<string, string> animatedCurveSignatures,
+            IDictionary<string, IReadOnlyList<int>> slotsReadingAnimated,
             int captureOrder)
         {
             RendererIndex = rendererIndex;
@@ -130,6 +132,19 @@ namespace Alrauna.Amuse.Editor.Host
                     slotZeroLacks ??
                         throw new ArgumentNullException(
                             nameof(slotZeroLacks))));
+            AnimatedCurveSignatures = new ReadOnlyDictionary<string, string>(
+                new Dictionary<string, string>(
+                    animatedCurveSignatures ??
+                        throw new ArgumentNullException(nameof(animatedCurveSignatures)),
+                    StringComparer.Ordinal));
+            var reading = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
+            foreach (var pair in slotsReadingAnimated ??
+                     throw new ArgumentNullException(nameof(slotsReadingAnimated)))
+            {
+                reading.Add(pair.Key, new ReadOnlyCollection<int>(new List<int>(pair.Value)));
+            }
+
+            SlotsReadingAnimated = new ReadOnlyDictionary<string, IReadOnlyList<int>>(reading);
             CaptureOrder = captureOrder;
         }
 
@@ -312,6 +327,27 @@ namespace Alrauna.Amuse.Editor.Host
         /// offset vector. It is a renderer fact.
         /// </summary>
         internal IReadOnlyList<string> SlotZeroLacks { get; }
+
+        /// <summary>
+        /// For each animated property of <see cref="AnimatedPropertyNames"/>,
+        /// an instance-free text of every <c>material.&lt;property&gt;[.c]</c>
+        /// float curve on the renderer's path, clip by clip in the walk
+        /// order of the committed graph: the clip position, the
+        /// component, the renderer type, the wrap modes and the bits of
+        /// every key. Two renderers with equal texts follow the same
+        /// animation of the property. It is a renderer fact. Spec
+        /// section 6.7.
+        /// </summary>
+        internal IReadOnlyDictionary<string, string> AnimatedCurveSignatures { get; }
+
+        /// <summary>
+        /// For each animated property of <see cref="AnimatedPropertyNames"/>,
+        /// the slot indices of the renderer whose material declares it,
+        /// ascending, captured or not. A texture uniform counts on every
+        /// slot with a material, because its declaration is not read.
+        /// It is a renderer fact.
+        /// </summary>
+        internal IReadOnlyDictionary<string, IReadOnlyList<int>> SlotsReadingAnimated { get; }
 
         internal int CaptureOrder { get; }
     }
