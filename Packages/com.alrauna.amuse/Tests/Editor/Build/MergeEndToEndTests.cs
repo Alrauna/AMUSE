@@ -169,9 +169,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// An opted in avatar root with merging on. Alpha separation is
         /// off unless the test asks for it. Atlasing is off by default.
+        /// Extra Memory is 0 MB, the default, unless the test needs a
+        /// merge that adds bytes.
         /// </summary>
         private GameObject NewMergeOnlyRoot(
-            string name, bool alphaSeparationOn = false)
+            string name,
+            bool alphaSeparationOn = false,
+            int extraMemoryMegabytes = 0)
         {
             var root = new GameObject(name);
             var component =
@@ -193,6 +197,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(mergeSwitch, Is.Not.Null,
                 "AmuseAvatarOptimizer._materialMergingEnabled field pin");
             mergeSwitch.boolValue = true;
+            var extraMemory = serialized.FindProperty("_extraMemoryMegabytes");
+            Assert.That(extraMemory, Is.Not.Null,
+                "AmuseAvatarOptimizer._extraMemoryMegabytes field pin");
+            extraMemory.intValue = extraMemoryMegabytes;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return root;
         }
@@ -914,7 +922,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void TwoLilToonSlotsWithDifferentColorsOnOneRendererBecomeOneSlotAndRenderAsBefore()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge colors");
+            var root = NewMergeOnlyRoot("AMUSE merge colors", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             try
             {
@@ -1008,7 +1016,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void TwoLitSlotsWithDifferentColorsRenderAsBeforeUnderADirectionalLight()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge lit");
+            var root = NewMergeOnlyRoot("AMUSE merge lit", extraMemoryMegabytes: 1);
             var lightObject = new GameObject("AMUSE merge light");
             var ambientMode = RenderSettings.ambientMode;
             var ambientLight = RenderSettings.ambientLight;
@@ -1112,7 +1120,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             using var assets = new OverrideTemporaryDirectoryScope(
                 TempFolder + "/Saved");
-            var root = NewMergeOnlyRoot("AMUSE merge saved");
+            var root = NewMergeOnlyRoot("AMUSE merge saved", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             try
             {
@@ -1186,7 +1194,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void ASourceMaterialAlsoUsedByAnUnmergedRendererStaysUnchangedThere()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge shared material");
+            var root = NewMergeOnlyRoot("AMUSE merge shared material", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             try
             {
@@ -1374,6 +1382,616 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
             finally
             {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- texture routes and Extra Memory (spec 6.6, 6.10) -------------
+
+        /// <summary>
+        /// Every fact of a source texture: its contents, its serialized
+        /// state and the settings of its importer.
+        /// </summary>
+        private static string TextureDigest(Texture2D texture)
+        {
+            var importer = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(texture));
+            return texture.imageContentsHash + "|" +
+                   EditorJsonUtility.ToJson(texture) + "|" +
+                   (importer == null ? "no importer" : EditorJsonUtility.ToJson(importer));
+        }
+
+        /// <summary>
+        /// One imported, mipmapped, uncompressed source of
+        /// <paramref name="size"/> texels: a checker of 16 texel blocks,
+        /// or one color when both colors are equal. Bilinear filtering
+        /// and no anisotropy keep the render comparison stable.
+        /// </summary>
+        private static Texture2D ImportTexture(
+            string name, Color32 even, Color32 odd, int size = 64)
+        {
+            var pixels = new Color32[size * size];
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    pixels[y * size + x] = ((x / 16 + y / 16) % 2 == 0) ? even : odd;
+                }
+            }
+
+            return TestTextureImport.WritePng(
+                TempFolder + "/" + name + ".png",
+                size,
+                size,
+                pixels,
+                importer =>
+                {
+                    importer.mipmapEnabled = true;
+                    importer.textureCompression =
+                        TextureImporterCompression.Uncompressed;
+                    importer.filterMode = FilterMode.Bilinear;
+                    importer.anisoLevel = 0;
+                });
+        }
+
+        /// <summary>
+        /// A fresh lilToon 2.4.1 material, whose VRChat fallback reads
+        /// the main texture, with a pattern on the main texture.
+        /// </summary>
+        private Material NewPatternLilToon(string name, Texture2D mainTexture)
+        {
+            var material = NewLilToon(name, Color.white, 0f);
+            material.SetTexture("_MainTex", mainTexture);
+            return material;
+        }
+
+        /// <summary>
+        /// A lilToon material with a dark base and the matcap on, so the
+        /// matcap texture decides the color of the slot.
+        /// </summary>
+        private Material NewMatcapLilToon(string name, Texture2D matcap)
+        {
+            var material = NewLilToon(name, new Color(0.2f, 0.2f, 0.2f, 1f), 0f);
+            material.SetFloat("_UseMatCap", 1f);
+            material.SetTexture("_MatCapTex", matcap);
+            return material;
+        }
+
+        /// <summary>
+        /// --- Falsifier 7: an atlas route that rewrites UV0 for one
+        /// page while the merged material keeps a source texture, or
+        /// that maps a use onto another use's region. Two lilToon slots
+        /// whose different main textures the atlas capture admits share
+        /// one page on one merged material, with the fallback reading
+        /// the main texture, and each half renders as before. The
+        /// Atlasing switch stays off. ---
+        /// </summary>
+        [Test]
+        public void DifferentMainTexturesOnTheAtlasRouteShareOnePageAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge atlas", extraMemoryMegabytes: 4);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var redTexture = ImportTexture(
+                    "merge atlas red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var greenTexture = ImportTexture(
+                    "merge atlas green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
+                var red = NewPatternLilToon("merge atlas red", redTexture);
+                var green = NewPatternLilToon("merge atlas green", greenTexture);
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(redTexture), TextureDigest(greenTexture),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                var merged = renderer.sharedMaterials[0];
+                var page = merged.GetTexture("_MainTex");
+                Assert.That(page, Is.Not.SameAs(redTexture));
+                Assert.That(page, Is.Not.SameAs(greenTexture));
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(page));
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.TextureRoutes,
+                    Does.Contain(("_MainTex", MergeTextureRoute.AtlasPage)));
+                Assert.That(group.AddedBytes, Is.GreaterThan(0));
+                Assert.That(state.MergeAddedBytes, Is.EqualTo(group.AddedBytes));
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "each half renders its own main texture as before");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(redTexture), TextureDigest(greenTexture),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 8: an array route that orders its layers by
+        /// another rule than the ID, or that keeps one source texture
+        /// for every ID. Two lilToon slots whose matcaps differ, with
+        /// one shape, become array layers on one merged material, and
+        /// each half renders its own matcap as before. ---
+        /// </summary>
+        [Test]
+        public void DifferentMatcapTexturesOfEqualShapeBecomeArrayLayersAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge matcap", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var redMatcap = ImportTexture(
+                    "merge matcap red", new Color32(150, 10, 10, 200), new Color32(150, 10, 10, 200), 32);
+                var greenMatcap = ImportTexture(
+                    "merge matcap green", new Color32(10, 130, 20, 200), new Color32(10, 130, 20, 200), 32);
+                var red = NewMatcapLilToon("merge matcap red", redMatcap);
+                var green = NewMatcapLilToon("merge matcap green", greenMatcap);
+                var sourceMesh = Track(NewLitSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                renderer.sharedMaterials = new[] { red, red };
+                var allRed = AtlasEndToEndTests.RenderQuad(renderer);
+                renderer.sharedMaterials = new[] { red, green };
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(before, allRed),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the matcap decides the color of a half");
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(redMatcap), TextureDigest(greenMatcap),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                var merged = renderer.sharedMaterials[0];
+                var array = merged.GetTexture("_MatCapTex") as Texture2DArray;
+                Assert.That(array, Is.Not.Null);
+                Assert.That(array.depth, Is.EqualTo(2));
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(array));
+                var group = state.MergeGroups.Single();
+                Assert.That(group.TextureRoutes,
+                    Is.EqualTo(new[] { ("_MatCapTex", MergeTextureRoute.ArrayLayer) }));
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "each half renders its own matcap as before");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(redMatcap), TextureDigest(greenMatcap),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// Catches an array route that stretches one matcap to the size
+        /// of the other. Matcaps of different sizes keep their slots and
+        /// refuse with TextureNotMergeable.
+        /// </summary>
+        [Test]
+        public void MatcapTexturesOfDifferentSizesRefuseWithTextureNotMergeable()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge matcap sizes", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var small = ImportTexture(
+                    "merge matcap small", new Color32(150, 10, 10, 200), new Color32(150, 10, 10, 200), 32);
+                var large = ImportTexture(
+                    "merge matcap large", new Color32(10, 130, 20, 200), new Color32(10, 130, 20, 200), 64);
+                var red = NewMatcapLilToon("merge matcap small", small);
+                var green = NewMatcapLilToon("merge matcap large", large);
+                var sourceMesh = Track(NewLitSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(small), TextureDigest(large),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.TextureNotMergeable,
+                        MergeUseRefusal.TextureNotMergeable,
+                    }));
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("'_MatCapTex'"));
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(small), TextureDigest(large),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- Falsifier 1: a fallback-visible texture routed to an array. _MainTex outside the atlas route refuses, never an array. ---
+        /// <summary>
+        /// Both main textures carry a tiling of 2, which the atlas
+        /// capture refuses, so the textures stay outside the atlas
+        /// route. lilToon could sample <c>_MainTex</c> from an array,
+        /// but the VRChat fallback could not.
+        /// </summary>
+        [Test]
+        public void AFallbackVisibleTextureNeverBecomesAnArrayLayer()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge fallback texture", extraMemoryMegabytes: 4);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var redTexture = ImportTexture(
+                    "merge fallback red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var greenTexture = ImportTexture(
+                    "merge fallback green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
+                var red = NewPatternLilToon("merge fallback red", redTexture);
+                var green = NewPatternLilToon("merge fallback green", greenTexture);
+                red.SetTextureScale("_MainTex", new Vector2(2f, 2f));
+                green.SetTextureScale("_MainTex", new Vector2(2f, 2f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(redTexture), TextureDigest(greenTexture),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.AmuseOwnedObjects.OfType<Texture2DArray>(), Is.Empty,
+                    "no array was built");
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.TextureNotMergeable,
+                        MergeUseRefusal.TextureNotMergeable,
+                    }));
+                Assert.That(state.MergeUseRefusals[0].Detail,
+                    Does.Contain("'_MainTex'").And.Contain("atlas"));
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(redTexture), TextureDigest(greenTexture),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 9: tiling held where the shader cannot read it
+        /// per ID (H7). Two slots share one main texture with different
+        /// tiling. Each ID reads its own tiling from the table, and each
+        /// half renders as before. ---
+        /// </summary>
+        [Test]
+        public void EqualTexturesWithDifferentTilingRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge tiling", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var texture = ImportTexture(
+                    "merge tiling", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var once = NewHiddenFallbackLilToon("merge tiling once", Color.white);
+                var twice = NewHiddenFallbackLilToon("merge tiling twice", Color.white);
+                once.SetTexture("_MainTex", texture);
+                twice.SetTexture("_MainTex", texture);
+                twice.SetTextureScale("_MainTex", new Vector2(2f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, once, twice);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(once), MaterialDigest(twice),
+                    TextureDigest(texture),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                Assert.That(renderer.sharedMaterials[0].GetTexture("_MainTex"), Is.SameAs(texture));
+                Assert.That(state.MergeGroups.Single().TextureRoutes, Is.Empty);
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "each half renders with its own tiling as before");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(once), MaterialDigest(twice),
+                        TextureDigest(texture),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 10: a budget the pass never applies (P6). At
+        /// the default 0 MB, a pair that needs a generated group keeps
+        /// both slots, each refuses with ExtraMemoryBudget, and the
+        /// detail states the value and the limit in MB and in bytes. ---
+        /// </summary>
+        [Test]
+        public void AGeneratedPairOverExtraMemoryKeepsItsSlotsAndStatesTheLimit()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge over budget");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon(
+                    "merge budget red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge budget blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
+                Assert.That(
+                    renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.ExtraMemoryBudget,
+                        MergeUseRefusal.ExtraMemoryBudget,
+                    }));
+                Assert.That(state.MergeUseRefusals[0].Detail,
+                    Does.Contain(" bytes). Extra Memory allows 0.0 MB (0 bytes)."));
+                Assert.That(
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 11: a byte count that misses what a split copies
+        /// besides the vertex streams (H8). On a skinned mesh with blend
+        /// shapes, the bytes the merge states are at least the bytes the
+        /// clone really grew by: the widened UV0, the split vertices,
+        /// their bone weights and their blend shape deltas. ---
+        /// </summary>
+        [Test]
+        public void TheStatedBytesCoverTheRealGrowthOfASkinnedCloneWithBlendShapes()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge skinned bytes", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon(
+                    "merge skinned red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge skinned blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                sourceMesh.boneWeights = Enumerable.Repeat(
+                    new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 4).ToArray();
+                sourceMesh.bindposes = new[] { Matrix4x4.identity };
+                var delta = Enumerable.Repeat(new Vector3(0.01f, 0.02f, 0.03f), 4).ToArray();
+                sourceMesh.AddBlendShapeFrame("first", 100f, delta, delta, delta);
+                sourceMesh.AddBlendShapeFrame("second", 100f, delta, delta, delta);
+                var child = new GameObject("body");
+                child.transform.SetParent(root.transform, false);
+                var renderer = child.AddComponent<SkinnedMeshRenderer>();
+                renderer.sharedMesh = sourceMesh;
+                renderer.bones = new[] { child.transform };
+                renderer.rootBone = child.transform;
+                renderer.sharedMaterials = new[] { red, blue };
+                var sourceBytes = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(sourceMesh);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1),
+                    "fixture precondition: the pair merges");
+                var clone = renderer.sharedMesh;
+                Assert.That(clone.vertexCount, Is.EqualTo(6),
+                    "fixture precondition: the two diagonal vertices split");
+                Assert.That(clone.blendShapeCount, Is.EqualTo(2));
+                var growth =
+                    UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(clone) - sourceBytes;
+                Assert.That(
+                    growth,
+                    Is.GreaterThan(VertexBufferBytes(clone) - VertexBufferBytes(sourceMesh)),
+                    "fixture precondition: the copies carry more than the vertex streams");
+                Assert.That(state.MergeAddedBytes, Is.GreaterThanOrEqualTo(growth));
+                Assert.That(
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
+                    Is.EqualTo(digests));
+                Assert.That(sourceMesh.blendShapeCount, Is.EqualTo(2));
+                Assert.That(sourceMesh.boneWeights.Length, Is.EqualTo(4));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 12: a write that leaves an empty or half-built
+        /// layer, or keeps the merge, when the source read path cannot
+        /// read a source. The pages and arrays are built before any
+        /// change, so both slots keep their materials and the mesh,
+        /// each refuses with SourceAcquisitionFailed, and no texture the
+        /// group built survives in the state. Checked for the array
+        /// route and for the atlas route. ---
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnUnreadableSourceWithdrawsTheGroupBeforeAnyChange(bool atlasRoute)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge unreadable", extraMemoryMegabytes: 4);
+            var originalAcquire = AtlasPass.AcquireSource;
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var firstTexture = atlasRoute
+                    ? ImportTexture("merge unreadable red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255))
+                    : ImportTexture("merge unreadable red", new Color32(150, 10, 10, 200), new Color32(150, 10, 10, 200), 32);
+                var secondTexture = atlasRoute
+                    ? ImportTexture("merge unreadable green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255))
+                    : ImportTexture("merge unreadable green", new Color32(10, 130, 20, 200), new Color32(10, 130, 20, 200), 32);
+                var first = atlasRoute
+                    ? NewPatternLilToon("merge unreadable red", firstTexture)
+                    : NewMatcapLilToon("merge unreadable red", firstTexture);
+                var second = atlasRoute
+                    ? NewPatternLilToon("merge unreadable green", secondTexture)
+                    : NewMatcapLilToon("merge unreadable green", secondTexture);
+                var sourceMesh = Track(NewLitSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, first, second);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(first), MaterialDigest(second),
+                    TextureDigest(firstTexture), TextureDigest(secondTexture),
+                };
+                AtlasPass.AcquireSource =
+                    (Texture2D source, int count, out AtlasSourceImage image) =>
+                    {
+                        if (source == secondTexture)
+                        {
+                            image = null;
+                            return false;
+                        }
+
+                        return originalAcquire(source, count, out image);
+                    };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, second }));
+                Assert.That(
+                    renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.MergedUseCount, Is.EqualTo(0));
+                Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.SourceAcquisitionFailed,
+                        MergeUseRefusal.SourceAcquisitionFailed,
+                    }));
+                Assert.That(state.MergeUseRefusals[0].Detail,
+                    Does.Contain("'" + secondTexture.name + "'"));
+                Assert.That(
+                    state.AmuseOwnedObjects.Where(owned => owned is Texture),
+                    Is.Empty,
+                    "no page and no array of the withdrawn group survives");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(first), MaterialDigest(second),
+                        TextureDigest(firstTexture), TextureDigest(secondTexture),
+                    },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                AtlasPass.AcquireSource = originalAcquire;
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

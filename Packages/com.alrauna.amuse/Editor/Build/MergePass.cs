@@ -126,7 +126,9 @@ namespace Alrauna.Amuse.Editor.Build
             var settings = new MergePlanSettings(
                 optimizer.ExtraMemoryMegabytes * 1_048_576L,
                 optimizer.AllowDrawOrderChange,
-                optimizer.AllowAddedShaderWork);
+                optimizer.AllowAddedShaderWork,
+                optimizer.MaximumAtlasPageSize,
+                optimizer.ProtectedMipLevelCount);
             var analysis = MergeAnalysis.Analyze(
                 avatarRoot, graph, bindings, settings, D4rkCapture.Absent);
             state.MergeSlotCount = analysis.Outcomes.Count;

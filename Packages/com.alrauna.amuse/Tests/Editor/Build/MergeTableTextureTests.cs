@@ -151,6 +151,57 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }));
         }
 
+        /// <summary>
+        /// Catches: a table that refuses the tiling and offset entry of
+        /// a texture, because the shader declares no property under the
+        /// <c>_ST</c> name, or one that converts it like a color. Unity
+        /// hands the shader the tiling and offset exactly as the
+        /// material holds them, so each ID's texel holds the raw
+        /// vector.
+        /// </summary>
+        [Test]
+        public void ATextureTilingAndOffsetEntryIsStoredAsTheRawVector()
+        {
+            var layout = Layout(
+                new MergeTableEntry("_MatCapTex_ST", MergeValueKind.Vector));
+            var values = new[]
+            {
+                Values(("_MatCapTex_ST",
+                    MergeValue.Vector(new Vector4(0.5f, 0.5f, 0.25f, 0.75f)))),
+                Values(("_MatCapTex_ST",
+                    MergeValue.Vector(new Vector4(2f, 3f, -0.5f, 0.125f)))),
+            };
+
+            var table = _scope.Track(
+                MergeTableTexture.Build(RowShader(), layout, values));
+
+            var texels = table.GetPixelData<float>(0);
+            Assert.That(
+                new[] { texels[0], texels[1], texels[2], texels[3] },
+                Is.EqualTo(new[] { 0.5f, 0.5f, 0.25f, 0.75f }));
+            Assert.That(
+                new[] { texels[4], texels[5], texels[6], texels[7] },
+                Is.EqualTo(new[] { 2f, 3f, -0.5f, 0.125f }));
+        }
+
+        /// <summary>
+        /// Catches: a table that takes any name ending in <c>_ST</c>,
+        /// although no texture of the shader carries it.
+        /// </summary>
+        [Test]
+        public void ATilingEntryOfATextureTheShaderLacksThrows()
+        {
+            Assert.Throws<ArgumentException>(() => MergeTableTexture.Build(
+                RowShader(),
+                Layout(new MergeTableEntry(
+                    "_AmuseNoSuchTexture_ST", MergeValueKind.Vector)),
+                new[]
+                {
+                    Values(("_AmuseNoSuchTexture_ST", MergeValue.Vector(Vector4.one))),
+                    Values(("_AmuseNoSuchTexture_ST", MergeValue.Vector(Vector4.one))),
+                }));
+        }
+
         private static Shader RowShader()
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(

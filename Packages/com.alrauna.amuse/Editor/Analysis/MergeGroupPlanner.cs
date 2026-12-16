@@ -5,13 +5,16 @@ using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Analysis
 {
     /// <summary>
     /// Plans the merge groups of one avatar from its captured uses.
     /// The planner reads immutable evidence and the attested lilToon
-    /// sources, and returns a plan. Spec sections 6.3, 6.4 and 6.8.
+    /// sources, and returns a plan. Spec sections 6.3, 6.4, 6.6 and
+    /// 6.8.
     /// <para>
     /// Inside one renderer, the unswapped uses with equal
     /// <see cref="CapturedMergeUse.HeaderKey"/> form candidate runs.
@@ -36,19 +39,41 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// A run whose uses are all live-equal (equal
     /// <see cref="CapturedMergeUse.LiveValueKey"/>) is a canonical
     /// group (stage 1). Any other run becomes a generated group (stage
-    /// 2) when the ID channel is free, every use holds the same
-    /// <see cref="CapturedMergeUse.RemainderKey"/> (the merged material
-    /// copies everything outside the table from its ID 0 use), and
-    /// every differing table property has a table route or is
-    /// ignored. Each use gets its own ID, in submesh order. A run
-    /// that cannot become a generated group refuses its uses with the
-    /// first failing rule, and its live-equal uses still form
-    /// canonical groups where draw order allows. A run beyond
-    /// <see cref="MergeTableLayout.MaximumIdCount"/> IDs or
-    /// <see cref="MergeTableLayout.MaximumTableBytes"/> splits into
-    /// groups in submesh order, and a use left alone refuses with
+    /// 2) when the ID channel is free, every texture has a route, every
+    /// use holds the same <see cref="CapturedMergeUse.RemainderKey"/>
+    /// (the merged material copies everything outside the table and
+    /// the textures from its ID 0 use), and every differing table
+    /// property has a table route or is ignored. Each use gets its own
+    /// ID, in submesh order. A run that cannot become a generated group
+    /// refuses its uses with the first failing rule, and its
+    /// live-equal uses still form canonical groups where draw order
+    /// allows. A run beyond <see cref="MergeTableLayout.MaximumIdCount"/>
+    /// IDs or <see cref="MergeTableLayout.MaximumTableBytes"/> splits
+    /// into groups in submesh order, and a use left alone refuses with
     /// <see cref="MergeUseRefusal.TableLimit"/>.
     /// </para>
+    /// <para>
+    /// Each texture property of a generated group takes one route
+    /// (spec section 6.6), and a texture without one refuses the run
+    /// with <see cref="MergeUseRefusal.TextureNotMergeable"/>:
+    /// </para>
+    /// <list type="bullet">
+    /// <item>Equal textures stay one shared binding. A tiling and
+    /// offset that differs becomes the table entry
+    /// <c>&lt;texture&gt;_ST</c>.</item>
+    /// <item>A texture of the lilToon 2.4.1 reviewed atlas route moves,
+    /// with every other route texture, onto one atlas page when the
+    /// atlas capture admits every use. The pages come from
+    /// <see cref="AtlasPlacementPlanner"/>, whether or not Atlasing is
+    /// on, and UV0 is rewritten per use.</item>
+    /// <item>Any other texture becomes a texture array with one layer
+    /// per ID when it is not fallback-visible, every ID binds a 2D
+    /// texture of equal size, mip count, format (with its color space)
+    /// and sampler state, and lilToon samples it so that an array can
+    /// follow (<see cref="LilToonMergeShaderGenerator.SupportsArrayTexture"/>).
+    /// A fallback-visible texture may only take the atlas route,
+    /// because the VRChat fallback cannot sample an array.</item>
+    /// </list>
     /// <para>
     /// A use that joins no group and has no other refusal refuses with
     /// the header difference to the first other unswapped use of its
@@ -59,11 +84,14 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// </para>
     /// <para>
     /// Renderers that share one mesh share one clone. When their
-    /// submesh grouping or their IDs differ, every group on that mesh
-    /// refuses with
+    /// submesh grouping, their IDs or their atlas regions differ, every
+    /// group on that mesh refuses with
     /// <see cref="MergeUseRefusal.SharedMeshAssignmentDiffers"/>, so
-    /// the mesh is never duplicated. The bytes of a clone count once,
-    /// on the generated groups of the first renderer of the mesh.
+    /// the mesh is never duplicated. The vertex bytes of a clone count
+    /// once, on the generated groups of the first renderer of the mesh.
+    /// The planner applies no budget: the analysis subtracts the
+    /// sources that lose every user and admits the groups against
+    /// Extra Memory with <see cref="MergeBudget"/>.
     /// </para>
     /// </summary>
     internal static class MergeGroupPlanner
@@ -77,16 +105,94 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>The bytes of UV0 per vertex once it holds four floats.</summary>
         private const int WideUv0Bytes = 16;
 
+        /// <summary>The suffix of a texture's tiling and offset vector.</summary>
+        private const string TilingSuffix = "_ST";
+
+        /// <summary>
+        /// The material key every atlas use of one merge group shares.
+        /// The merged material holds each ID's values itself, so the
+        /// pages of the group need equal page facts only.
+        /// </summary>
+        private const string MergeAtlasMaterialKey = "AMUSE merge group";
+
         private static readonly HashSet<string> FallbackNames =
             new HashSet<string>(VRChatFallbackProperties.Names, StringComparer.Ordinal);
+
+        /// <summary>
+        /// Every texture property of the lilToon 2.4.1 reviewed atlas
+        /// route: the member, its copies and the companion routes.
+        /// </summary>
+        private static readonly HashSet<string> AtlasRouteProperties =
+            RoutePropertiesOf(AtlasRouteTable.LilToonReviewedMainColor);
+
+        /// <summary>
+        /// The formats a texture array layer may take: the 0.2.0 atlas
+        /// page formats in their sRGB and linear forms, without the
+        /// three-channel one. GPUs sample a three-channel 2D texture
+        /// after Unity widens it on upload, but they cannot hold a
+        /// three-channel array (measured on 6000.0.67f1: creating an
+        /// <c>R8G8B8_SRGB</c> <c>Texture2DArray</c> fails). The list is
+        /// fixed, so every machine plans alike.
+        /// </summary>
+        private static readonly HashSet<GraphicsFormat> ArrayFormats =
+            new HashSet<GraphicsFormat>
+            {
+                GraphicsFormat.R8G8B8A8_SRGB,
+                GraphicsFormat.R8G8B8A8_UNorm,
+                GraphicsFormat.RGBA_DXT1_SRGB,
+                GraphicsFormat.RGBA_DXT1_UNorm,
+                GraphicsFormat.RGBA_DXT5_SRGB,
+                GraphicsFormat.RGBA_DXT5_UNorm,
+                GraphicsFormat.R_BC4_UNorm,
+                GraphicsFormat.RG_BC5_UNorm,
+                GraphicsFormat.RGBA_BC7_SRGB,
+                GraphicsFormat.RGBA_BC7_UNorm,
+            };
+
+        /// <summary>The planner input and the caches of one plan.</summary>
+        private sealed class Context
+        {
+            internal Context(
+                IReadOnlyList<CapturedMergeUse> uses,
+                IReadOnlyList<CapturedAtlasUse> atlasUses,
+                MergePlanSettings settings)
+            {
+                Uses = uses;
+                AtlasUses = atlasUses;
+                Settings = settings;
+            }
+
+            internal IReadOnlyList<CapturedMergeUse> Uses { get; }
+
+            /// <summary>The admitted atlas evidence of each use, or null.</summary>
+            internal IReadOnlyList<CapturedAtlasUse> AtlasUses { get; }
+
+            internal MergePlanSettings Settings { get; }
+
+            /// <summary>The attested uniform facts of each row, read once per plan.</summary>
+            internal readonly Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>
+                UniformFacts =
+                    new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
+                        StringComparer.Ordinal);
+
+            /// <summary>
+            /// Whether each row and texture can become an array, read
+            /// once per plan, because every answer reads and attests the
+            /// sources again.
+            /// </summary>
+            internal readonly Dictionary<(string Row, string Property), bool> ArraySupport =
+                new Dictionary<(string Row, string Property), bool>();
+        }
 
         /// <summary>One planned group before it becomes a <see cref="MergeGroupPlan"/>.</summary>
         private sealed class Candidate
         {
-            internal Candidate(List<int> members, MergeTableLayout layout)
+            internal Candidate(
+                List<int> members, MergeTableLayout layout, Stage2Verdict verdict)
             {
                 Members = members;
                 Layout = layout;
+                Verdict = layout == null ? null : verdict;
             }
 
             /// <summary>The use indices in submesh order. A use's position is its ID.</summary>
@@ -95,33 +201,68 @@ namespace Alrauna.Amuse.Editor.Analysis
             /// <summary>The table layout, or null for a canonical group.</summary>
             internal MergeTableLayout Layout { get; }
 
-            internal long AddedBytes { get; set; }
+            /// <summary>The stage 2 verdict of a generated group, or null.</summary>
+            internal Stage2Verdict Verdict { get; }
+
+            internal long OwnBytes { get; set; }
+
+            internal long CloneBytes { get; set; }
+
+            internal bool ChargesClone { get; set; }
         }
 
         /// <summary>The outcome of the stage 2 rules on a set of uses.</summary>
-        private readonly struct Stage2Verdict
+        private sealed class Stage2Verdict
         {
-            internal Stage2Verdict(
-                MergeUseRefusal refusal,
-                string detail,
-                List<MergeTableEntry> entries)
-            {
-                Refusal = refusal;
-                Detail = detail;
-                Entries = entries;
-            }
-
             /// <summary>The first failing rule, or None.</summary>
-            internal MergeUseRefusal Refusal { get; }
+            internal MergeUseRefusal Refusal { get; set; } = MergeUseRefusal.None;
 
-            internal string Detail { get; }
+            internal string Detail { get; set; } = string.Empty;
+
+            /// <summary>The table entries, sorted ordinal.</summary>
+            internal List<MergeTableEntry> Entries { get; } = new List<MergeTableEntry>();
+
+            /// <summary>The textures that become arrays, sorted ordinal.</summary>
+            internal List<string> ArrayTextures { get; } = new List<string>();
 
             /// <summary>
-            /// The table entries, sorted ordinal. Empty when every
-            /// differing property is ignored, so one material renders
-            /// every use.
+            /// The textures whose tiling and offset differ and that stay
+            /// off the atlas, sorted ordinal.
             /// </summary>
-            internal List<MergeTableEntry> Entries { get; }
+            internal List<string> TilingDiffers { get; } = new List<string>();
+
+            /// <summary>The atlas plan of one main page, or null.</summary>
+            internal AtlasGroupPlan Atlas { get; set; }
+
+            /// <summary>The atlas uses in capture order, as the atlas plan reads them.</summary>
+            internal List<CapturedAtlasUse> AtlasUses { get; } = new List<CapturedAtlasUse>();
+
+            /// <summary>
+            /// The placement on the main page of each member, by member
+            /// position, or null without an atlas plan.
+            /// </summary>
+            internal int[] PlacementOfMember { get; set; }
+
+            internal List<(string Property, MergeTextureRoute Route)> Routes { get; } =
+                new List<(string Property, MergeTextureRoute Route)>();
+
+            internal List<(int TextureInstanceId, long Bytes)> RouteSources { get; } =
+                new List<(int TextureInstanceId, long Bytes)>();
+
+            /// <summary>The bytes of the pages and arrays.</summary>
+            internal long TextureBytes { get; set; }
+
+            /// <summary>
+            /// Whether one material cannot render every use: a table
+            /// entry, an array or an atlas page.
+            /// </summary>
+            internal bool NeedsGeneration =>
+                Entries.Count > 0 || ArrayTextures.Count > 0 || Atlas != null;
+
+            internal static Stage2Verdict Refused(MergeUseRefusal refusal, string detail)
+            {
+                return new Stage2Verdict { Refusal = refusal, Detail = detail };
+            }
         }
 
         /// <summary>The per-renderer planning state.</summary>
@@ -142,8 +283,14 @@ namespace Alrauna.Amuse.Editor.Analysis
                 new Dictionary<int, (MergeUseRefusal, string)>();
         }
 
+        /// <summary>
+        /// The plan of <paramref name="uses"/>. <paramref name="atlasUses"/>
+        /// holds, for each use at the same index, the atlas evidence of
+        /// its slot when the atlas capture admitted it, or null.
+        /// </summary>
         internal static MergePlan Plan(
             IReadOnlyList<CapturedMergeUse> uses,
+            IReadOnlyList<CapturedAtlasUse> atlasUses,
             IReadOnlyList<D4rkPredictedGroup> d4rkGroups,
             MergePlanSettings settings)
         {
@@ -152,11 +299,24 @@ namespace Alrauna.Amuse.Editor.Analysis
                 throw new ArgumentNullException(nameof(uses));
             }
 
+            if (atlasUses == null)
+            {
+                throw new ArgumentNullException(nameof(atlasUses));
+            }
+
+            if (atlasUses.Count != uses.Count)
+            {
+                throw new ArgumentException(
+                    "The atlas evidence needs one entry per use.",
+                    nameof(atlasUses));
+            }
+
             if (d4rkGroups == null)
             {
                 throw new ArgumentNullException(nameof(d4rkGroups));
             }
 
+            var context = new Context(uses, atlasUses, settings);
             var refusals =
                 new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>();
 
@@ -177,16 +337,12 @@ namespace Alrauna.Amuse.Editor.Analysis
                 list.Add(index);
             }
 
-            var uniformFacts =
-                new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
-                    StringComparer.Ordinal);
             var groupsOfRenderer = new List<List<Candidate>>();
             foreach (var rendererUses in renderers)
             {
                 rendererUses.Sort((left, right) =>
                     uses[left].SubmeshIndex.CompareTo(uses[right].SubmeshIndex));
-                groupsOfRenderer.Add(
-                    GroupsOf(uses, rendererUses, settings, uniformFacts, refusals));
+                groupsOfRenderer.Add(GroupsOf(context, rendererUses, refusals));
             }
 
             var refusedRenderers = RefuseDifferingSharedMeshes(
@@ -212,6 +368,57 @@ namespace Alrauna.Amuse.Editor.Analysis
             return new MergePlan(groups, refusals);
         }
 
+        /// <summary>
+        /// The value of one table entry for a use: a table property of
+        /// the row, or the tiling and offset vector of a texture of the
+        /// row under its <c>_ST</c> name. The write fills the table with
+        /// it.
+        /// </summary>
+        internal static MergeValue EntryValueOf(CapturedMergeUse use, string property)
+        {
+            if (use == null)
+            {
+                throw new ArgumentNullException(nameof(use));
+            }
+
+            if (property == null)
+            {
+                throw new ArgumentNullException(nameof(property));
+            }
+
+            if (use.TableValues.TryGetValue(property, out var value))
+            {
+                return value;
+            }
+
+            if (property.EndsWith(TilingSuffix, StringComparison.Ordinal) &&
+                use.Textures.TryGetValue(
+                    property.Substring(0, property.Length - TilingSuffix.Length),
+                    out var binding))
+            {
+                return binding.ScaleOffset;
+            }
+
+            throw new InvalidOperationException(
+                "Two uses with one header capture different table" +
+                " properties.");
+        }
+
+        private static HashSet<string> RoutePropertiesOf(AtlasRouteTable table)
+        {
+            var properties = new HashSet<string>(StringComparer.Ordinal)
+            {
+                table.MemberProperty,
+            };
+            properties.UnionWith(table.MemberCopyProperties);
+            foreach (var route in table.CompanionRoutes)
+            {
+                properties.Add(route.Property);
+            }
+
+            return properties;
+        }
+
         // --- one renderer ------------------------------------------------
 
         /// <summary>
@@ -220,12 +427,12 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// one refusal in <paramref name="refusals"/>.
         /// </summary>
         private static List<Candidate> GroupsOf(
-            IReadOnlyList<CapturedMergeUse> uses,
+            Context context,
             List<int> rendererUses,
-            MergePlanSettings settings,
-            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
             List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals)
         {
+            var uses = context.Uses;
+            var settings = context.Settings;
             var useOfSubmesh = new Dictionary<int, int>();
             foreach (var index in rendererUses)
             {
@@ -275,11 +482,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                 {
                     if (AllLiveEqual(uses, run))
                     {
-                        plan.Groups.Add(new Candidate(run, null));
+                        plan.Groups.Add(new Candidate(run, null, null));
                         continue;
                     }
 
-                    PlanStage2Run(uses, useOfSubmesh, run, settings, uniformFacts, plan);
+                    PlanStage2Run(context, useOfSubmesh, run, plan);
                 }
             }
 
@@ -354,14 +561,14 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// order allows.
         /// </summary>
         private static void PlanStage2Run(
-            IReadOnlyList<CapturedMergeUse> uses,
+            Context context,
             Dictionary<int, int> useOfSubmesh,
             List<int> run,
-            MergePlanSettings settings,
-            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
             RendererPlan plan)
         {
-            var verdict = Stage2(uses, run, uniformFacts);
+            var uses = context.Uses;
+            var settings = context.Settings;
+            var verdict = Stage2(context, run);
             if (verdict.Refusal != MergeUseRefusal.None)
             {
                 foreach (var index in run)
@@ -373,21 +580,23 @@ namespace Alrauna.Amuse.Editor.Analysis
                 return;
             }
 
-            if (verdict.Entries.Count == 0)
+            if (!verdict.NeedsGeneration)
             {
                 // Every differing property is ignored, so the first
                 // material renders every use as it did.
-                plan.Groups.Add(new Candidate(run, null));
+                plan.Groups.Add(new Candidate(run, null, null));
                 return;
             }
 
-            var largestIdCount = Math.Min(
-                MergeTableLayout.MaximumIdCount,
-                MergeTableLayout.MaximumTableBytes /
-                (verdict.Entries.Count * 16));
+            var largestIdCount = verdict.Entries.Count == 0
+                ? MergeTableLayout.MaximumIdCount
+                : Math.Min(
+                    MergeTableLayout.MaximumIdCount,
+                    MergeTableLayout.MaximumTableBytes /
+                    (verdict.Entries.Count * 16));
             if (run.Count <= largestIdCount)
             {
-                plan.Groups.Add(new Candidate(run, LayoutOf(run, verdict)));
+                plan.Groups.Add(new Candidate(run, LayoutOf(run, verdict), verdict));
                 return;
             }
 
@@ -409,14 +618,14 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 if (AllLiveEqual(uses, piece))
                 {
-                    plan.Groups.Add(new Candidate(piece, null));
+                    plan.Groups.Add(new Candidate(piece, null, null));
                     continue;
                 }
 
                 // A piece is a subset of the run, so the rules that held
-                // for the run hold for it. Its table holds only the
-                // properties that differ inside the piece.
-                var pieceVerdict = Stage2(uses, piece, uniformFacts);
+                // for the run hold for it. Its table and its textures
+                // hold only what differs inside the piece.
+                var pieceVerdict = Stage2(context, piece);
                 if (pieceVerdict.Refusal != MergeUseRefusal.None)
                 {
                     foreach (var index in piece)
@@ -428,23 +637,25 @@ namespace Alrauna.Amuse.Editor.Analysis
                     continue;
                 }
 
-                plan.Groups.Add(new Candidate(piece, LayoutOf(piece, pieceVerdict)));
+                plan.Groups.Add(
+                    new Candidate(piece, LayoutOf(piece, pieceVerdict), pieceVerdict));
             }
         }
 
         /// <summary>
-        /// The table layout of the members, or null when no entry
-        /// differs, so the first material renders every member.
+        /// The table layout of the members, or null when one material
+        /// renders every member: no table entry, no array and no atlas
+        /// page.
         /// </summary>
         private static MergeTableLayout LayoutOf(
             List<int> members, Stage2Verdict verdict)
         {
-            return verdict.Entries.Count == 0
+            return !verdict.NeedsGeneration
                 ? null
                 : new MergeTableLayout(
                     members.Count,
                     verdict.Entries,
-                    Array.Empty<string>(),
+                    verdict.ArrayTextures,
                     Array.Empty<string>(),
                     Array.Empty<string>());
         }
@@ -486,7 +697,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                 foreach (var canonical in RunsOf(
                     uses, useOfSubmesh, liveClass, settings, ignored))
                 {
-                    plan.Groups.Add(new Candidate(canonical, null));
+                    plan.Groups.Add(new Candidate(canonical, null, null));
                 }
             }
         }
@@ -496,19 +707,17 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>
         /// The stage 2 rules on uses of one renderer with one header, in
         /// order: the ID channel (swaps, unadmitted materials, UV0),
-        /// the textures, then each differing property: fallback
-        /// visibility, animation, property blocks and the table route.
-        /// Spec sections 6.4, 6.5 and 6.8.
+        /// the texture routes, the values outside the table, then each
+        /// differing property: fallback visibility, animation, property
+        /// blocks and the table route. Spec sections 6.4 to 6.6 and 6.8.
         /// </summary>
-        private static Stage2Verdict Stage2(
-            IReadOnlyList<CapturedMergeUse> uses,
-            List<int> members,
-            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts)
+        private static Stage2Verdict Stage2(Context context, List<int> members)
         {
+            var uses = context.Uses;
             var first = uses[members[0]];
             if (first.SwappedSlots.Count > 0)
             {
-                return Refuse(
+                return Stage2Verdict.Refused(
                     MergeUseRefusal.IdChannelReadByMaterial,
                     "Slot " + Text(first.SwappedSlots[0]) + " has an animated" +
                     " material swap. Its swap targets are not captured, so" +
@@ -517,7 +726,7 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             if (first.UnadmittedSlots.Count > 0)
             {
-                return Refuse(
+                return Stage2Verdict.Refused(
                     MergeUseRefusal.IdChannelReadByMaterial,
                     "Slot " + Text(first.UnadmittedSlots[0]) + " has a" +
                     " material that the merge model does not admit. It could" +
@@ -526,38 +735,28 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             if (first.Uv0Dimension == 0)
             {
-                return Refuse(
+                return Stage2Verdict.Refused(
                     MergeUseRefusal.IdChannelInUse,
                     "The mesh has no UV0.");
             }
 
             if (first.Uv0Dimension != 2)
             {
-                return Refuse(
+                return Stage2Verdict.Refused(
                     MergeUseRefusal.IdChannelInUse,
                     "UV0 of the mesh has " + Text(first.Uv0Dimension) +
                     " components. Only a mesh with two can hold the ID.");
             }
 
-            var textures = new List<string>(first.Textures.Keys);
-            textures.Sort(StringComparer.Ordinal);
-            foreach (var property in textures)
+            var verdict = new Stage2Verdict();
+            if (!RouteTextures(context, members, verdict))
             {
-                foreach (var index in members)
-                {
-                    if (!SameBinding(first.Textures[property], BindingOf(uses[index], property)))
-                    {
-                        return Refuse(
-                            MergeUseRefusal.TextureNotMergeable,
-                            "The texture '" + property + "' or its tiling" +
-                            " and offset differs between the slots. Only" +
-                            " equal textures merge.");
-                    }
-                }
+                return verdict;
             }
 
             // The merged material copies everything outside the table
-            // from its ID 0 use, so it must be equal for every use.
+            // and the textures from its ID 0 use, so it must be equal
+            // for every use.
             foreach (var index in members)
             {
                 var other = uses[index];
@@ -566,7 +765,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                         first.NonFallbackRemainderKey,
                         StringComparison.Ordinal))
                 {
-                    return Refuse(
+                    return Stage2Verdict.Refused(
                         MergeUseRefusal.NoMergeModel,
                         "The slots differ in '" +
                         FirstKeyDifference(
@@ -580,7 +779,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                         first.RemainderKey,
                         StringComparison.Ordinal))
                 {
-                    return Refuse(
+                    return Stage2Verdict.Refused(
                         MergeUseRefusal.FallbackValueDiffers,
                         "The slots differ in the saved value '" +
                         FirstKeyDifference(first.RemainderKey, other.RemainderKey) +
@@ -594,7 +793,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 foreach (var index in members)
                 {
-                    if (ValueOf(uses[index], pair.Key) != pair.Value)
+                    if (EntryValueOf(uses[index], pair.Key) != pair.Value)
                     {
                         differing.Add(pair.Key);
                         break;
@@ -602,24 +801,27 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
-            differing.Sort(StringComparer.Ordinal);
-            if (differing.Count == 0)
+            foreach (var texture in verdict.TilingDiffers)
             {
-                return Refuse(
+                differing.Add(texture + TilingSuffix);
+            }
+
+            differing.Sort(StringComparer.Ordinal);
+            if (differing.Count == 0 && verdict.Routes.Count == 0)
+            {
+                return Stage2Verdict.Refused(
                     MergeUseRefusal.NoMergeModel,
                     "The slots differ in a value that the merge model does" +
                     " not capture.");
             }
 
-            if (!string.Equals(
-                    HeaderValue(first.HeaderKey, "fallback"), HiddenFallback,
-                    StringComparison.Ordinal))
+            if (!IsHiddenFallback(first))
             {
                 foreach (var property in differing)
                 {
-                    if (FallbackNames.Contains(property))
+                    if (IsFallbackVisible(property))
                     {
-                        return Refuse(
+                        return Stage2Verdict.Refused(
                             MergeUseRefusal.FallbackValueDiffers,
                             "The VRChat fallback shader reads '" + property +
                             "', and it differs between the slots.");
@@ -631,7 +833,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 if (Contains(first.AnimatedPropertyNames, property))
                 {
-                    return Refuse(
+                    return Stage2Verdict.Refused(
                         MergeUseRefusal.AnimatedPropertyNotAdmitted,
                         "An animation drives '" + property + "', and it" +
                         " differs between the slots.");
@@ -644,7 +846,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                 {
                     if (Contains(uses[index].PropertyBlockNames, property))
                     {
-                        return Refuse(
+                        return Stage2Verdict.Refused(
                             MergeUseRefusal.PropertyBlockOnDifferingProperty,
                             "A property block sets '" + property + "', and" +
                             " it differs between the slots.");
@@ -652,39 +854,30 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
-            if (!uniformFacts.TryGetValue(first.ShaderRowName, out var known))
+            if (differing.Count == 0)
             {
-                LilToonMergeShaderGenerator.TryUniformFactsOf(
-                    first.ShaderRowName, out var read, out var unattested);
-                known = (read, unattested);
-                uniformFacts.Add(first.ShaderRowName, known);
+                return verdict;
             }
 
-            if (known.Facts == null)
+            var facts = FactsOf(context, first.ShaderRowName, out var unattested);
+            if (facts == null)
             {
-                // A changed install is environment input, so it refuses.
-                return Refuse(
-                    MergeUseRefusal.NoMergeModel,
-                    "The installed lilToon sources do not match the" +
-                    " attested 2.4.1 bytes at " + known.Unattested + ".");
+                return unattested;
             }
 
-            var facts = known.Facts;
-
-            var entries = new List<MergeTableEntry>();
             foreach (var property in differing)
             {
                 var entry = new MergeTableEntry(
-                    property, first.TableValues[property].Kind);
+                    property, EntryValueOf(first, property).Kind);
                 if (facts.HasTableRoute(entry))
                 {
-                    entries.Add(entry);
+                    verdict.Entries.Add(entry);
                     continue;
                 }
 
                 if (facts.IsNamed(property))
                 {
-                    return Refuse(
+                    return Stage2Verdict.Refused(
                         MergeUseRefusal.NoMergeModel,
                         "lilToon reads '" + property + "', and the merge" +
                         " shader cannot read it per slot.");
@@ -694,12 +887,428 @@ namespace Alrauna.Amuse.Editor.Analysis
                 // Properties block, so it has no render effect.
             }
 
-            return new Stage2Verdict(MergeUseRefusal.None, string.Empty, entries);
+            return verdict;
         }
 
-        private static Stage2Verdict Refuse(MergeUseRefusal refusal, string detail)
+        /// <summary>
+        /// The attested uniform facts of the row, read once per plan, or
+        /// null with the refusal of a changed install in
+        /// <paramref name="refused"/>. A changed install is environment
+        /// input, so it refuses instead of throwing.
+        /// </summary>
+        private static LilToonMergeShaderGenerator.UniformFacts FactsOf(
+            Context context, string row, out Stage2Verdict refused)
         {
-            return new Stage2Verdict(refusal, detail, null);
+            if (!context.UniformFacts.TryGetValue(row, out var known))
+            {
+                LilToonMergeShaderGenerator.TryUniformFactsOf(
+                    row, out var read, out var unattested);
+                known = (read, unattested);
+                context.UniformFacts.Add(row, known);
+            }
+
+            refused = known.Facts != null
+                ? null
+                : Stage2Verdict.Refused(
+                    MergeUseRefusal.NoMergeModel,
+                    "The installed lilToon sources do not match the" +
+                    " attested 2.4.1 bytes at " + known.Unattested + ".");
+            return known.Facts;
+        }
+
+        // --- texture routes ------------------------------------------------
+
+        /// <summary>
+        /// Gives every texture that differs between the members a route,
+        /// in property order, and fills the routes, the sources and the
+        /// bytes of <paramref name="verdict"/>. Returns false with the
+        /// refusal in <paramref name="verdict"/> when a texture has no
+        /// route. Spec section 6.6.
+        /// </summary>
+        private static bool RouteTextures(
+            Context context, List<int> members, Stage2Verdict verdict)
+        {
+            var uses = context.Uses;
+            var first = uses[members[0]];
+            var properties = new List<string>(first.Textures.Keys);
+            properties.Sort(StringComparer.Ordinal);
+            var differing = new List<string>();
+            var tilingDiffers = new List<string>();
+            foreach (var property in properties)
+            {
+                var binding = first.Textures[property];
+                var textureDiffers = false;
+                var tilingDiffer = false;
+                foreach (var index in members)
+                {
+                    var other = BindingOf(uses[index], property);
+                    textureDiffers |= other.TextureInstanceId != binding.TextureInstanceId;
+                    tilingDiffer |= other.ScaleOffset != binding.ScaleOffset;
+                }
+
+                if (textureDiffers)
+                {
+                    differing.Add(property);
+                }
+
+                if (tilingDiffer)
+                {
+                    tilingDiffers.Add(property);
+                }
+            }
+
+            var unadmitted = AtlasRefusalOf(context, members);
+            var fallbackHidden = IsHiddenFallback(first);
+            var atlas = false;
+            foreach (var property in differing)
+            {
+                if (AtlasRouteProperties.Contains(property) && unadmitted == null)
+                {
+                    atlas = true;
+                    continue;
+                }
+
+                if (!fallbackHidden && FallbackNames.Contains(property))
+                {
+                    return Refuse(
+                        verdict,
+                        "The VRChat fallback shader reads the texture '" +
+                        property + "', which differs between the slots. It" +
+                        " may only move to an atlas page, and " +
+                        (AtlasRouteProperties.Contains(property)
+                            ? unadmitted
+                            : "'" + property + "' is not on the atlas route."));
+                }
+
+                var arrayRefusal = ArrayRefusal(context, members, property, out var refused);
+                if (refused != null)
+                {
+                    verdict.Refusal = refused.Refusal;
+                    verdict.Detail = refused.Detail;
+                    return false;
+                }
+
+                if (arrayRefusal != null)
+                {
+                    return Refuse(verdict, arrayRefusal);
+                }
+
+                verdict.ArrayTextures.Add(property);
+            }
+
+            if (atlas)
+            {
+                foreach (var property in tilingDiffers)
+                {
+                    if (AtlasRouteProperties.Contains(property))
+                    {
+                        return Refuse(
+                            verdict,
+                            "The tiling and offset of '" + property + "'" +
+                            " differ between the slots. An atlas page needs" +
+                            " them equal.");
+                    }
+                }
+
+                var atlasRefusal = PlanAtlas(context, members, verdict);
+                if (atlasRefusal != null)
+                {
+                    return Refuse(verdict, atlasRefusal);
+                }
+            }
+
+            foreach (var property in tilingDiffers)
+            {
+                if (!atlas || !AtlasRouteProperties.Contains(property))
+                {
+                    verdict.TilingDiffers.Add(property);
+                }
+            }
+
+            AddArrayFacts(uses, members, verdict);
+            verdict.Routes.Sort((left, right) =>
+                string.CompareOrdinal(left.Property, right.Property));
+            return true;
+        }
+
+        private static bool Refuse(Stage2Verdict verdict, string detail)
+        {
+            verdict.Refusal = MergeUseRefusal.TextureNotMergeable;
+            verdict.Detail = detail;
+            return false;
+        }
+
+        /// <summary>
+        /// Null when the atlas capture admitted every member under the
+        /// row's reviewed route, or the end of a sentence that names why
+        /// not.
+        /// </summary>
+        private static string AtlasRefusalOf(Context context, List<int> members)
+        {
+            if (!context.Settings.AtlasSettingsInRange)
+            {
+                return "the atlas page settings are out of range.";
+            }
+
+            foreach (var index in members)
+            {
+                var atlasUse = context.AtlasUses[index];
+                var use = context.Uses[index];
+                if (atlasUse == null ||
+                    !string.Equals(
+                        atlasUse.ShaderRowName, use.ShaderRowName,
+                        StringComparison.Ordinal))
+                {
+                    return "the atlas capture does not admit slot " +
+                           Text(use.SlotIndex) + ".";
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Null when the members' textures on <paramref name="property"/>
+        /// can share an array, or the sentence that names why not. A
+        /// changed lilToon install comes back in
+        /// <paramref name="refused"/>.
+        /// </summary>
+        private static string ArrayRefusal(
+            Context context,
+            List<int> members,
+            string property,
+            out Stage2Verdict refused)
+        {
+            refused = null;
+            var uses = context.Uses;
+            var first = BindingOf(uses[members[0]], property);
+            foreach (var index in members)
+            {
+                var binding = BindingOf(uses[index], property);
+                if (binding.TextureInstanceId == 0)
+                {
+                    return "Slot " + Text(uses[index].SlotIndex) + " has no" +
+                           " texture on '" + property + "', so the slots" +
+                           " cannot share a texture array.";
+                }
+
+                if (binding.Dimension != TextureDimension.Tex2D)
+                {
+                    return "The texture on '" + property + "' of slot " +
+                           Text(uses[index].SlotIndex) + " is not a 2D" +
+                           " texture, so it cannot become an array layer.";
+                }
+
+                if (binding.Width != first.Width ||
+                    binding.Height != first.Height ||
+                    binding.MipCount != first.MipCount ||
+                    binding.Format != first.Format ||
+                    !binding.Sampler.Equals(first.Sampler))
+                {
+                    return "The textures on '" + property + "' differ in" +
+                           " size, mip count, format or sampler state" +
+                           " between the slots, so they cannot share a" +
+                           " texture array.";
+                }
+            }
+
+            if (!ArrayFormats.Contains(first.Format))
+            {
+                return "The textures on '" + property + "' use the format " +
+                       first.Format + ", which a texture array cannot hold.";
+            }
+
+            var row = uses[members[0]].ShaderRowName;
+            if (FactsOf(context, row, out refused) == null)
+            {
+                return null;
+            }
+
+            if (!context.ArraySupport.TryGetValue((row, property), out var supported))
+            {
+                supported = LilToonMergeShaderGenerator.SupportsArrayTexture(row, property);
+                context.ArraySupport.Add((row, property), supported);
+            }
+
+            return supported
+                ? null
+                : "lilToon reads '" + property + "' in a way a texture" +
+                  " array cannot follow, and it differs between the slots.";
+        }
+
+        /// <summary>
+        /// The routes, sources and bytes of every array: one layer per
+        /// ID, so the array holds the ID count of layers.
+        /// </summary>
+        private static void AddArrayFacts(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> members,
+            Stage2Verdict verdict)
+        {
+            foreach (var property in verdict.ArrayTextures)
+            {
+                verdict.Routes.Add((property, MergeTextureRoute.ArrayLayer));
+                var seen = new HashSet<int>();
+                foreach (var index in members)
+                {
+                    var binding = BindingOf(uses[index], property);
+                    var bytes = AtlasBudget.TextureBytes(
+                        binding.Width, binding.Height, binding.Format, binding.MipCount);
+                    verdict.TextureBytes += bytes;
+                    if (seen.Add(binding.TextureInstanceId))
+                    {
+                        verdict.RouteSources.Add((binding.TextureInstanceId, bytes));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Places the route textures of the members on one atlas page
+        /// with the atlas placement planner. Null when one page holds
+        /// them, or the sentence that names why not.
+        /// </summary>
+        private static string PlanAtlas(
+            Context context, List<int> members, Stage2Verdict verdict)
+        {
+            var uses = context.Uses;
+            var ordered = new List<int>(members);
+            ordered.Sort((left, right) =>
+                uses[left].CaptureOrder.CompareTo(uses[right].CaptureOrder));
+            var atlasUses = new List<CapturedAtlasUse>(ordered.Count);
+            foreach (var index in ordered)
+            {
+                var source = context.AtlasUses[index];
+                atlasUses.Add(new CapturedAtlasUse(
+                    source.RendererIndex,
+                    source.SlotIndex,
+                    source.SubmeshIndex,
+                    source.ShaderRowName,
+                    source.SourceTextureInstanceId,
+                    source.SourceFormat,
+                    source.SourceWidth,
+                    source.SourceHeight,
+                    source.SourceMipCount,
+                    source.Sampler,
+                    source.UvRect,
+                    MergeAtlasMaterialKey,
+                    source.AnimatedPropertyNames,
+                    source.CaptureOrder,
+                    source.Companions,
+                    source.PageAliasProperties));
+            }
+
+            var plans = AtlasPlacementPlanner.Plan(
+                atlasUses,
+                context.Settings.MaximumAtlasPageSize,
+                context.Settings.ProtectedMipLevelCount);
+            if (plans.Count != 1)
+            {
+                return "The main textures of the slots differ in format," +
+                       " sampler state or atlas companions, so they cannot" +
+                       " share one atlas page.";
+            }
+
+            var plan = plans[0];
+            if (plan.RefusedUses.Count > 0)
+            {
+                var refusedUse = plan.RefusedUses[0];
+                var slot = Text(atlasUses[refusedUse.UseIndex].SlotIndex);
+                return refusedUse.Refusal == AtlasPlacementRefusal.PlacementTooLarge
+                    ? "The texture region of slot " + slot + " needs " +
+                      Text(refusedUse.RegionWidth) + " by " +
+                      Text(refusedUse.RegionHeight) + " texels, more than the" +
+                      " maximum atlas page size of " +
+                      Text(context.Settings.MaximumAtlasPageSize) + "."
+                    : "A texture of slot " + slot + " is BC7, uses Clamp" +
+                      " wrap, and its UV region reaches the texture edge," +
+                      " so it cannot move to an atlas page.";
+            }
+
+            if (plan.Pages.Count != 1)
+            {
+                return "The textures need " + Text(plan.Pages.Count) +
+                       " atlas pages at the maximum page size of " +
+                       Text(context.Settings.MaximumAtlasPageSize) +
+                       ". A merged material holds one page.";
+            }
+
+            var placementOf = new int[members.Count];
+            var placements = plan.Pages[0].Placements;
+            for (var p = 0; p < placements.Count; p++)
+            {
+                foreach (var rank in placements[p].UseIndices)
+                {
+                    placementOf[members.IndexOf(ordered[rank])] = p;
+                }
+            }
+
+            verdict.Atlas = plan;
+            verdict.AtlasUses.AddRange(atlasUses);
+            verdict.PlacementOfMember = placementOf;
+            verdict.TextureBytes += AtlasBudget.GroupRetainedBytes(plan);
+            verdict.Routes.Add((
+                AtlasRouteTable.LilToonReviewedMainColor.MemberProperty,
+                MergeTextureRoute.AtlasPage));
+            foreach (var alias in atlasUses[0].PageAliasProperties)
+            {
+                verdict.Routes.Add((alias, MergeTextureRoute.AtlasPage));
+            }
+
+            foreach (var companion in atlasUses[0].Companions)
+            {
+                verdict.Routes.Add((companion.Property, MergeTextureRoute.AtlasPage));
+            }
+
+            var seen = new HashSet<int>();
+            foreach (var atlasUse in atlasUses)
+            {
+                if (seen.Add(atlasUse.SourceTextureInstanceId))
+                {
+                    verdict.RouteSources.Add((
+                        atlasUse.SourceTextureInstanceId,
+                        AtlasBudget.TextureBytes(
+                            atlasUse.SourceWidth,
+                            atlasUse.SourceHeight,
+                            atlasUse.SourceFormat,
+                            atlasUse.SourceMipCount)));
+                }
+
+                foreach (var companion in atlasUse.Companions)
+                {
+                    if (seen.Add(companion.SourceTextureInstanceId))
+                    {
+                        verdict.RouteSources.Add((
+                            companion.SourceTextureInstanceId,
+                            AtlasBudget.TextureBytes(
+                                companion.SourceWidth,
+                                companion.SourceHeight,
+                                companion.SourceFormat,
+                                companion.SourceMipCount)));
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static bool IsHiddenFallback(CapturedMergeUse use)
+        {
+            return string.Equals(
+                HeaderValue(use.HeaderKey, "fallback"), HiddenFallback,
+                StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// Whether the VRChat fallback reads the property: a fallback
+        /// name, or the tiling and offset of a fallback texture.
+        /// </summary>
+        private static bool IsFallbackVisible(string property)
+        {
+            return FallbackNames.Contains(property) ||
+                   (property.EndsWith(TilingSuffix, StringComparison.Ordinal) &&
+                    FallbackNames.Contains(
+                        property.Substring(0, property.Length - TilingSuffix.Length)));
         }
 
         private static CapturedTextureBinding BindingOf(
@@ -713,29 +1322,6 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             return binding;
-        }
-
-        private static MergeValue ValueOf(CapturedMergeUse use, string property)
-        {
-            if (!use.TableValues.TryGetValue(property, out var value))
-            {
-                throw new InvalidOperationException(
-                    "Two uses with one header capture different table" +
-                    " properties.");
-            }
-
-            return value;
-        }
-
-        /// <summary>
-        /// Equal texture identity and equal tiling and offset. The
-        /// sampler state belongs to the texture, so it is equal too.
-        /// </summary>
-        private static bool SameBinding(
-            CapturedTextureBinding left, CapturedTextureBinding right)
-        {
-            return left.TextureInstanceId == right.TextureInstanceId &&
-                   left.ScaleOffset == right.ScaleOffset;
         }
 
         /// <summary>
@@ -1163,10 +1749,12 @@ namespace Alrauna.Amuse.Editor.Analysis
             return refused;
         }
 
+
         /// <summary>
-        /// The submesh grouping and IDs of one renderer as text, for
-        /// example "C0,1;G3:0,4:1". Two renderers can share a clone only
-        /// when the texts are equal.
+        /// The submesh grouping, the IDs and the atlas regions of one
+        /// renderer as text, for example "C0,1;G3:0,4:1". Two renderers
+        /// can share a clone only when the texts are equal, because the
+        /// clone holds the IDs and the rewritten UV0.
         /// </summary>
         private static string GroupingOf(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1179,7 +1767,17 @@ namespace Alrauna.Amuse.Editor.Analysis
                 for (var id = 0; id < group.Members.Count; id++)
                 {
                     var submesh = Text(uses[group.Members[id]].SubmeshIndex);
-                    submeshes.Add(group.Layout == null ? submesh : submesh + ":" + Text(id));
+                    if (group.Layout != null)
+                    {
+                        submesh += ":" + Text(id);
+                    }
+
+                    if (group.Verdict?.Atlas != null)
+                    {
+                        submesh += "@" + RegionText(group.Verdict, id);
+                    }
+
+                    submeshes.Add(submesh);
                 }
 
                 parts.Add(
@@ -1189,19 +1787,52 @@ namespace Alrauna.Amuse.Editor.Analysis
             return string.Join(";", parts);
         }
 
+        /// <summary>The UV0 map of one member onto its atlas page, as text.</summary>
+        private static string RegionText(Stage2Verdict verdict, int member)
+        {
+            var page = verdict.Atlas.Pages[0];
+            var placement = page.Placements[verdict.PlacementOfMember[member]];
+            var source = verdict.AtlasUses[placement.UseIndices[0]];
+            return string.Join(
+                "/",
+                Text(source.SourceWidth),
+                Text(source.SourceHeight),
+                Text(placement.SourceX),
+                Text(placement.SourceY),
+                Text(placement.PageX),
+                Text(placement.PageY),
+                Text(page.Width),
+                Text(page.Height));
+        }
+
         /// <summary>
-        /// Counts the bytes each generated group adds to its clone: UV0
-        /// grows to four floats on every vertex, counted on the first
-        /// generated group of the mesh, and each split vertex adds one
-        /// widened vertex. A vertex that submeshes with k different IDs
-        /// share is split into k vertices. Each extra copy counts on the
-        /// group of the first submesh, in group order, that needs it.
-        /// When the splits push a mesh with 16-bit indices past 65535
-        /// vertices, the clone switches to 32-bit indices, and every
-        /// index of the mesh grows by 2 bytes, counted on the first
-        /// generated group. A clone that several renderers share counts
-        /// once. Blend shape deltas of a split vertex are not counted.
-        /// Spec section 6.8.
+        /// Counts the bytes each group adds. Every group starts with the
+        /// bytes of its pages and arrays. On the first renderer of each
+        /// mesh, each generated group then adds the vertices its split
+        /// copies: each copy carries the widened vertex streams, the
+        /// bone weights and the blend shape deltas of the original, as
+        /// upper bounds the capture states.
+        /// <para>
+        /// A vertex is copied once per extra atlas region, then once per
+        /// extra ID inside each region (the atlas mesh is built first,
+        /// then the ID split runs on it). Submeshes outside atlas groups
+        /// share one region, where a vertex that submeshes with k
+        /// different IDs share gets k - 1 copies, each counted on the
+        /// group whose ID added it. An atlas group counts every region
+        /// of its own on a vertex that any other submesh also draws, or
+        /// every region but one on a vertex only it draws. When the
+        /// renderer's uses do not name every submesh of the mesh, every
+        /// vertex counts as also drawn elsewhere. The counts stay upper
+        /// bounds for any subset of groups the budget keeps.
+        /// </para>
+        /// <para>
+        /// The fixed cost of the clone goes on every generated group of
+        /// the mesh, and the first holds it in its added bytes: UV0
+        /// grows to four floats on every vertex, and when the copies
+        /// push a mesh with 16-bit indices past 65535 vertices, every
+        /// index of the mesh grows by 2 bytes. A clone that several
+        /// renderers share counts once. Spec sections 6.4 and 6.8.
+        /// </para>
         /// </summary>
         private static void CountAddedBytes(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1209,6 +1840,14 @@ namespace Alrauna.Amuse.Editor.Analysis
             List<List<Candidate>> groupsOfRenderer,
             HashSet<int> refusedRenderers)
         {
+            for (var r = 0; r < renderers.Count; r++)
+            {
+                foreach (var group in groupsOfRenderer[r])
+                {
+                    group.OwnBytes = group.Verdict?.TextureBytes ?? 0;
+                }
+            }
+
             var counted = new HashSet<int>();
             for (var r = 0; r < renderers.Count; r++)
             {
@@ -1218,9 +1857,18 @@ namespace Alrauna.Amuse.Editor.Analysis
                     continue;
                 }
 
-                var idsOfVertex = new Dictionary<int, HashSet<int>>();
+                var copies = CountSplits(uses, renderers[r], groupsOfRenderer[r]);
                 Candidate firstGenerated = null;
-                var copies = 0L;
+                var facts = uses[renderers[r][0]];
+                var cloneBytes =
+                    (long)facts.VertexCount * (WideUv0Bytes - facts.Uv0Bytes);
+                if (facts.IndexBytes == 2 &&
+                    facts.VertexCount + copies >
+                        MergeMeshBuilder.MaximumSixteenBitVertexCount)
+                {
+                    cloneBytes += facts.IndexCount * 2;
+                }
+
                 foreach (var group in groupsOfRenderer[r])
                 {
                     if (group.Layout == null)
@@ -1228,48 +1876,125 @@ namespace Alrauna.Amuse.Editor.Analysis
                         continue;
                     }
 
-                    var mesh = uses[group.Members[0]];
-                    var wideVertexBytes =
-                        (long)(mesh.VertexBytes - mesh.Uv0Bytes + WideUv0Bytes);
+                    group.CloneBytes = cloneBytes;
                     if (firstGenerated == null)
                     {
-                        group.AddedBytes +=
-                            (long)mesh.VertexCount * (WideUv0Bytes - mesh.Uv0Bytes);
+                        group.ChargesClone = true;
                         firstGenerated = group;
                     }
-
-                    for (var id = 0; id < group.Members.Count; id++)
-                    {
-                        foreach (var vertex in uses[group.Members[id]].SubmeshVertices)
-                        {
-                            if (!idsOfVertex.TryGetValue(vertex, out var ids))
-                            {
-                                ids = new HashSet<int>();
-                                idsOfVertex.Add(vertex, ids);
-                            }
-
-                            if (ids.Add(id) && ids.Count > 1)
-                            {
-                                group.AddedBytes += wideVertexBytes;
-                                copies++;
-                            }
-                        }
-                    }
                 }
+            }
+        }
 
-                if (firstGenerated == null)
+        /// <summary>
+        /// Adds the split vertex bytes of each generated group of one
+        /// renderer to its own bytes, and returns the copy count.
+        /// </summary>
+        private static long CountSplits(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> rendererUses,
+            List<Candidate> groups)
+        {
+            var facts = uses[rendererUses[0]];
+            var copyBytes = (long)facts.VertexBytes - facts.Uv0Bytes + WideUv0Bytes +
+                            facts.BoneWeightBytes + facts.BlendShapeBytes;
+
+            // The submeshes that draw each vertex, for the atlas rule.
+            var submeshesOfVertex = new Dictionary<int, List<int>>();
+            var named = new HashSet<int>();
+            foreach (var index in rendererUses)
+            {
+                named.Add(uses[index].SubmeshIndex);
+                foreach (var vertex in uses[index].SubmeshVertices)
+                {
+                    if (!submeshesOfVertex.TryGetValue(vertex, out var list))
+                    {
+                        list = new List<int>();
+                        submeshesOfVertex.Add(vertex, list);
+                    }
+
+                    list.Add(uses[index].SubmeshIndex);
+                }
+            }
+
+            var everySubmeshNamed = named.Count == facts.SubmeshCount;
+            var idsOutsideAtlas = new Dictionary<int, HashSet<int>>();
+            var copies = 0L;
+            foreach (var group in groups)
+            {
+                if (group.Layout == null)
                 {
                     continue;
                 }
 
-                var facts = uses[firstGenerated.Members[0]];
-                if (facts.IndexBytes == 2 &&
-                    facts.VertexCount + copies >
-                        MergeMeshBuilder.MaximumSixteenBitVertexCount)
+                if (group.Verdict.Atlas == null)
                 {
-                    firstGenerated.AddedBytes += facts.IndexCount * 2;
+                    for (var id = 0; id < group.Members.Count; id++)
+                    {
+                        foreach (var vertex in uses[group.Members[id]].SubmeshVertices)
+                        {
+                            if (!idsOutsideAtlas.TryGetValue(vertex, out var ids))
+                            {
+                                ids = new HashSet<int>();
+                                idsOutsideAtlas.Add(vertex, ids);
+                            }
+
+                            if (ids.Add(id) && ids.Count > 1)
+                            {
+                                group.OwnBytes += copyBytes;
+                                copies++;
+                            }
+                        }
+                    }
+
+                    continue;
+                }
+
+                var ownSubmeshes = new HashSet<int>();
+                var idsOfRegion = new Dictionary<int, Dictionary<int, HashSet<int>>>();
+                for (var id = 0; id < group.Members.Count; id++)
+                {
+                    var use = uses[group.Members[id]];
+                    ownSubmeshes.Add(use.SubmeshIndex);
+                    var region = group.Verdict.PlacementOfMember[id];
+                    foreach (var vertex in use.SubmeshVertices)
+                    {
+                        if (!idsOfRegion.TryGetValue(vertex, out var regions))
+                        {
+                            regions = new Dictionary<int, HashSet<int>>();
+                            idsOfRegion.Add(vertex, regions);
+                        }
+
+                        if (!regions.TryGetValue(region, out var ids))
+                        {
+                            ids = new HashSet<int>();
+                            regions.Add(region, ids);
+                        }
+
+                        ids.Add(id);
+                    }
+                }
+
+                foreach (var pair in idsOfRegion)
+                {
+                    var drawnElsewhere = !everySubmeshNamed;
+                    foreach (var submesh in submeshesOfVertex[pair.Key])
+                    {
+                        drawnElsewhere |= !ownSubmeshes.Contains(submesh);
+                    }
+
+                    var vertexCopies = (long)pair.Value.Count - (drawnElsewhere ? 0 : 1);
+                    foreach (var ids in pair.Value.Values)
+                    {
+                        vertexCopies += ids.Count - 1;
+                    }
+
+                    group.OwnBytes += vertexCopies * copyBytes;
+                    copies += vertexCopies;
                 }
             }
+
+            return copies;
         }
 
         private static MergeGroupPlan PlanOf(
@@ -1277,12 +2002,16 @@ namespace Alrauna.Amuse.Editor.Analysis
             Candidate candidate)
         {
             var idOfUse = new Dictionary<int, int>();
+            var firstCaptureOrder = int.MaxValue;
             for (var id = 0; id < candidate.Members.Count; id++)
             {
                 idOfUse.Add(
                     candidate.Members[id], candidate.Layout == null ? 0 : id);
+                firstCaptureOrder = Math.Min(
+                    firstCaptureOrder, uses[candidate.Members[id]].CaptureOrder);
             }
 
+            var verdict = candidate.Verdict;
             return new MergeGroupPlan(
                 MergeGroupMode.WithinRenderer,
                 candidate.Layout == null
@@ -1292,8 +2021,20 @@ namespace Alrauna.Amuse.Editor.Analysis
                 candidate.Members,
                 idOfUse,
                 candidate.Layout,
-                new List<(string Property, MergeTextureRoute Route)>(),
-                candidate.AddedBytes);
+                verdict == null
+                    ? new List<(string Property, MergeTextureRoute Route)>()
+                    : verdict.Routes,
+                verdict?.Atlas,
+                verdict == null ? new List<CapturedAtlasUse>() : verdict.AtlasUses,
+                verdict == null
+                    ? new List<(int TextureInstanceId, long Bytes)>()
+                    : verdict.RouteSources,
+                verdict?.TextureBytes ?? 0,
+                candidate.OwnBytes,
+                candidate.CloneBytes,
+                candidate.ChargesClone,
+                uses[candidate.Members[0]].MeshInstanceId,
+                firstCaptureOrder);
         }
 
         // --- small helpers -------------------------------------------------

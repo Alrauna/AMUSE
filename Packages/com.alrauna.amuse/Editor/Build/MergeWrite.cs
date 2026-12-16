@@ -13,9 +13,10 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// The write step of the merge pass. It turns the plan into
     /// changes on the build copy, in contract order: revalidate every
-    /// touched renderer against the capture, build the generated
-    /// materials, then remap the material slot curves, then set the
-    /// meshes and the slot arrays. Spec sections 6.1, 6.3, 6.5 and 6.8.
+    /// touched renderer against the capture, build the atlas pages and
+    /// texture arrays, build the generated materials, then remap the
+    /// material slot curves, then set the meshes and the slot arrays.
+    /// Spec sections 6.1, 6.3, 6.5, 6.6 and 6.8.
     /// <para>
     /// A canonical group draws with the material of its first use in
     /// capture order. No material is copied or changed. A generated
@@ -23,15 +24,27 @@ namespace Alrauna.Amuse.Editor.Build
     /// ID 0 use that takes the generated shader of its row and layout,
     /// and a table texture that holds each ID's values. The copy keeps
     /// every equal value, the keywords, the render queue and the
-    /// override tags such as <c>VRCFallback</c>. The state owns the
-    /// material and its table. Renderers that share one source mesh
-    /// get one shared clone. The source mesh never changes. The clone
-    /// of a renderer with a generated group carries each submesh's ID
-    /// in UV0.zw. Each clone registers as the replacement of its
-    /// source mesh with the NDMF object registry, and the state owns
-    /// it. A replaced mesh that AMUSE owns, such as an alpha separation
-    /// clone, is destroyed once no renderer and no curve holds it, as
-    /// the atlas write does.
+    /// override tags such as <c>VRCFallback</c>. An atlas route puts
+    /// the main page on the member texture and its aliases, and each
+    /// companion page on its texture. An array route puts a texture
+    /// array with one layer per ID on its texture. The state owns the
+    /// material, its table, its pages and its arrays. Renderers that
+    /// share one source mesh get one shared clone. The source mesh
+    /// never changes. The clone of a renderer with an atlas group
+    /// starts as the atlas mesh, whose UV0 maps each atlas use onto its
+    /// page region, and the clone of a renderer with a generated group
+    /// carries each submesh's ID in UV0.zw. Each clone registers as the
+    /// replacement of its source mesh with the NDMF object registry,
+    /// and the state owns it. A replaced mesh that AMUSE owns, such as
+    /// an alpha separation clone, is destroyed once no renderer and no
+    /// curve holds it, as the atlas write does.
+    /// </para>
+    /// <para>
+    /// A group whose page or array cannot read a source withdraws
+    /// before any change: its uses refuse with
+    /// <see cref="MergeUseRefusal.SourceAcquisitionFailed"/>, and so do
+    /// the uses of each group on another renderer that merges the same
+    /// submeshes of the same mesh, because both draw one clone.
     /// </para>
     /// </summary>
     internal static class MergeWrite
@@ -67,6 +80,18 @@ namespace Alrauna.Amuse.Editor.Build
             internal HashSet<int> GroupedSlots { get; } = new HashSet<int>();
         }
 
+        /// <summary>The pages and arrays of one generated group.</summary>
+        private sealed class GroupTextures
+        {
+            /// <summary>Each texture property with the page or array it binds.</summary>
+            internal List<(string Property, Texture Texture)> Bindings { get; } =
+                new List<(string Property, Texture Texture)>();
+
+            /// <summary>Every texture built for the group.</summary>
+            internal List<UnityEngine.Object> Built { get; } =
+                new List<UnityEngine.Object>();
+        }
+
         internal static void Apply(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
@@ -92,13 +117,25 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
-            var writes = CollectWrites(analysis);
+            var writes = CollectWrites(analysis, analysis.Plan.Groups);
             foreach (var write in writes)
             {
                 Revalidate(write);
             }
 
-            var generated = BuildGeneratedMaterials(state, analysis, context);
+            var textures = BuildRouteTextures(state, analysis, out var kept);
+            if (kept.Count < analysis.Plan.Groups.Count)
+            {
+                writes = CollectWrites(analysis, kept);
+            }
+
+            if (kept.Count == 0)
+            {
+                return;
+            }
+
+            var generated = BuildGeneratedMaterials(
+                state, analysis, kept, textures, context);
             foreach (var write in writes)
             {
                 PlanSlots(analysis, write, generated);
@@ -119,20 +156,21 @@ namespace Alrauna.Amuse.Editor.Build
                 replaced,
                 keepAlive,
                 ReplacedObjectCleanup.CurveReferencedObjects(analysis.Graph));
-            Record(state, analysis);
+            Record(state, analysis, kept);
         }
 
         /// <summary>
-        /// One write per renderer that holds a group, in capture order,
-        /// with the captured slot array of every outcome of that
-        /// renderer.
+        /// One write per renderer that holds one of
+        /// <paramref name="groups"/>, in capture order, with the
+        /// captured slot array of every outcome of that renderer.
         /// </summary>
         private static List<RendererWrite> CollectWrites(
-            MergeAnalysisResult analysis)
+            MergeAnalysisResult analysis,
+            IReadOnlyList<MergeGroupPlan> groups)
         {
             var writes = new List<RendererWrite>();
             var writeOf = new Dictionary<Renderer, RendererWrite>();
-            foreach (var group in analysis.Plan.Groups)
+            foreach (var group in groups)
             {
                 if (group.Mode != MergeGroupMode.WithinRenderer)
                 {
@@ -429,12 +467,295 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
+
+        // --- pages and arrays ---------------------------------------------
+
+        /// <summary>
+        /// Builds the atlas pages and texture arrays of every generated
+        /// group. A group whose build cannot read a source withdraws:
+        /// its textures are destroyed, and its uses refuse with
+        /// <see cref="MergeUseRefusal.SourceAcquisitionFailed"/>, as do
+        /// the uses of each group on another renderer that merges the
+        /// same submeshes of the same mesh. <paramref name="kept"/>
+        /// holds the other groups in plan order.
+        /// </summary>
+        private static Dictionary<MergeGroupPlan, GroupTextures> BuildRouteTextures(
+            AmusePlatformFinishState state,
+            MergeAnalysisResult analysis,
+            out List<MergeGroupPlan> kept)
+        {
+            var textures = new Dictionary<MergeGroupPlan, GroupTextures>();
+            var withdrawn = new Dictionary<MergeGroupPlan, string>();
+            var protectedLevels = analysis.Settings.ProtectedMipLevelCount;
+            foreach (var group in analysis.Plan.Groups)
+            {
+                if (group.Stage != MergeStage.Generated ||
+                    (group.AtlasPlan == null && group.Layout.ArrayTextures.Count == 0))
+                {
+                    continue;
+                }
+
+                var built = new GroupTextures();
+                textures.Add(group, built);
+                string failure;
+                try
+                {
+                    failure = group.AtlasPlan == null
+                        ? null
+                        : BuildPages(state, analysis, group, protectedLevels, built);
+                    if (failure == null)
+                    {
+                        failure = BuildArrays(state, analysis, group, protectedLevels, built);
+                    }
+                }
+                catch
+                {
+                    Destroy(state, built);
+                    throw;
+                }
+
+                if (failure != null)
+                {
+                    withdrawn.Add(group, failure);
+                }
+            }
+
+            WithdrawSharedMeshPartners(analysis, withdrawn);
+            kept = new List<MergeGroupPlan>();
+            foreach (var group in analysis.Plan.Groups)
+            {
+                if (!withdrawn.TryGetValue(group, out var detail))
+                {
+                    kept.Add(group);
+                    continue;
+                }
+
+                if (textures.TryGetValue(group, out var built))
+                {
+                    Destroy(state, built);
+                    textures.Remove(group);
+                }
+
+                foreach (var index in group.UseIndices)
+                {
+                    var outcome = analysis.AdmittedOutcomes[index];
+                    state.RecordMergeUseRefusal(new MergeUseRefusalRecord(
+                        outcome.Renderer,
+                        outcome.SlotIndex,
+                        outcome.Material,
+                        MergeUseRefusal.SourceAcquisitionFailed,
+                        detail));
+                }
+            }
+
+            return textures;
+        }
+
+        /// <summary>
+        /// Adds to <paramref name="withdrawn"/> every group on another
+        /// renderer that merges the same submeshes of the same mesh as
+        /// a withdrawn group, with the same detail.
+        /// </summary>
+        private static void WithdrawSharedMeshPartners(
+            MergeAnalysisResult analysis,
+            Dictionary<MergeGroupPlan, string> withdrawn)
+        {
+            foreach (var pair in new List<KeyValuePair<MergeGroupPlan, string>>(withdrawn))
+            {
+                var submesh = analysis.Uses[pair.Key.UseIndices[0]].SubmeshIndex;
+                foreach (var group in analysis.Plan.Groups)
+                {
+                    if (!withdrawn.ContainsKey(group) &&
+                        group.MeshInstanceId == pair.Key.MeshInstanceId &&
+                        analysis.Uses[group.UseIndices[0]].SubmeshIndex == submesh)
+                    {
+                        withdrawn.Add(group, pair.Value);
+                    }
+                }
+            }
+        }
+
+        private static void Destroy(AmusePlatformFinishState state, GroupTextures built)
+        {
+            foreach (var owned in built.Built)
+            {
+                state.AmuseOwnedObjects.Remove(owned);
+                UnityEngine.Object.DestroyImmediate(owned);
+            }
+
+            built.Built.Clear();
+            built.Bindings.Clear();
+        }
+
+        /// <summary>
+        /// Builds the main page and every companion page of the group's
+        /// atlas plan, in the atlas budget order, as the atlas pass
+        /// builds them: each page acquires its own sources through
+        /// <see cref="AtlasPass.AcquireSource"/>, builds, passes the page
+        /// check and drops its CPU copy. Returns null, or the refusal
+        /// detail of a source that changed or could not be read.
+        /// </summary>
+        private static string BuildPages(
+            AmusePlatformFinishState state,
+            MergeAnalysisResult analysis,
+            MergeGroupPlan group,
+            int protectedLevels,
+            GroupTextures built)
+        {
+            var plan = group.AtlasPlan;
+            var order = AtlasBudget.BuildOrder(plan);
+            var materialOfAtlasUse = new Dictionary<int, Material>();
+            foreach (var index in group.UseIndices)
+            {
+                materialOfAtlasUse.Add(
+                    analysis.Uses[index].CaptureOrder,
+                    analysis.AdmittedOutcomes[index].Material);
+            }
+
+            for (var position = 0; position < order.Count; position++)
+            {
+                var entry = order[position];
+                string property;
+                AtlasSamplerFacts sampler;
+                if (ReferenceEquals(entry, plan.Pages[0]))
+                {
+                    property = AtlasRouteTable.LilToonReviewedMainColor.MemberProperty;
+                    sampler = plan.Key.Sampler;
+                }
+                else
+                {
+                    var companion = CompanionOf(plan, entry);
+                    property = companion.Property;
+                    sampler = companion.Sampler;
+                }
+
+                var ledger = new AtlasByteLedger(
+                    AtlasBudget.PredictOrderedPagePeakBytes(
+                        order, position, group.AtlasUses, protectedLevels));
+                var sources = new Dictionary<int, AtlasSourceImage>();
+                foreach (var placement in entry.Placements)
+                {
+                    if (sources.ContainsKey(placement.SourceTextureInstanceId))
+                    {
+                        continue;
+                    }
+
+                    var atlasUse = group.AtlasUses[placement.UseIndices[0]];
+                    var texture = materialOfAtlasUse[atlasUse.CaptureOrder]
+                        .GetTexture(property) as Texture2D;
+                    if (texture == null ||
+                        texture.GetInstanceID() != placement.SourceTextureInstanceId)
+                    {
+                        return AtlasRefusalDetail.SourceChanged();
+                    }
+
+                    if (!AtlasPass.AcquireSource(texture, protectedLevels, out var image))
+                    {
+                        return AtlasRefusalDetail.SourceReadFailed(texture);
+                    }
+
+                    sources.Add(placement.SourceTextureInstanceId, image);
+                }
+
+                var page = AtlasPageBuilder.Build(
+                    entry, sampler, sources, protectedLevels, ledger);
+                page.name = "AMUSE merge page " + property;
+                built.Built.Add(page);
+                state.AmuseOwnedObjects.Add(page);
+                AtlasPass.PageCheck(page, entry, sources, protectedLevels, ledger);
+                page.Apply(false, true);
+                built.Bindings.Add((property, page));
+                if (ReferenceEquals(entry, plan.Pages[0]))
+                {
+                    foreach (var alias in group.AtlasUses[0].PageAliasProperties)
+                    {
+                        built.Bindings.Add((alias, page));
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static AtlasCompanionPage CompanionOf(
+            AtlasGroupPlan plan, AtlasPagePlanEntry entry)
+        {
+            foreach (var companion in plan.CompanionPages)
+            {
+                if (ReferenceEquals(companion.Entry, entry))
+                {
+                    return companion;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "An atlas build order entry is neither the main page nor a" +
+                " companion page.");
+        }
+
+        /// <summary>
+        /// Builds one texture array per array texture of the group:
+        /// layer k holds the live texture of ID k, which must still be
+        /// the captured one. Returns null, or the refusal detail of a
+        /// source that changed or could not be read.
+        /// </summary>
+        private static string BuildArrays(
+            AmusePlatformFinishState state,
+            MergeAnalysisResult analysis,
+            MergeGroupPlan group,
+            int protectedLevels,
+            GroupTextures built)
+        {
+            foreach (var property in group.Layout.ArrayTextures)
+            {
+                var layers = new Texture2D[group.UseIndices.Count];
+                foreach (var index in group.UseIndices)
+                {
+                    var texture = analysis.AdmittedOutcomes[index].Material
+                        .GetTexture(property) as Texture2D;
+                    if (texture == null ||
+                        texture.GetInstanceID() !=
+                            analysis.Uses[index].Textures[property].TextureInstanceId)
+                    {
+                        return AtlasRefusalDetail.SourceChanged();
+                    }
+
+                    layers[group.IdOfUse[index]] = texture;
+                }
+
+                Texture2DArray array;
+                try
+                {
+                    array = MergeTextureArrayBuilder.Build(
+                        layers,
+                        Math.Max(1, Math.Min(protectedLevels, layers[0].mipmapCount)));
+                }
+                catch (MergeTextureArrayBuilder.SourceUnreadableException unreadable)
+                {
+                    return AtlasRefusalDetail.SourceReadFailed(unreadable.Texture);
+                }
+
+                array.name = "AMUSE merge array " + property;
+                built.Built.Add(array);
+                state.AmuseOwnedObjects.Add(array);
+                built.Bindings.Add((property, array));
+            }
+
+            return null;
+        }
+
+        // --- meshes ---------------------------------------------------------
+
         /// <summary>
         /// Builds one clone per source mesh and sets it on every
         /// renderer of that mesh. The planner proved that renderers on
-        /// one mesh group it the same way, so the first one decides.
-        /// Each clone registers as the replacement of its source mesh,
-        /// and each replaced mesh becomes a cleanup candidate. Only an
+        /// one mesh group it the same way and map its atlas regions the
+        /// same way, so the first one decides. A renderer with an atlas
+        /// group first gets the atlas mesh, which maps the UV0 of each
+        /// atlas use onto its page region, and the merge clone is built
+        /// from it. The atlas mesh is a step only and goes away. Each
+        /// clone registers as the replacement of its source mesh, and
+        /// each replaced mesh becomes a cleanup candidate. Only an
         /// AMUSE-owned one, such as an alpha separation clone, can be
         /// destroyed later.
         /// </summary>
@@ -453,8 +774,10 @@ namespace Alrauna.Amuse.Editor.Build
                     write.Renderer);
                 var groups = SubmeshGroupsOf(analysis, write, source);
                 var ids = IdsOfSubmeshes(analysis, write, source);
+                var remaps = AtlasRemapsOf(analysis, write);
                 var grouping = GroupingText(groups) + "|" +
-                               (ids == null ? "no IDs" : string.Join(",", ids));
+                               (ids == null ? "no IDs" : string.Join(",", ids)) +
+                               "|" + RemapText(remaps);
                 if (cloneOfMesh.TryGetValue(write.MeshInstanceId, out var built))
                 {
                     if (built.Grouping != grouping)
@@ -466,7 +789,7 @@ namespace Alrauna.Amuse.Editor.Build
                 }
                 else
                 {
-                    built = (MergeMeshBuilder.Build(source, groups, ids), grouping);
+                    built = (BuildClone(source, groups, ids, remaps), grouping);
                     cloneOfMesh.Add(write.MeshInstanceId, built);
                     state.AmuseOwnedObjects.Add(built.Clone);
                     ReplacedObjectCleanup.Register(
@@ -476,6 +799,91 @@ namespace Alrauna.Amuse.Editor.Build
 
                 SetMesh(write.Renderer, built.Clone);
             }
+        }
+
+        private static Mesh BuildClone(
+            Mesh source,
+            IReadOnlyList<IReadOnlyList<int>> groups,
+            int[] ids,
+            List<AtlasSubmeshRemap> remaps)
+        {
+            if (remaps.Count == 0)
+            {
+                return MergeMeshBuilder.Build(source, groups, ids);
+            }
+
+            var atlasMesh = AtlasMeshBuilder.Build(source, remaps);
+            try
+            {
+                var clone = MergeMeshBuilder.Build(atlasMesh, groups, ids);
+                clone.name = source.name + " (AMUSE merge)";
+                return clone;
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(atlasMesh);
+            }
+        }
+
+        /// <summary>
+        /// The atlas map of every submesh of the renderer's atlas
+        /// groups: each use's own source rectangle onto its placement on
+        /// the main page.
+        /// </summary>
+        private static List<AtlasSubmeshRemap> AtlasRemapsOf(
+            MergeAnalysisResult analysis, RendererWrite write)
+        {
+            var remaps = new List<AtlasSubmeshRemap>();
+            foreach (var group in write.Groups)
+            {
+                if (group.AtlasPlan == null)
+                {
+                    continue;
+                }
+
+                var page = group.AtlasPlan.Pages[0];
+                foreach (var placement in page.Placements)
+                {
+                    foreach (var rank in placement.UseIndices)
+                    {
+                        var atlasUse = group.AtlasUses[rank];
+                        remaps.Add(new AtlasSubmeshRemap(
+                            atlasUse.SubmeshIndex,
+                            atlasUse.SourceWidth,
+                            atlasUse.SourceHeight,
+                            placement.SourceX,
+                            placement.SourceY,
+                            placement.PageX,
+                            placement.PageY,
+                            page.Width,
+                            page.Height));
+                    }
+                }
+            }
+
+            remaps.Sort((left, right) => left.SubmeshIndex.CompareTo(right.SubmeshIndex));
+            return remaps;
+        }
+
+        private static string RemapText(List<AtlasSubmeshRemap> remaps)
+        {
+            var parts = new List<string>(remaps.Count);
+            foreach (var remap in remaps)
+            {
+                parts.Add(string.Join(
+                    "/",
+                    remap.SubmeshIndex,
+                    remap.SourceWidth,
+                    remap.SourceHeight,
+                    remap.SourceX,
+                    remap.SourceY,
+                    remap.PageX,
+                    remap.PageY,
+                    remap.PageWidth,
+                    remap.PageHeight));
+            }
+
+            return string.Join(";", parts);
         }
 
         private static string GroupingText(
@@ -567,40 +975,41 @@ namespace Alrauna.Amuse.Editor.Build
             return ids;
         }
 
+
+        // --- materials and records -----------------------------------------
+
         /// <summary>
-        /// One generated material per generated group. The shader comes
-        /// from the store, so groups of one row and layout share it. The
-        /// material starts as a copy of the material of the ID 0 use,
-        /// takes the shader and keeps the source render queue. The table
-        /// holds each ID's captured values in ID order. It throws when
-        /// the copy loses a keyword, because the header proved that
-        /// every ID draws with those keywords.
+        /// One generated material per kept generated group. The shader
+        /// comes from the store, so groups of one row and layout share
+        /// it. The material starts as a copy of the material of the ID 0
+        /// use whose array textures are cleared, because a 2D texture on
+        /// an array property makes Unity log a dimension error on every
+        /// later array assignment. It takes the shader, keeps the source
+        /// render queue, and binds the group's pages and arrays. The
+        /// table holds each ID's captured values in ID order, and a group
+        /// whose IDs differ only in textures has no table. It throws when
+        /// the copy loses a keyword, because the header proved that every
+        /// ID draws with those keywords.
         /// </summary>
         private static Dictionary<MergeGroupPlan, Material> BuildGeneratedMaterials(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
+            IReadOnlyList<MergeGroupPlan> groups,
+            Dictionary<MergeGroupPlan, GroupTextures> textures,
             BuildContext context)
         {
             var generated = new Dictionary<MergeGroupPlan, Material>();
-            foreach (var group in analysis.Plan.Groups)
+            foreach (var group in groups)
             {
                 if (group.Stage != MergeStage.Generated)
                 {
                     continue;
                 }
 
-                if (group.Layout.ArrayTextures.Count > 0 ||
-                    group.Layout.PerIdAnimated.Count > 0)
+                if (group.Layout.PerIdAnimated.Count > 0)
                 {
                     throw new InvalidOperationException(
-                        "The merge write builds table entries only.");
-                }
-
-                var valuesById =
-                    new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
-                foreach (var index in group.UseIndices)
-                {
-                    valuesById[group.IdOfUse[index]] = analysis.Uses[index].TableValues;
+                        "The merge write builds no per-ID animated uniforms.");
                 }
 
                 var source = analysis.AdmittedOutcomes[group.UseIndices[0]].Material;
@@ -608,10 +1017,25 @@ namespace Alrauna.Amuse.Editor.Build
                     context,
                     LilToonMergeShaderGenerator.Generate(
                         group.ShaderRowName, group.Layout));
-                var material = new Material(source)
+                var cleared = new Material(source);
+                Material material;
+                try
                 {
-                    name = source.name + " (AMUSE merge)",
-                };
+                    foreach (var property in group.Layout.ArrayTextures)
+                    {
+                        cleared.SetTexture(property, null);
+                    }
+
+                    material = new Material(cleared)
+                    {
+                        name = source.name + " (AMUSE merge)",
+                    };
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(cleared);
+                }
+
                 state.AmuseOwnedObjects.Add(material);
                 material.shader = shader;
                 material.renderQueue = source.renderQueue;
@@ -622,9 +1046,37 @@ namespace Alrauna.Amuse.Editor.Build
                         " source material.");
                 }
 
-                var table = MergeTableTexture.Build(shader, group.Layout, valuesById);
-                state.AmuseOwnedObjects.Add(table);
-                material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
+                if (textures.TryGetValue(group, out var built))
+                {
+                    foreach (var (property, texture) in built.Bindings)
+                    {
+                        material.SetTexture(property, texture);
+                    }
+                }
+
+                if (group.Layout.Entries.Count > 0)
+                {
+                    var valuesById =
+                        new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
+                    foreach (var index in group.UseIndices)
+                    {
+                        var values = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
+                        foreach (var entry in group.Layout.Entries)
+                        {
+                            values.Add(
+                                entry.Property,
+                                MergeGroupPlanner.EntryValueOf(
+                                    analysis.Uses[index], entry.Property));
+                        }
+
+                        valuesById[group.IdOfUse[index]] = values;
+                    }
+
+                    var table = MergeTableTexture.Build(shader, group.Layout, valuesById);
+                    state.AmuseOwnedObjects.Add(table);
+                    material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
+                }
+
                 generated.Add(group, material);
             }
 
@@ -648,15 +1100,28 @@ namespace Alrauna.Amuse.Editor.Build
             renderer.GetComponent<MeshFilter>().sharedMesh = mesh;
         }
 
+
         /// <summary>
-        /// Records one group record per kept group and the merge
-        /// totals of the avatar.
+        /// Records one group record per kept group and the merge totals
+        /// of the avatar. When a withdrawn group held the fixed cost of
+        /// a clone that kept groups still use, the first of them holds
+        /// it instead, so the totals state the bytes the build adds.
         /// </summary>
         private static void Record(
             AmusePlatformFinishState state,
-            MergeAnalysisResult analysis)
+            MergeAnalysisResult analysis,
+            IReadOnlyList<MergeGroupPlan> kept)
         {
-            foreach (var group in analysis.Plan.Groups)
+            var paidClones = new HashSet<int>();
+            foreach (var group in kept)
+            {
+                if (group.ChargesClone)
+                {
+                    paidClones.Add(group.MeshInstanceId);
+                }
+            }
+
+            foreach (var group in kept)
             {
                 var uses =
                     new List<(Renderer Renderer, int Slot, Material Material)>();
@@ -666,16 +1131,22 @@ namespace Alrauna.Amuse.Editor.Build
                     uses.Add((outcome.Renderer, outcome.SlotIndex, outcome.Material));
                 }
 
+                var addedBytes = group.AddedBytes;
+                if (group.CloneBytes > 0 && paidClones.Add(group.MeshInstanceId))
+                {
+                    addedBytes += group.CloneBytes;
+                }
+
                 state.MergeGroups.Add(new MergeGroupRecord(
                     group.Mode,
                     group.Stage,
                     group.ShaderRowName,
                     uses,
                     group.TextureRoutes,
-                    group.AddedBytes,
+                    addedBytes,
                     d4rkDependent: false));
                 state.MergedUseCount += group.UseIndices.Count;
-                state.MergeAddedBytes += group.AddedBytes;
+                state.MergeAddedBytes += addedBytes;
             }
         }
     }

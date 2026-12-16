@@ -33,10 +33,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             LilToonSourceAttestation.SupportedShaderName;
 
         private static readonly MergePlanSettings Strict =
-            new MergePlanSettings(0, false, false);
+            new MergePlanSettings(0, false, false, 2048, 1);
 
         private static readonly MergePlanSettings AllowDrawOrder =
-            new MergePlanSettings(0, true, false);
+            new MergePlanSettings(0, true, false, 2048, 1);
 
         private static readonly IReadOnlyList<D4rkPredictedGroup> NoD4rk =
             new List<D4rkPredictedGroup>();
@@ -76,7 +76,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 string remainder = "rest",
                 string nonFallbackRemainder = null,
                 long indexCount = 0,
-                int indexBytes = 2)
+                int indexBytes = 2,
+                int submeshCount = 8,
+                int boneWeightBytes = 0,
+                int blendShapeBytes = 0)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -104,6 +107,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     VertexBytes - Uv0Bytes + uv0Dimension * 4,
                     indexCount,
                     indexBytes,
+                    submeshCount,
+                    boneWeightBytes,
+                    blendShapeBytes,
                     vertices ?? new int[0],
                     unadmittedSlots ?? new int[0],
                     swappedSlots ?? (swapped ? new[] { slot } : new int[0]),
@@ -141,7 +147,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
         private static MergePlan Plan(UseList list, MergePlanSettings settings)
         {
-            return MergeGroupPlanner.Plan(list.Uses, NoD4rk, settings);
+            return MergeGroupPlanner.Plan(
+                list.Uses, new CapturedAtlasUse[list.Uses.Count], NoD4rk, settings);
         }
 
         private static MergeUseRefusal RefusalOf(MergePlan plan, int useIndex)
@@ -475,7 +482,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         public void ANullUseListThrows()
         {
             Assert.That(
-                () => MergeGroupPlanner.Plan(null, NoD4rk, Strict),
+                () => MergeGroupPlanner.Plan(
+                    null, Array.Empty<CapturedAtlasUse>(), NoD4rk, Strict),
                 Throws.ArgumentNullException);
         }
 
@@ -788,24 +796,262 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(DetailOf(plan, 0), Does.Contain("no UV0"));
         }
 
+        // --- texture routes (spec 6.6) ---------------------------------------
+
         /// <summary>
-        /// Catches a planner that merges different textures, or equal
-        /// textures with different tiling, before texture routes exist.
+        /// Catches a planner that refuses equal textures whose tiling and
+        /// offset differ, or that keeps the ID 0 tiling for every ID. The
+        /// tiling becomes a table column, so each ID reads its own.
         /// </summary>
         [Test]
-        public void ADifferentTextureTilingRefusesWithTextureNotMergeable()
+        public void EqualTexturesWithDifferentTilingReadTheTilingFromTheTable()
         {
             var list = new UseList()
-                .Add(0, 0, "red", values: Color(1f, 0f, 0f),
+                .Add(0, 0, "small",
                     textures: Texture(42, new Vector4(1f, 1f, 0f, 0f)))
-                .Add(0, 1, "blue", values: Color(0f, 0f, 1f),
+                .Add(0, 1, "large",
                     textures: Texture(42, new Vector4(2f, 2f, 0f, 0f)));
 
             var plan = Plan(list, Strict);
 
+            var group = plan.Groups.Single();
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(
+                group.Layout.Entries.Select(entry => (entry.Property, entry.Kind)),
+                Is.EqualTo(new[] { ("_MainTex_ST", MergeValueKind.Vector) }));
+            Assert.That(group.TextureRoutes, Is.Empty,
+                "the texture itself stays one shared binding");
+            Assert.That(
+                MergeGroupPlanner.EntryValueOf(list.Uses[1], "_MainTex_ST"),
+                Is.EqualTo(MergeValue.Vector(new Vector4(2f, 2f, 0f, 0f))));
+        }
+
+        /// <summary>
+        /// Catches a planner that puts the tiling of a texture the VRChat
+        /// fallback reads into the table, where the fallback cannot see
+        /// it.
+        /// </summary>
+        [Test]
+        public void ADifferentTilingOfAFallbackTextureRefusesWithFallbackValueDiffers()
+        {
+            var list = new UseList()
+                .Add(0, 0, "small", fallback: "None",
+                    textures: Texture(42, new Vector4(1f, 1f, 0f, 0f)))
+                .Add(0, 1, "large", fallback: "None",
+                    textures: Texture(42, new Vector4(2f, 2f, 0f, 0f)));
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.FallbackValueDiffers));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'_MainTex_ST'"));
+        }
+
+        /// <summary>
+        /// --- Falsifier 20: a planner that refuses every texture that
+        /// differs, or that counts one layer per distinct texture while
+        /// the shader reads one layer per ID. Two matcaps of one shape
+        /// become one array of two layers, also under a visible
+        /// fallback, because the fallback never reads the matcap. ---
+        /// </summary>
+        [Test]
+        public void DifferentMatcapsOfOneShapeBecomeOneArrayWithOneLayerPerId()
+        {
+            var list = new UseList()
+                .Add(0, 0, "gold", fallback: "None",
+                    textures: Textures(("_MatCapTex", Binding(51))))
+                .Add(0, 1, "silver", fallback: "None",
+                    textures: Textures(("_MatCapTex", Binding(52))));
+
+            var plan = Plan(list, Strict);
+
+            var group = plan.Groups.Single();
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.Layout.ArrayTextures, Is.EqualTo(new[] { "_MatCapTex" }));
+            Assert.That(group.Layout.Entries, Is.Empty);
+            Assert.That(group.TextureRoutes,
+                Is.EqualTo(new[] { ("_MatCapTex", MergeTextureRoute.ArrayLayer) }));
+            var layer = AtlasBudget.TextureBytes(4, 4, GraphicsFormat.R8G8B8A8_SRGB, 1);
+            Assert.That(group.TextureBytes, Is.EqualTo(2 * layer));
+            Assert.That(group.RouteSources,
+                Is.EqualTo(new[] { (51, layer), (52, layer) }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 21: a fallback-visible texture routed to an
+        /// array. The VRChat fallback cannot sample an array, so a
+        /// different main texture outside the atlas route refuses, and
+        /// the detail names the atlas. ---
+        /// </summary>
+        [Test]
+        public void ADifferentMainTextureOutsideTheAtlasRouteNeverBecomesAnArray()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", fallback: "None",
+                    textures: Texture(41, new Vector4(1f, 1f, 0f, 0f)))
+                .Add(0, 1, "blue", fallback: "None",
+                    textures: Texture(42, new Vector4(1f, 1f, 0f, 0f)));
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
             Assert.That(
                 RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.TextureNotMergeable));
-            Assert.That(DetailOf(plan, 0), Does.Contain("'_MainTex'"));
+            Assert.That(DetailOf(plan, 0),
+                Does.Contain("'_MainTex'").And.Contain("atlas capture does not admit slot 0"));
+        }
+
+        /// <summary>
+        /// Catches an array route that stretches, reformats or leaves an
+        /// ID without a layer: a different size, a different sampler, a
+        /// missing texture, a three-channel format the GPU cannot hold in
+        /// an array, and a texture lilToon passes to a function
+        /// each refuse.
+        /// </summary>
+        [Test]
+        public void TexturesThatCannotShareAnArrayRefuseWithTextureNotMergeable()
+        {
+            var bilinear = new AtlasSamplerFacts(
+                FilterMode.Bilinear, UnityEngine.TextureWrapMode.Repeat,
+                UnityEngine.TextureWrapMode.Repeat, 0, 0f);
+            var rgb = GraphicsFormat.R8G8B8_SRGB;
+            var cases = new (string Property, CapturedTextureBinding First, CapturedTextureBinding Other, string Detail)[]
+            {
+                ("_MatCapTex", Binding(51), Binding(52, size: 8), "size, mip count, format or sampler"),
+                ("_MatCapTex", Binding(51), Binding(52, sampler: bilinear), "size, mip count, format or sampler"),
+                ("_MatCapTex", Binding(51), Binding(0), "has no texture"),
+                ("_MatCapTex", Binding(51, format: rgb), Binding(52, format: rgb), "texture array cannot hold"),
+                ("_Main2ndTex", Binding(51), Binding(52), "cannot follow"),
+            };
+
+            foreach (var (property, firstBinding, other, detail) in cases)
+            {
+                var list = new UseList()
+                    .Add(0, 0, "first", textures: Textures((property, firstBinding)))
+                    .Add(0, 1, "second", textures: Textures((property, other)));
+
+                var plan = Plan(list, Strict);
+
+                Assert.That(plan.Groups, Is.Empty, property + ": " + detail);
+                Assert.That(
+                    RefusalOf(plan, 0),
+                    Is.EqualTo(MergeUseRefusal.TextureNotMergeable), detail);
+                Assert.That(DetailOf(plan, 0), Does.Contain(detail));
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 22: an array check that reads and attests the
+        /// lilToon sources again for every run (D24). Three renderers
+        /// with different matcaps read the sources twice in one plan:
+        /// once for the uniform facts, once for the array answer. ---
+        /// </summary>
+        [Test]
+        public void TheArrayAnswerIsReadOncePerRowAndTextureInOnePlan()
+        {
+            var list = new UseList();
+            for (var renderer = 0; renderer < 3; renderer++)
+            {
+                list.Add(renderer, 0, "gold" + renderer,
+                        textures: Textures(("_MatCapTex", Binding(51))))
+                    .Add(renderer, 1, "silver" + renderer,
+                        textures: Textures(("_MatCapTex", Binding(52))));
+            }
+
+            var reads = 0;
+            Func<string, LilToonMergeShaderGenerator.Sources> counting = null;
+            counting = row =>
+            {
+                reads++;
+                LilToonMergeShaderGenerator.InstalledSourcesForTests = null;
+                try
+                {
+                    return LilToonMergeShaderGenerator.ReadAttestedSources(row);
+                }
+                finally
+                {
+                    LilToonMergeShaderGenerator.InstalledSourcesForTests = counting;
+                }
+            };
+            LilToonMergeShaderGenerator.InstalledSourcesForTests = counting;
+            MergePlan plan;
+            try
+            {
+                plan = Plan(list, Strict);
+            }
+            finally
+            {
+                LilToonMergeShaderGenerator.InstalledSourcesForTests = null;
+            }
+
+            Assert.That(plan.Groups, Has.Count.EqualTo(3),
+                "fixture precondition: each renderer forms one array group");
+            Assert.That(reads, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// --- Falsifier 23: an atlas route that moves the main textures
+        /// without counting their page or the vertices whose regions
+        /// differ. Two uses whose different main textures the atlas
+        /// capture admits share one page, also under a visible
+        /// fallback. Vertices 1 and 2 sit in both regions, so each gets
+        /// one copy. When the uses do not name every submesh, every
+        /// vertex may also be drawn elsewhere, and the count stays an
+        /// upper bound. ---
+        /// </summary>
+        [Test]
+        public void DifferentMainTexturesTheAtlasAdmitsShareOnePageAndCountTheirSplits()
+        {
+            foreach (var (submeshCount, copies) in new[] { (2, 2), (3, 6) })
+            {
+                var list = new UseList()
+                    .Add(0, 0, "red", fallback: "None", submeshCount: submeshCount,
+                        vertices: new[] { 0, 1, 2 },
+                        textures: Texture(41, new Vector4(1f, 1f, 0f, 0f)))
+                    .Add(0, 1, "blue", fallback: "None", submeshCount: submeshCount,
+                        vertices: new[] { 1, 2, 3 },
+                        textures: Texture(42, new Vector4(1f, 1f, 0f, 0f)));
+                var atlas = new[] { AtlasUseOf(list.Uses[0], 41), AtlasUseOf(list.Uses[1], 42) };
+
+                var plan = MergeGroupPlanner.Plan(list.Uses, atlas, NoD4rk, Strict);
+
+                var group = plan.Groups.Single();
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.AtlasPlan.Pages, Has.Count.EqualTo(1));
+                Assert.That(group.AtlasPlan.Pages[0].Placements, Has.Count.EqualTo(2));
+                Assert.That(group.TextureRoutes,
+                    Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.AtlasPage) }));
+                Assert.That(group.TextureBytes,
+                    Is.EqualTo(AtlasBudget.GroupRetainedBytes(group.AtlasPlan)));
+                var wideVertex = VertexBytes - Uv0Bytes + 16;
+                Assert.That(group.OwnBytes,
+                    Is.EqualTo(group.TextureBytes + copies * wideVertex),
+                    submeshCount + " submeshes");
+                Assert.That(group.CloneBytes, Is.EqualTo(4 * 8));
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 24: split bytes that count the vertex streams
+        /// only (H8). Each copy of a skinned vertex with blend shapes
+        /// also copies its bone weights and every frame's deltas. ---
+        /// </summary>
+        [Test]
+        public void ASplitVertexCountsItsBoneWeightsAndBlendShapeDeltas()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f),
+                    vertices: new[] { 0, 1, 2 }, boneWeightBytes: 41, blendShapeBytes: 80)
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f),
+                    vertices: new[] { 1, 2, 3 }, boneWeightBytes: 41, blendShapeBytes: 80);
+
+            var plan = Plan(list, Strict);
+
+            var wideVertex = VertexBytes - Uv0Bytes + 16 + 41 + 80;
+            Assert.That(
+                plan.Groups.Single().AddedBytes,
+                Is.EqualTo(4 * 8 + 2 * wideVertex));
         }
 
         /// <summary>
@@ -1055,9 +1301,65 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     4,
                     1,
                     GraphicsFormat.R8G8B8A8_SRGB,
+                    UnityEngine.Rendering.TextureDimension.Tex2D,
                     default,
                     MergeValue.Vector(scaleOffset)),
             };
+        }
+
+        /// <summary>
+        /// One bound 2D texture of <paramref name="size"/> texels with one
+        /// mip and identity tiling, or an empty binding for id 0.
+        /// </summary>
+        private static CapturedTextureBinding Binding(
+            int instanceId,
+            int size = 4,
+            AtlasSamplerFacts sampler = default,
+            GraphicsFormat format = GraphicsFormat.R8G8B8A8_SRGB)
+        {
+            var identity = MergeValue.Vector(new Vector4(1f, 1f, 0f, 0f));
+            return instanceId == 0
+                ? new CapturedTextureBinding(
+                    0, 0, 0, 0, GraphicsFormat.None,
+                    UnityEngine.Rendering.TextureDimension.None, default, identity)
+                : new CapturedTextureBinding(
+                    instanceId, size, size, 1, format,
+                    UnityEngine.Rendering.TextureDimension.Tex2D, sampler, identity);
+        }
+
+        private static IDictionary<string, CapturedTextureBinding> Textures(
+            params (string Property, CapturedTextureBinding Binding)[] bindings)
+        {
+            return bindings.ToDictionary(pair => pair.Property, pair => pair.Binding);
+        }
+
+        /// <summary>
+        /// The atlas evidence of a use whose 64 by 64 main texture
+        /// <paramref name="sourceId"/> the atlas capture admitted, with
+        /// UV0 inside the unit square.
+        /// </summary>
+        private static CapturedAtlasUse AtlasUseOf(CapturedMergeUse use, int sourceId)
+        {
+            return new CapturedAtlasUse(
+                use.RendererIndex,
+                use.SlotIndex,
+                use.SubmeshIndex,
+                use.ShaderRowName,
+                sourceId,
+                GraphicsFormat.R8G8B8A8_SRGB,
+                64,
+                64,
+                7,
+                new AtlasSamplerFacts(
+                    FilterMode.Bilinear,
+                    UnityEngine.TextureWrapMode.Repeat,
+                    UnityEngine.TextureWrapMode.Repeat,
+                    0,
+                    0f),
+                new AtlasUvRect(0d, 0d, 1d, 1d),
+                "atlas key " + use.LiveValueKey,
+                new string[0],
+                use.CaptureOrder);
         }
     }
 }

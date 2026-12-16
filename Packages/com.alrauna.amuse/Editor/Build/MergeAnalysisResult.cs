@@ -26,7 +26,8 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<MergeUseOutcome> admittedOutcomes,
             IReadOnlyList<CapturedMergeUse> uses,
             MergePlan plan,
-            IReadOnlyList<MergeUseRefusalRecord> refusals)
+            IReadOnlyList<MergeUseRefusalRecord> refusals,
+            MergePlanSettings settings)
         {
             Graph = graph;
             Outcomes = ReadOnly(outcomes);
@@ -34,6 +35,7 @@ namespace Alrauna.Amuse.Editor.Build
             Uses = ReadOnly(uses);
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
             Refusals = ReadOnly(refusals);
+            Settings = settings;
         }
 
         /// <summary>The committed animation graph the capture read, or null without one.</summary>
@@ -57,6 +59,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// use order.
         /// </summary>
         internal IReadOnlyList<MergeUseRefusalRecord> Refusals { get; }
+
+        /// <summary>The settings the analysis planned with.</summary>
+        internal MergePlanSettings Settings { get; }
 
         private static IReadOnlyList<T> ReadOnly<T>(IReadOnlyList<T> items)
         {

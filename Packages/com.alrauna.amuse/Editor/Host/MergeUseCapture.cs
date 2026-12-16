@@ -429,12 +429,15 @@ namespace Alrauna.Amuse.Editor.Host
                     toonStandardFallback)
                 .Walk(material);
 
-            // The remainder keys leave out every table property, because
-            // the planner decides each of those itself. Everything else
-            // a generated group copies from its ID 0 use stays in.
+            // The remainder keys leave out every table property and
+            // every texture of the row with its tiling and offset,
+            // because the planner decides each of those itself.
+            // Everything else a generated group copies from its ID 0
+            // use stays in.
             var withoutTable = new HashSet<string>(
                 deadProperties, StringComparer.Ordinal);
             withoutTable.UnionWith(tableValues.Keys);
+            withoutTable.UnionWith(textures.Keys);
             var withoutTableAndFallback = new HashSet<string>(
                 withoutTable, StringComparer.Ordinal);
             withoutTableAndFallback.UnionWith(VRChatFallbackProperties.Names);
@@ -486,6 +489,9 @@ namespace Alrauna.Amuse.Editor.Host
                 VertexBytesOf(mesh),
                 IndexCountOf(mesh),
                 mesh.indexFormat == IndexFormat.UInt16 ? 2 : 4,
+                mesh.subMeshCount,
+                BoneWeightBytesOf(mesh),
+                BlendShapeBytesOf(mesh),
                 SubmeshVerticesOf(mesh, submeshIndex),
                 facts.UnadmittedSlots,
                 swappedSlots,
@@ -541,6 +547,47 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return count;
+        }
+
+        /// <summary>
+        /// An upper bound of the bone weight bytes one vertex copy adds:
+        /// the four-weight record (32 bytes), plus a count byte and 8
+        /// bytes per weight for the most bones any vertex has. A mesh
+        /// without bone weights adds none. A probe on 6000.0.67f1 saw
+        /// 32 bytes per vertex for one bone per vertex.
+        /// </summary>
+        private static int BoneWeightBytesOf(Mesh mesh)
+        {
+            var bonesPerVertex = mesh.GetBonesPerVertex();
+            if (bonesPerVertex.Length == 0)
+            {
+                return 0;
+            }
+
+            var most = 0;
+            foreach (var count in bonesPerVertex)
+            {
+                most = Math.Max(most, count);
+            }
+
+            return 32 + 1 + 8 * most;
+        }
+
+        /// <summary>
+        /// An upper bound of the blend shape bytes one vertex copy adds:
+        /// 40 bytes per frame of every shape, as if every frame moved
+        /// the vertex. A probe on 6000.0.67f1 saw 40 bytes per moved
+        /// vertex and frame.
+        /// </summary>
+        private static int BlendShapeBytesOf(Mesh mesh)
+        {
+            var frames = 0;
+            for (var shape = 0; shape < mesh.blendShapeCount; shape++)
+            {
+                frames += mesh.GetBlendShapeFrameCount(shape);
+            }
+
+            return 40 * frames;
         }
 
         private static List<int> SubmeshVerticesOf(Mesh mesh, int submeshIndex)
@@ -716,6 +763,7 @@ namespace Alrauna.Amuse.Editor.Host
                     0,
                     0,
                     UnityEngine.Experimental.Rendering.GraphicsFormat.None,
+                    TextureDimension.None,
                     default,
                     scaleOffset);
             }
@@ -726,6 +774,7 @@ namespace Alrauna.Amuse.Editor.Host
                 texture.height,
                 texture.mipmapCount,
                 texture.graphicsFormat,
+                texture.dimension,
                 new AtlasSamplerFacts(
                     texture.filterMode,
                     texture.wrapModeU,

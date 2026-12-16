@@ -23,7 +23,10 @@ namespace Alrauna.Amuse.Editor.Build
     /// with the gamma flag from gamma to linear before the shader
     /// reads it, and leaves every other value alone (measured on
     /// 6000.0.67f1 through a render of each property kind, and matching
-    /// lilToon 2.4.1 <c>lilOptimizer.ShouldLinear</c>).
+    /// lilToon 2.4.1 <c>lilOptimizer.ShouldLinear</c>). An entry named
+    /// <c>&lt;texture&gt;_ST</c> holds the tiling and offset of a
+    /// texture the shader declares. Unity hands that vector to the
+    /// shader as the material holds it, so it is stored raw.
     /// </para>
     /// </summary>
     internal static class MergeTableTexture
@@ -145,6 +148,13 @@ namespace Alrauna.Amuse.Editor.Build
         private static bool ReadsAsLinear(Shader shader, MergeTableEntry entry)
         {
             var index = shader.FindPropertyIndex(entry.Property);
+            if (index < 0 && IsTilingOfDeclaredTexture(shader, entry.Property))
+            {
+                // Unity sets a texture's tiling and offset vector as the
+                // material holds it, with no color conversion.
+                return false;
+            }
+
             if (index < 0)
             {
                 throw new ArgumentException(
@@ -169,6 +179,24 @@ namespace Alrauna.Amuse.Editor.Build
         private static float Converted(float value, bool toLinear)
         {
             return toLinear ? Mathf.GammaToLinearSpace(value) : value;
+        }
+
+        /// <summary>
+        /// Whether <paramref name="property"/> is the <c>_ST</c> tiling
+        /// and offset vector of a texture the shader declares.
+        /// </summary>
+        private static bool IsTilingOfDeclaredTexture(Shader shader, string property)
+        {
+            const string suffix = "_ST";
+            if (!property.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var texture = shader.FindPropertyIndex(
+                property.Substring(0, property.Length - suffix.Length));
+            return texture >= 0 &&
+                   shader.GetPropertyType(texture) == ShaderPropertyType.Texture;
         }
     }
 }

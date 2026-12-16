@@ -729,6 +729,84 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         /// <summary>
+        /// --- Falsifier 1: a remainder key that keeps the textures of the
+        /// row. The planner routes every texture itself (spec 6.6), so a
+        /// different main texture or tiling must leave both remainder
+        /// keys equal, or no texture route could ever merge. ---
+        /// </summary>
+        [Test]
+        public void ADifferentTextureOrTilingLeavesBothRemainderKeysEqual()
+        {
+            var first = NewOpaque();
+            var second = NewOpaque();
+            first.SetTexture("_MainTex", Track(new Texture2D(4, 4)));
+            second.SetTexture("_MainTex", Track(new Texture2D(4, 4)));
+            second.SetTextureScale("_MainTex", new Vector2(2f, 2f));
+
+            var (one, two) = CaptureTwoSlots(first, second);
+
+            Assert.That(
+                one.Textures["_MainTex"].TextureInstanceId,
+                Is.Not.EqualTo(two.Textures["_MainTex"].TextureInstanceId),
+                "fixture precondition: the textures differ");
+            Assert.That(one.RemainderKey, Is.EqualTo(two.RemainderKey));
+            Assert.That(
+                one.NonFallbackRemainderKey,
+                Is.EqualTo(two.NonFallbackRemainderKey));
+            Assert.That(one.Textures["_MainTex"].Dimension,
+                Is.EqualTo(UnityEngine.Rendering.TextureDimension.Tex2D));
+        }
+
+        /// <summary>
+        /// Catches a capture that bounds a split vertex by its vertex
+        /// streams only (H8). A skinned mesh with blend shapes states the
+        /// bone weight record, a count byte and 8 bytes per weight for
+        /// the most bones of a vertex, and 40 bytes per blend shape
+        /// frame. A mesh without either states 0.
+        /// </summary>
+        [Test]
+        public void EachUseBoundsTheBoneWeightAndBlendShapeBytesOfAVertexCopy()
+        {
+            var root = NewRoot();
+            var renderer = AddSkinnedRenderer(root, "Body", NewOpaque(), NewOpaque());
+            var plain = AssertCaptured(CaptureUses(root)[0]);
+            var mesh = renderer.sharedMesh;
+            var weights = new byte[mesh.vertexCount];
+            var weightList = new List<BoneWeight1>();
+            for (var vertex = 0; vertex < weights.Length; vertex++)
+            {
+                weights[vertex] = (byte)(vertex == 0 ? 2 : 1);
+                weightList.Add(new BoneWeight1 { boneIndex = 0, weight = vertex == 0 ? 0.5f : 1f });
+                if (vertex == 0)
+                {
+                    weightList.Add(new BoneWeight1 { boneIndex = 0, weight = 0.5f });
+                }
+            }
+
+            using (var bonesPerVertex = new Unity.Collections.NativeArray<byte>(
+                weights, Unity.Collections.Allocator.Temp))
+            using (var boneWeights = new Unity.Collections.NativeArray<BoneWeight1>(
+                weightList.ToArray(), Unity.Collections.Allocator.Temp))
+            {
+                mesh.SetBoneWeights(bonesPerVertex, boneWeights);
+            }
+
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            var delta = new Vector3[mesh.vertexCount];
+            mesh.AddBlendShapeFrame("first", 50f, delta, null, null);
+            mesh.AddBlendShapeFrame("first", 100f, delta, null, null);
+            mesh.AddBlendShapeFrame("second", 100f, delta, null, null);
+
+            var skinned = AssertCaptured(CaptureUses(root)[0]);
+
+            Assert.That(plain.BoneWeightBytes, Is.EqualTo(0));
+            Assert.That(plain.BlendShapeBytes, Is.EqualTo(0));
+            Assert.That(skinned.BoneWeightBytes, Is.EqualTo(32 + 1 + 8 * 2));
+            Assert.That(skinned.BlendShapeBytes, Is.EqualTo(40 * 3));
+            Assert.That(skinned.SubmeshCount, Is.EqualTo(2));
+        }
+
+        /// <summary>
         /// Catches a capture that proceeds without the animation graph.
         /// </summary>
         [Test]

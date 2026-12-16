@@ -1,5 +1,6 @@
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Host
 {
@@ -19,6 +20,7 @@ namespace Alrauna.Amuse.Editor.Host
             int height,
             int mipCount,
             GraphicsFormat format,
+            TextureDimension dimension,
             AtlasSamplerFacts sampler,
             MergeValue scaleOffset)
         {
@@ -27,6 +29,7 @@ namespace Alrauna.Amuse.Editor.Host
             Height = height;
             MipCount = mipCount;
             Format = format;
+            Dimension = dimension;
             Sampler = sampler;
             ScaleOffset = scaleOffset;
         }
@@ -41,6 +44,9 @@ namespace Alrauna.Amuse.Editor.Host
         internal int MipCount { get; }
 
         internal GraphicsFormat Format { get; }
+
+        /// <summary>The texture dimension, or <c>None</c> when no texture is bound.</summary>
+        internal TextureDimension Dimension { get; }
 
         internal AtlasSamplerFacts Sampler { get; }
 

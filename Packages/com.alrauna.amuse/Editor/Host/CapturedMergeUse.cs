@@ -41,6 +41,9 @@ namespace Alrauna.Amuse.Editor.Host
             int vertexBytes,
             long indexCount,
             int indexBytes,
+            int submeshCount,
+            int boneWeightBytes,
+            int blendShapeBytes,
             IEnumerable<int> submeshVertices,
             IEnumerable<int> unadmittedSlots,
             IEnumerable<int> swappedSlots,
@@ -97,6 +100,9 @@ namespace Alrauna.Amuse.Editor.Host
             VertexBytes = vertexBytes;
             IndexCount = indexCount;
             IndexBytes = indexBytes;
+            SubmeshCount = submeshCount;
+            BoneWeightBytes = boneWeightBytes;
+            BlendShapeBytes = blendShapeBytes;
             SubmeshVertices = new ReadOnlyCollection<int>(
                 new List<int>(
                     submeshVertices ??
@@ -143,12 +149,13 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>
         /// The material key under the dead set of the row with every
-        /// table property left out: everything a generated group cannot
-        /// hold per ID. It covers saved values the row does not declare
-        /// but a VRChat fallback shader reads, the override tags and the
-        /// textures. Every use of a generated group must hold the same
-        /// key, because the merged material copies these from its ID 0
-        /// use. Spec section 6.4.
+        /// table property and every texture of the row (with its tiling
+        /// and offset) left out: everything a generated group can hold
+        /// neither per ID nor through a texture route. It covers saved
+        /// values the row does not declare but a VRChat fallback shader
+        /// reads, and the override tags. Every use of a generated group
+        /// must hold the same key, because the merged material copies
+        /// these from its ID 0 use. Spec sections 6.4 and 6.6.
         /// </summary>
         internal string RemainderKey { get; }
 
@@ -223,6 +230,27 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>The bytes per index of the mesh: 2 for 16-bit and 4 for 32-bit indices.</summary>
         internal int IndexBytes { get; }
+
+        /// <summary>The submesh count of the mesh.</summary>
+        internal int SubmeshCount { get; }
+
+        /// <summary>
+        /// An upper bound of the bone weight bytes one copy of a vertex
+        /// adds outside the vertex streams, or 0 without bone weights.
+        /// Unity keeps four weights and indices per vertex (32 bytes)
+        /// and, for more than four bones, a count byte and 8 bytes per
+        /// weight. The bound holds both for the most bones any vertex
+        /// of the mesh has.
+        /// </summary>
+        internal int BoneWeightBytes { get; }
+
+        /// <summary>
+        /// An upper bound of the blend shape bytes one copy of a vertex
+        /// adds: 40 bytes (the vertex index and the position, normal
+        /// and tangent deltas) per frame of every blend shape, or 0
+        /// without blend shapes.
+        /// </summary>
+        internal int BlendShapeBytes { get; }
 
         /// <summary>
         /// The distinct vertex indices the submesh of the use draws,
