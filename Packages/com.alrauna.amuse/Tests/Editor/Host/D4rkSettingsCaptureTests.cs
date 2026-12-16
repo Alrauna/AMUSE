@@ -3,10 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Tests.Editor.Host
 {
@@ -536,6 +538,415 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             AddSkinned(avatar, "A").rootBone = bone.transform;
             Assert.That(
                 FactsOf(Capture(avatar), "A").RootBoneScaleSign, Is.EqualTo(new Vector3Int(-1, 1, 1)));
+        }
+
+        // --- capture ports -------------------------------------------------
+
+        private const string ProbeShaderSource =
+            "Shader \"Hidden/AMUSE d4rk probe {0}\" {{"
+            + " Properties {{ {1} }}"
+            + " SubShader {{ Tags {{ {2} }} Pass {{ }} }} }}";
+
+        private Shader ProbeShader(string name, string properties, string tags = "")
+        {
+            return _scope.Track(ShaderUtil.CreateShaderAsset(
+                string.Format(ProbeShaderSource, name, properties, tags)));
+        }
+
+        private Material ProbeMaterial(string name, string properties, string tags = "")
+        {
+            return _scope.Track(new Material(ProbeShader(name, properties, tags)));
+        }
+
+        private static GameObject Child(GameObject parent, string name)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            return go;
+        }
+
+        private MeshRenderer AddStatic(GameObject parent, string name, Material material = null)
+        {
+            var go = Child(parent, name);
+            go.AddComponent<MeshFilter>().sharedMesh = NewMesh();
+            var renderer = go.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = new[]
+            {
+                material ?? _scope.Track(new Material(Shader.Find("Standard"))),
+            };
+            return renderer;
+        }
+
+        private static Type VrcType(string fullName)
+        {
+            var type = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType(fullName))
+                .FirstOrDefault(t => t != null);
+            if (type == null)
+            {
+                Assert.Ignore("VRChat SDK type absent: " + fullName + ".");
+            }
+
+            return type;
+        }
+
+        // Catches a penetrator exclusion that covers the penetrator
+        // renderer only. d4rk excludes it with its children (:4289,
+        // :4421-4423), detected by the SPS material property (:4623-4636).
+        [Test]
+        public void SpsPenetratorExcludesItsWholeSubtree()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var sps = ProbeMaterial("sps", "_SPS_Length (\"L\", Float) = 1");
+            var penetrator = AddSkinned(avatar, "Penetrator");
+            penetrator.sharedMaterials = new[] { sps };
+            AddSkinned(penetrator.gameObject, "Child");
+            AddSkinned(avatar, "Other");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Penetrator").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Penetrator/Child").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Other").Excluded, Is.False);
+        }
+
+        // Catches a TPS port that ignores the enabled value (:4608-4621).
+        [Test]
+        public void TpsPenetratorIsExcludedOnlyWhenEnabled()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var on = ProbeMaterial("tps on", "_TPSPenetratorEnabled (\"T\", Float) = 1");
+            var off = ProbeMaterial("tps off", "_TPSPenetratorEnabled (\"T\", Float) = 0");
+            AddSkinned(avatar, "On").sharedMaterials = new[] { on };
+            AddSkinned(avatar, "Off").sharedMaterials = new[] { off };
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "On").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Off").Excluded, Is.False);
+        }
+
+        // Catches a capture without the DPS tip light detection (:4584-4606),
+        // or one that forgets the children of the DPS root.
+        [Test]
+        public void DpsPenetratorIsExcludedWithItsChildren()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var dpsRoot = Child(avatar, "Dps");
+            AddStatic(dpsRoot, "Mesh", ProbeMaterial("dps", "_Length (\"L\", Float) = 1"));
+            var light = Child(dpsRoot, "Tip").AddComponent<Light>();
+            light.type = LightType.Point;
+            light.renderMode = LightRenderMode.ForceVertex;
+            light.color = Color.black;
+            light.range = 0.49f;
+            AddSkinned(dpsRoot.transform.Find("Mesh").gameObject, "Under");
+            AddSkinned(avatar, "Other");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Dps/Mesh").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Dps/Mesh/Under").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Other").Excluded, Is.False);
+        }
+
+        // Catches a capture without the real-kiss exclusion (:4282-4288):
+        // the first skinned child of the sender's parent, with children.
+        [Test]
+        public void RealKissMeshIsExcludedWithItsChildren()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var senderType = VrcType("VRC.SDK3.Dynamics.Contact.Components.VRCContactSender");
+            var kiss = Child(avatar, "Kiss");
+            var mesh = AddSkinned(kiss, "Mesh");
+            AddSkinned(mesh.gameObject, "Inner");
+            AddSkinned(kiss, "Second");
+            var sender = Child(kiss, "Sender").AddComponent(senderType);
+            var serialized = new SerializedObject(sender);
+            var tags = serialized.FindProperty("collisionTags");
+            tags.arraySize = 1;
+            tags.GetArrayElementAtIndex(0).stringValue = "superneko.realkiss.contact.mouth";
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Kiss/Mesh").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Kiss/Mesh/Inner").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Kiss/Second").Excluded, Is.False);
+        }
+
+        // Catches a capture that ignores sub animators (:4260, :4373-4392)
+        // or excludes for an animator without a controller.
+        [Test]
+        public void SubAnimatorWithAControllerExcludesItsSubtree()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var animated = Child(avatar, "Animated");
+            animated.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(new UnityEditor.Animations.AnimatorController());
+            AddSkinned(animated, "Mesh");
+            var idle = Child(avatar, "Idle");
+            idle.AddComponent<Animator>();
+            AddSkinned(idle, "Mesh");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Animated/Mesh").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Idle/Mesh").Excluded, Is.False);
+        }
+
+        // Catches a capture without the Virtual Lens exclusion (:4281).
+        [Test]
+        public void VirtualLensRootIsExcludedWithItsChildren()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            AddSkinned(Child(avatar, "_VirtualLens_Root"), "Mesh");
+            AddSkinned(Child(avatar, "Lens"), "Mesh");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "_VirtualLens_Root/Mesh").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Lens/Mesh").Excluded, Is.False);
+        }
+
+        // Catches a particle port that ignores the material index flag or
+        // the static-renderer case (:1235-1257, :1368).
+        [Test]
+        public void ParticleSystemUsesFollowTheShapeAndMaterialIndex()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var whole = AddSkinned(avatar, "Whole");
+            var indexed = AddSkinned(avatar, "Indexed");
+            var staticIndexed = AddStatic(avatar, "Static");
+            void Emit(string name, Action<ParticleSystem.ShapeModule> set)
+            {
+                var shape = Child(avatar, name).AddComponent<ParticleSystem>().shape;
+                shape.enabled = true;
+                set(shape);
+            }
+
+            Emit("PsWhole", s =>
+            {
+                s.shapeType = ParticleSystemShapeType.SkinnedMeshRenderer;
+                s.skinnedMeshRenderer = whole;
+                s.useMeshMaterialIndex = false;
+            });
+            Emit("PsIndexed", s =>
+            {
+                s.shapeType = ParticleSystemShapeType.SkinnedMeshRenderer;
+                s.skinnedMeshRenderer = indexed;
+                s.useMeshMaterialIndex = true;
+            });
+            Emit("PsStatic", s =>
+            {
+                s.shapeType = ParticleSystemShapeType.MeshRenderer;
+                s.meshRenderer = staticIndexed;
+                s.useMeshMaterialIndex = true;
+            });
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Whole").ParticleSystemUses, Is.True);
+            Assert.That(FactsOf(capture, "Indexed").ParticleSystemUses, Is.False);
+            Assert.That(FactsOf(capture, "Static").ParticleSystemUses, Is.True);
+        }
+
+        // Catches a DisableBatching port that reads only the slot
+        // materials, not the swap targets (:1370-1381, :3731-3756).
+        [Test]
+        public void DisableBatchingOnASwapMaterialIsCaptured()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            AddSkinned(avatar, "Swapped");
+            AddSkinned(avatar, "Plain");
+            var noBatching = ProbeMaterial("no batching", string.Empty, "\"DisableBatching\" = \"True\"");
+            var swap = new AnimationClip();
+            AnimationUtility.SetObjectReferenceCurve(
+                swap,
+                EditorCurveBinding.PPtrCurve("Swapped", typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"),
+                new[] { new ObjectReferenceKeyframe { time = 0, value = noBatching } });
+            var capture = Capture(avatar, new[] { swap });
+            Assert.That(FactsOf(capture, "Swapped").DisableBatchingMaterial, Is.True);
+            Assert.That(FactsOf(capture, "Plain").DisableBatchingMaterial, Is.False);
+        }
+
+        // Catches a face tracking port that ignores the enable flag or the
+        // 16-entry limit (:971-994).
+        [Test]
+        public void FaceTrackingMeshesAreTheFirst16EntriesOfAnEnabledDescriptor()
+        {
+            var avatar = NewAvatar();
+            FixtureAvatarIdentity.AttachVrcDescriptor(avatar);
+            AddD4rk(avatar);
+            var first = AddSkinned(avatar, "First");
+            var late = AddSkinned(avatar, "Late");
+            var descriptor = new SerializedObject(
+                avatar.GetComponents<MonoBehaviour>().First(c => c.GetType().Name == "VRCAvatarDescriptor"));
+            var enabled = descriptor.FindProperty("enableFaceTracking");
+            var meshes = descriptor.FindProperty("faceTrackingMeshes");
+            if (enabled == null || meshes == null)
+            {
+                Assert.Ignore("This VRChat SDK has no face tracking descriptor fields.");
+            }
+
+            meshes.arraySize = 17;
+            meshes.GetArrayElementAtIndex(0).objectReferenceValue = first;
+            meshes.GetArrayElementAtIndex(16).objectReferenceValue = late;
+            enabled.boolValue = false;
+            descriptor.ApplyModifiedPropertiesWithoutUndo();
+            Assert.That(FactsOf(Capture(avatar), "First").IsFaceTrackingMesh, Is.False);
+
+            enabled.boolValue = true;
+            descriptor.ApplyModifiedPropertiesWithoutUndo();
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "First").IsFaceTrackingMesh, Is.True);
+            Assert.That(FactsOf(capture, "Late").IsFaceTrackingMesh, Is.False);
+        }
+
+        // Catches a capture that never marks the viseme mesh (:1997).
+        [Test]
+        public void TheVisemeMeshIsCaptured()
+        {
+            var avatar = NewAvatar();
+            FixtureAvatarIdentity.AttachVrcDescriptor(avatar);
+            AddD4rk(avatar);
+            var face = AddSkinned(avatar, "Face");
+            AddSkinned(avatar, "Body");
+            var descriptor = new SerializedObject(
+                avatar.GetComponents<MonoBehaviour>().First(c => c.GetType().Name == "VRCAvatarDescriptor"));
+            descriptor.FindProperty("VisemeSkinnedMesh").objectReferenceValue = face;
+            descriptor.ApplyModifiedPropertiesWithoutUndo();
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Face").IsVisemeMesh, Is.True);
+            Assert.That(FactsOf(capture, "Body").IsVisemeMesh, Is.False);
+        }
+
+        // Catches receivers keyed by transform path: two receivers on one
+        // GameObject are two d4rk wrappers when their settings differ
+        // (MaterialContactWrapper.cs:48-68, :1322-1331).
+        [Test]
+        public void TwoReceiversOnOneGameObjectStayDistinct()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            AddSkinned(avatar, "C");
+            var receiverType = VrcType("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver");
+            var holder = Child(avatar, "Receivers");
+            void Receiver(params Renderer[] targets)
+            {
+                var serialized = new SerializedObject(holder.AddComponent(receiverType));
+                var property = serialized.FindProperty("shaderTargetRenderers");
+                if (property == null)
+                {
+                    Assert.Ignore("This VRChat SDK has no material contact receivers.");
+                }
+
+                property.arraySize = targets.Length;
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    property.GetArrayElementAtIndex(i).objectReferenceValue = targets[i];
+                }
+
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            Receiver(a, b);
+            Receiver(a);
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "A").MaterialContactReceivers, Is.Not.Empty);
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
+                Is.Not.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+            Assert.That(FactsOf(capture, "C").MaterialContactReceivers, Is.Empty);
+        }
+
+        // Catches a UV0 port that reads the channel count wrongly (:1386-1402).
+        [Test]
+        public void Uv0ZwUsageFollowsTheUv0Dimension()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var wide = NewMesh();
+            wide.SetUVs(0, new List<Vector4> { Vector4.zero, Vector4.zero, Vector4.zero });
+            var flat = NewMesh();
+            flat.SetUVs(0, new List<Vector2> { Vector2.zero, Vector2.zero, Vector2.zero });
+            AddSkinned(avatar, "Wide", wide);
+            AddSkinned(avatar, "Flat", flat);
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Wide").UsesUv0Zw, Is.True);
+            Assert.That(FactsOf(capture, "Flat").UsesUv0Zw, Is.False);
+        }
+
+        // Catches extra slots counted against the slot count instead of the
+        // submesh count (:1208-1214).
+        [Test]
+        public void ExtraMaterialSlotsAndSubMeshCountAreCaptured()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var extra = AddSkinned(avatar, "Extra");
+            extra.sharedMaterials = new[] { extra.sharedMaterial, extra.sharedMaterial };
+            AddSkinned(avatar, "Plain");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Extra").HasExtraMaterialSlots, Is.True);
+            Assert.That(FactsOf(capture, "Extra").SubMeshCount, Is.EqualTo(1));
+            Assert.That(FactsOf(capture, "Plain").HasExtraMaterialSlots, Is.False);
+        }
+
+        // Catches a capture that never reads Cloth (:1358) or the root (:1360).
+        [Test]
+        public void ClothAndRootRenderersAreCaptured()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            AddSkinned(avatar, "Cloth").gameObject.AddComponent<Cloth>();
+            AddSkinned(avatar, "Plain");
+            var rootRenderer = avatar.AddComponent<SkinnedMeshRenderer>();
+            rootRenderer.sharedMesh = NewMesh();
+            rootRenderer.sharedMaterials = new[] { _scope.Track(new Material(Shader.Find("Standard"))) };
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "Cloth").HasCloth, Is.True);
+            Assert.That(FactsOf(capture, "Plain").HasCloth, Is.False);
+            Assert.That(FactsOf(capture, string.Empty).OnRoot, Is.True);
+            Assert.That(FactsOf(capture, "Plain").OnRoot, Is.False);
+        }
+
+        // Catches a HasRenderersAsChildren port that counts static children
+        // without Merge Static Meshes as Skinned (:1458-1472).
+        [Test]
+        public void RendererChildrenCountStaticMeshesOnlyWhenMergedAsSkinned()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var skinnedParent = AddSkinned(avatar, "SkinnedParent");
+            AddSkinned(Child(skinnedParent.gameObject, "Deep"), "Mesh");
+            var staticParent = AddSkinned(avatar, "StaticParent");
+            AddStatic(staticParent.gameObject, "Mesh");
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "SkinnedParent").HasRendererChildren, Is.True);
+            Assert.That(FactsOf(capture, "StaticParent").HasRendererChildren, Is.False);
+        }
+
+        // G11.1: catches a signature that writes NaN keys as equal text.
+        // d4rk compares keys with != (:1651), so NaN never matches.
+        [Test]
+        public void NaNKeysNeverGiveEqualSignatures()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            AddSkinned(avatar, "A");
+            AddSkinned(avatar, "B");
+            var clip = new AnimationClip();
+            foreach (var path in new[] { "A", "B" })
+            {
+                // SetEditorCurve drops NaN keys, AnimationClip.SetCurve keeps them.
+                var curve = new AnimationCurve(new Keyframe(0, 0));
+                var key = curve.keys[0];
+                key.value = float.NaN;
+                curve.MoveKey(0, key);
+                clip.SetCurve(path, typeof(SkinnedMeshRenderer), "m_Enabled", curve);
+            }
+
+            var capture = Capture(avatar, new[] { clip });
+            Assert.That(FactsOf(capture, "A").AnimationCurveSignature, Does.Contain("NaN"));
+            Assert.That(
+                FactsOf(capture, "A").AnimationCurveSignature,
+                Is.Not.EqualTo(FactsOf(capture, "B").AnimationCurveSignature));
         }
     }
 }

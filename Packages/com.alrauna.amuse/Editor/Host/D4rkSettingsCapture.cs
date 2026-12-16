@@ -310,6 +310,7 @@ namespace Alrauna.Amuse.Editor.Host
             private readonly HashSet<string> _behaviourTogglePaths =
                 new HashSet<string>(StringComparer.Ordinal);
             private readonly HashSet<string> _independentTogglePaths;
+            private int _nanKeys;
             private readonly Dictionary<(string path, int slot), HashSet<Material>> _swaps =
                 new Dictionary<(string, int), HashSet<Material>>();
 
@@ -517,7 +518,7 @@ namespace Alrauna.Amuse.Editor.Host
                     .Where(r => r.sharedMesh != null)
                     .GroupBy(r => r.sharedMesh)
                     .ToDictionary(g => g.Key, g => g.Count());
-                var penetrators = Penetrators();
+                var subtreeExclusions = SubtreeExclusions();
                 var descriptor = DescriptorOf(_root);
                 var visemeMesh = descriptor?.FindProperty("VisemeSkinnedMesh")
                     ?.objectReferenceValue as Renderer;
@@ -538,7 +539,7 @@ namespace Alrauna.Amuse.Editor.Host
                         index,
                         path,
                         skinned != null,
-                        excluded: IsExcluded(renderer, mesh, penetrators),
+                        excluded: IsExcluded(renderer, mesh, subtreeExclusions),
                         hasCloth: renderer.TryGetComponent<Cloth>(out _),
                         onRoot: renderer.transform == _root,
                         independentToggles: _independentTogglePaths.Contains(path),
@@ -574,20 +575,16 @@ namespace Alrauna.Amuse.Editor.Host
 
             /// <summary>
             /// The renderer is not a merge candidate. :2009-2016 excluded,
-            /// meshless or penetrator, :2006 no slot, and :4682-4705
+            /// meshless or penetrator, :2006 no slot, :4421-4423 an
+            /// exclusion with children covers the subtree, and :4682-4705
             /// <c>GetUsedComponentsInChildren</c> drops EditorOnly
             /// subtrees and, with Delete Unused Components, always
             /// disabled objects and renderers.
             /// </summary>
             private bool IsExcluded(
-                Renderer renderer, Mesh mesh, HashSet<Renderer> penetrators)
+                Renderer renderer, Mesh mesh, HashSet<Transform> subtreeExclusions)
             {
                 if (mesh == null || renderer.sharedMaterials.Length == 0)
-                {
-                    return true;
-                }
-
-                if (penetrators.Contains(renderer))
                 {
                     return true;
                 }
@@ -596,6 +593,13 @@ namespace Alrauna.Amuse.Editor.Host
                 {
                     // :4698
                     if (t.gameObject.CompareTag("EditorOnly"))
+                    {
+                        return true;
+                    }
+
+                    // :4282-4289 real-kiss meshes and penetrators, with
+                    // their children.
+                    if (subtreeExclusions.Contains(t))
                     {
                         return true;
                     }
@@ -677,9 +681,9 @@ namespace Alrauna.Amuse.Editor.Host
                         foreach (var key in curve == null ? new Keyframe[0] : curve.keys)
                         {
                             entry.Append('|')
-                                .Append(key.time.ToString("R", CultureInfo.InvariantCulture))
+                                .Append(KeyText(key.time))
                                 .Append(',')
-                                .Append(key.value.ToString("R", CultureInfo.InvariantCulture));
+                                .Append(KeyText(key.value));
                         }
 
                         entries.Add(entry.ToString());
@@ -701,6 +705,17 @@ namespace Alrauna.Amuse.Editor.Host
                 }
 
                 return builder.ToString();
+            }
+
+            /// <summary>
+            /// d4rk compares keys with != (:1651), so a NaN key never
+            /// matches. Each NaN gets a text no other key shares.
+            /// </summary>
+            private string KeyText(float value)
+            {
+                return float.IsNaN(value)
+                    ? "NaN#" + (_nanKeys++).ToString(CultureInfo.InvariantCulture)
+                    : value.ToString("R", CultureInfo.InvariantCulture);
             }
 
             private bool IsRelevant(
@@ -829,6 +844,59 @@ namespace Alrauna.Amuse.Editor.Host
                 return false;
             }
 
+            /// <summary>
+            /// The automatic exclusions that include their children:
+            /// :4282-4288 the first skinned child of the parent of a
+            /// real-kiss mouth sender, and :4289 every penetrator.
+            /// </summary>
+            private HashSet<Transform> SubtreeExclusions()
+            {
+                var result = new HashSet<Transform>();
+                foreach (var component in _root.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    if (component == null
+                        || component.GetType().Name != "VRCContactSender")
+                    {
+                        continue;
+                    }
+
+                    var tags = new SerializedObject(component).FindProperty("collisionTags");
+                    var parent = component.transform.parent;
+                    if (tags == null || !tags.isArray || parent == null)
+                    {
+                        continue;
+                    }
+
+                    var isMouth = false;
+                    for (var i = 0; i < tags.arraySize && !isMouth; i++)
+                    {
+                        isMouth = tags.GetArrayElementAtIndex(i).stringValue
+                            == "superneko.realkiss.contact.mouth";
+                    }
+
+                    if (!isMouth)
+                    {
+                        continue;
+                    }
+
+                    foreach (Transform child in parent)
+                    {
+                        if (child.TryGetComponent<SkinnedMeshRenderer>(out _))
+                        {
+                            result.Add(child);
+                            break;
+                        }
+                    }
+                }
+
+                foreach (var penetrator in Penetrators())
+                {
+                    result.Add(penetrator.transform);
+                }
+
+                return result;
+            }
+
             /// <summary>:4639-4661 <c>FindAllPenetrators</c>.</summary>
             private HashSet<Renderer> Penetrators()
             {
@@ -954,7 +1022,10 @@ namespace Alrauna.Amuse.Editor.Host
             /// <summary>
             /// :1261-1279 and :1298-1320. AMUSE compares the raw
             /// receivers that target each renderer, not d4rk's merged
-            /// wrappers. Equal receivers give equal wrappers.
+            /// wrappers. Equal receivers give equal wrappers. Each
+            /// receiver is keyed by its path and its component index,
+            /// because receivers on one GameObject can be separate
+            /// wrappers (MaterialContactWrapper.cs:48-68, :1276).
             /// </summary>
             private Dictionary<Renderer, List<string>> MaterialContactReceivers()
             {
@@ -974,7 +1045,9 @@ namespace Alrauna.Amuse.Editor.Host
                         continue;
                     }
 
-                    var receiverPath = PathOf(component.transform);
+                    var receiverPath = PathOf(component.transform) + "#"
+                        + Array.IndexOf(component.GetComponents<Component>(), component)
+                            .ToString(CultureInfo.InvariantCulture);
                     for (var i = 0; i < targets.arraySize; i++)
                     {
                         if (targets.GetArrayElementAtIndex(i).objectReferenceValue
