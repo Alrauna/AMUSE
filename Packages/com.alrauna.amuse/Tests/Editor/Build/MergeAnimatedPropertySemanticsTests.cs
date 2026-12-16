@@ -243,6 +243,50 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// Refutes the belief that the captured slot 0 default reaches
+        /// every renderer under the animator. A renderer that no curve
+        /// of the property binds gets no write, so each of its slots
+        /// shows its own value, before any write and while the other
+        /// renderer's state is active.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ARendererThatNoCurveBindsShowsTheOwnValueOfEverySlot(
+            bool writeDefaults)
+        {
+            var ownValues = RenderStatic(
+                NewLilToon(SlotZeroColor), NewLilToon(SlotOneColor));
+            var slotZeroDefault = RenderStatic(
+                NewLilToon(SlotZeroColor), NewLilToon(SlotZeroColor));
+            var animated = RenderStatic(
+                NewLilToon(AnimatedColor), NewLilToon(AnimatedColor));
+            var rig = NewRig(writeDefaults, false,
+                NewLilToon(SlotZeroColor), NewLilToon(SlotOneColor));
+            var unbound = AddUnboundRenderer(rig,
+                NewLilToon(SlotZeroColor), NewLilToon(SlotOneColor));
+
+            rig.Start();
+            rig.AssertState(OffState);
+            AssertRendersAlone(unbound, rig.Renderer, ownValues,
+                slotZeroDefault,
+                "before any write the unbound slots show their own values");
+
+            rig.Enter(true);
+            rig.AssertState(OnState);
+            AssertRendersAlone(rig.Renderer, unbound, animated, ownValues,
+                "fixture precondition: the bound renderer is animated");
+            AssertRendersAlone(unbound, rig.Renderer, ownValues,
+                slotZeroDefault,
+                "while the other renderer is animated the unbound slots" +
+                " show their own values");
+            Assert.That(unbound.HasPropertyBlock(), Is.False,
+                "the animator writes no block to an unbound renderer");
+            Assert.That(
+                PinnedSemantics.Measured.RendererWithoutACurveShowsOwnValues,
+                Is.True);
+        }
+
+        /// <summary>
         /// Refutes the belief that Unity captures the default from the
         /// first material that has the property. When slot 0 lacks it,
         /// the captured default is zero, and every slot that has the
@@ -386,6 +430,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return new Rig { Animator = animator, Renderer = renderer };
         }
 
+        /// <summary>
+        /// Adds a second mesh renderer under the rig's animator, on its
+        /// own path, that no clip of the controller names.
+        /// </summary>
+        private Renderer AddUnboundRenderer(Rig rig, params Material[] materials)
+        {
+            var other = new GameObject("other");
+            other.transform.SetParent(rig.Animator.transform, false);
+            other.AddComponent<MeshFilter>().sharedMesh =
+                Track(NewStripMesh(materials.Length));
+            var renderer = other.AddComponent<MeshRenderer>();
+            renderer.sharedMaterials = materials;
+            return renderer;
+        }
+
         private static void AddInstantTransition(
             AnimatorState from,
             AnimatorState to,
@@ -468,6 +527,38 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Color32[] wrongBelief,
             string message)
         {
+            AssertRendersAs(rig.Renderer, expected, wrongBelief, message);
+        }
+
+        /// <summary>
+        /// Renders <paramref name="visible"/> with
+        /// <paramref name="hidden"/> disabled, then enables both again.
+        /// No animator update runs in between.
+        /// </summary>
+        private static void AssertRendersAlone(
+            Renderer visible,
+            Renderer hidden,
+            Color32[] expected,
+            Color32[] wrongBelief,
+            string message)
+        {
+            hidden.enabled = false;
+            try
+            {
+                AssertRendersAs(visible, expected, wrongBelief, message);
+            }
+            finally
+            {
+                hidden.enabled = true;
+            }
+        }
+
+        private static void AssertRendersAs(
+            Renderer renderer,
+            Color32[] expected,
+            Color32[] wrongBelief,
+            string message)
+        {
             Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     expected, wrongBelief),
@@ -476,7 +567,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 " belief must differ clearly");
             Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
-                    expected, AtlasEndToEndTests.RenderQuad(rig.Renderer)),
+                    expected, AtlasEndToEndTests.RenderQuad(renderer)),
                 Is.LessThanOrEqualTo(1),
                 message);
         }

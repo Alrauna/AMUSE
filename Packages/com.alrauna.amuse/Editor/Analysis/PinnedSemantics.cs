@@ -22,7 +22,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 writeDefaultsOffShowsTheDefaultBeforeTheFirstWrite: true,
                 writeDefaultsOnRestoresTheDefault: true,
                 writeDefaultsOffKeepsTheLastWrittenValue: true,
-                slotWithoutThePropertyIsUntouched: true);
+                slotWithoutThePropertyIsUntouched: true,
+                rendererWithoutACurveShowsOwnValues: true);
 
         internal PinnedSemantics(
             bool animatedValueReachesEverySlot,
@@ -32,7 +33,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             bool writeDefaultsOffShowsTheDefaultBeforeTheFirstWrite,
             bool writeDefaultsOnRestoresTheDefault,
             bool writeDefaultsOffKeepsTheLastWrittenValue,
-            bool slotWithoutThePropertyIsUntouched)
+            bool slotWithoutThePropertyIsUntouched,
+            bool rendererWithoutACurveShowsOwnValues)
         {
             AnimatedValueReachesEverySlot = animatedValueReachesEverySlot;
             DefaultComesFromSlotZero = defaultComesFromSlotZero;
@@ -48,6 +50,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 writeDefaultsOffKeepsTheLastWrittenValue;
             SlotWithoutThePropertyIsUntouched =
                 slotWithoutThePropertyIsUntouched;
+            RendererWithoutACurveShowsOwnValues =
+                rendererWithoutACurveShowsOwnValues;
         }
 
         /// <summary>
@@ -59,7 +63,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal bool AnimatedValueReachesEverySlot { get; }
 
         /// <summary>
-        /// The animator captures one default per renderer and property,
+        /// For a renderer that some curve of the property binds, the
+        /// animator captures one default per renderer and property,
         /// the value of the material in slot 0, and shows it on every
         /// slot whenever no curve writes the property. The own values
         /// of the other slots never show once the animator binds.
@@ -115,5 +120,15 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <c>ASecondSlotWithoutThePropertyKeepsItsOwnRenderInEveryState</c>.
         /// </summary>
         internal bool SlotWithoutThePropertyIsUntouched { get; }
+
+        /// <summary>
+        /// A renderer that no curve of the property binds gets no write
+        /// from the animator, even while another renderer under the
+        /// same animator is animated. Each of its slots shows its own
+        /// material value. The slot 0 default above holds only for a
+        /// renderer that some curve of the property binds. Measured by
+        /// <c>ARendererThatNoCurveBindsShowsTheOwnValueOfEverySlot</c>.
+        /// </summary>
+        internal bool RendererWithoutACurveShowsOwnValues { get; }
     }
 }

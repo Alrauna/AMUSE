@@ -52,7 +52,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 writeDefaultsOffShowsTheDefaultBeforeTheFirstWrite,
                 measured.WriteDefaultsOnRestoresTheDefault,
                 measured.WriteDefaultsOffKeepsTheLastWrittenValue,
-                measured.SlotWithoutThePropertyIsUntouched);
+                measured.SlotWithoutThePropertyIsUntouched,
+                measured.RendererWithoutACurveShowsOwnValues);
         }
 
         /// <summary>
