@@ -1,4 +1,5 @@
 using System;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf;
 using UnityEditor;
@@ -8,9 +9,9 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// The seventh and last AMUSE pass. It reads the shared gate
     /// verdict the barrier recorded and applies every avatar-scope
-    /// merge gate, naming each refusal. Behind the gates it reaches
-    /// the merge analysis point. It then reports the footprint of the
-    /// whole AMUSE run. Spec section 6.1.
+    /// merge gate, naming each refusal. Behind the gates it analyzes,
+    /// writes and reports the merge. It then reports the footprint of
+    /// the whole AMUSE run. Spec sections 6.1 and 6.11.
     /// <para>
     /// The check order below is part of the contract. The once-only
     /// guard runs first, so a double registration can never report
@@ -89,6 +90,84 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             state.ReachedMergeAnalysis = true;
+            Run(context, state, optimizer);
+        }
+
+        /// <summary>
+        /// The merge path after the analysis point: enumerate the
+        /// committed animation graph again, analyze, record every
+        /// refusal, write, then report. A graph the pass cannot read
+        /// refuses the whole merge, because no use can be proven.
+        /// </summary>
+        private static void Run(
+            BuildContext context,
+            AmusePlatformFinishState state,
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
+        {
+            var avatarRoot = context.AvatarRootObject;
+
+            // The graph is enumerated again after the animator scope
+            // closed, as the atlas pass does, because the stored
+            // structural graph predates the curves that alpha apply
+            // added.
+            var bindings = state.AnimatorBindings;
+            var graph = bindings == null
+                ? null
+                : CommittedControllerGraph.Enumerate(avatarRoot, bindings);
+            if (graph == null || graph.Refusal != AvatarAnimationRefusal.None)
+            {
+                state.MergeAvatarRefusal =
+                    MergeAvatarRefusal.AnimationGraphUnavailable;
+                AmuseReports.MergeRefusal(
+                    avatarRoot, MergeAvatarRefusal.AnimationGraphUnavailable);
+                return;
+            }
+
+            var settings = new MergePlanSettings(
+                optimizer.ExtraMemoryMegabytes * 1_048_576L,
+                optimizer.AllowDrawOrderChange,
+                optimizer.AllowAddedShaderWork);
+            var analysis = MergeAnalysis.Analyze(
+                avatarRoot, graph, bindings, settings, D4rkCapture.Absent);
+            state.MergeSlotCount = analysis.Outcomes.Count;
+            foreach (var refusal in analysis.Refusals)
+            {
+                state.RecordMergeUseRefusal(refusal);
+            }
+
+            MergeWrite.Apply(state, analysis, context);
+            Report(context, state);
+        }
+
+        /// <summary>
+        /// One summary line for the avatar, then one line per merge
+        /// group in plan order, then one line per refused use in record
+        /// order. The report runs after the write, so a thrown
+        /// invariant failure reports nothing.
+        /// </summary>
+        private static void Report(
+            BuildContext context,
+            AmusePlatformFinishState state)
+        {
+            AmuseReports.MergeSummaryLine(
+                context.AvatarRootObject,
+                state.MergeSlotCount,
+                state.MergedUseCount,
+                state.MergeGroups,
+                state.MergeAddedBytes,
+                state.D4rkDependentUseCount,
+                state.MergeUseRefusals);
+
+            for (var index = 0; index < state.MergeGroups.Count; index++)
+            {
+                AmuseReports.MergeGroupLine(
+                    context.AvatarRootObject, index, state.MergeGroups[index]);
+            }
+
+            foreach (var refusal in state.MergeUseRefusals)
+            {
+                AmuseReports.MergeUseLine(refusal);
+            }
         }
 
         /// <summary>

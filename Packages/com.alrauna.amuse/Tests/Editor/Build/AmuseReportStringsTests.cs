@@ -113,6 +113,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 " reject it");
         }
 
+        /// <summary>
+        /// Catches a new merge use refusal without its cause phrase,
+        /// which would print an empty cause in the summary and in the
+        /// refused use line.
+        /// </summary>
+        [Test]
+        public void EveryMergeUseRefusalCauseHasAShortCausePhrase()
+        {
+            foreach (MergeUseRefusal cause in
+                Enum.GetValues(typeof(MergeUseRefusal)))
+            {
+                if (cause == MergeUseRefusal.None)
+                {
+                    continue;
+                }
+
+                Assert.That(
+                    AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(cause) + ":short"),
+                    Is.Not.Empty,
+                    "missing short cause phrase for " + cause);
+            }
+        }
+
         [Test]
         public void EveryAlphaUnknownKindHasPlainEnglishSentence()
         {

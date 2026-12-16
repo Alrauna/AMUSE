@@ -439,7 +439,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// by 128 target. The quad spans the unit square, so the camera
         /// sits at its center and maps one texel row per rendered row.
         /// </summary>
-        private static Color32[] RenderQuad(MeshRenderer renderer)
+        internal static Color32[] RenderQuad(MeshRenderer renderer)
         {
             var cameraObject = new GameObject(
                 "AMUSE atlas render camera");
@@ -502,7 +502,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// The largest per channel difference of two renders, in units
         /// of one of 255.
         /// </summary>
-        private static int LargestChannelDifference(
+        internal static int LargestChannelDifference(
             Color32[] before,
             Color32[] after)
         {
