@@ -14,6 +14,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 [assembly: ExportsPlugin(typeof(
     Alrauna.Amuse.Tests.Editor.Build.MergeEndToEndTests
@@ -661,6 +662,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     first,
                     second);
 
+                var sourceBefore = MeshDigest(sourceMesh);
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
                 var probe = context.GetState<MergeEndToEndProbe>();
@@ -692,11 +694,101 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "the replaced alpha clone must be destroyed");
                 Assert.That(sourceMesh != null, Is.True,
                     "the source mesh is never destroyed");
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore),
+                    "the source mesh keeps its submeshes, index buffers" +
+                    " and vertices");
             }
             finally
             {
                 AlphaSeparationTestLifecycle.DestroyGenerated(state);
                 AlphaSeparationSplitTests.DeleteSplitFolder();
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The submesh count, the vertex count, the vertex positions
+        /// and every submesh's topology, base vertex and indices, as
+        /// text. Two equal digests mean the mesh did not change.
+        /// </summary>
+        private static string MeshDigest(Mesh mesh)
+        {
+            var parts = new List<string>
+            {
+                "submeshes=" + mesh.subMeshCount,
+                "vertices=" + mesh.vertexCount,
+                string.Join(",", mesh.vertices.Select(
+                    vertex => vertex.ToString("R"))),
+            };
+            for (var submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                parts.Add(
+                    mesh.GetTopology(submesh) + "@" +
+                    mesh.GetSubMesh(submesh).baseVertex + ":" +
+                    string.Join(",", mesh.GetIndices(submesh, false)));
+            }
+
+            return string.Join("|", parts);
+        }
+
+        /// <summary>
+        /// --- Falsifier 4: a merge write that requires triangles of
+        /// every submesh of the mesh. A lines submesh that the capture
+        /// refused would then throw and block the build. The two
+        /// live-equal triangle slots merge, and the lines submesh keeps
+        /// its topology and its indices. ---
+        /// </summary>
+        [Test]
+        public void TwoLiveEqualSlotsMergeBesideALinesSubmeshThatStaysUnchanged()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge beside lines");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var sourceMesh = Track(NewSplitQuadMesh());
+                sourceMesh.subMeshCount = 3;
+                sourceMesh.SetIndices(
+                    new[] { 0, 1, 3, 2 }, MeshTopology.LineStrip, 2);
+                var first = NewLilToon("lines first", Color.white, 0f);
+                var second = NewLilToon("lines second", Color.white, 1f);
+                var third = NewLilToon("lines third", Color.red, 1f);
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, first, second, third);
+                var sourceBefore = MeshDigest(sourceMesh);
+
+                // NDMF recalculates the UV distribution metrics of every
+                // avatar mesh when the build finishes. Unity logs this
+                // error once for a mesh with a lines submesh. The error
+                // comes from the host, not from AMUSE.
+                LogAssert.Expect(
+                    LogType.Error,
+                    "Failed getting triangles. Submesh topology is lines" +
+                    " or points.");
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "the build must complete");
+                Assert.That(state.MergedUseCount, Is.EqualTo(2));
+                Assert.That(
+                    renderer.sharedMaterials, Is.EqualTo(new[] { first, third }));
+                Assert.That(
+                    state.MergeUseRefusals.Single(
+                        record => record.SlotIndex == 2).Refusal,
+                    Is.EqualTo(MergeUseRefusal.NonTriangleTopology));
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(built, Is.Not.SameAs(sourceMesh));
+                Assert.That(built.subMeshCount, Is.EqualTo(2));
+                Assert.That(
+                    built.GetTopology(1), Is.EqualTo(MeshTopology.LineStrip));
+                Assert.That(built.GetIndices(1), Is.EqualTo(new[] { 0, 1, 3, 2 }));
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore),
+                    "the source mesh must stay unchanged");
+            }
+            finally
+            {
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

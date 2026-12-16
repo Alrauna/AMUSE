@@ -29,8 +29,12 @@ namespace Alrauna.Amuse.Editor.Build
         /// Builds the clone. Each entry of
         /// <paramref name="submeshGroups"/> becomes one output submesh,
         /// in list order. Together the groups name every source submesh
-        /// exactly once. With <paramref name="idOfSubmesh"/> null the
-        /// clone keeps UV0 as it was and writes no material ID.
+        /// exactly once. A group of one submesh keeps its source
+        /// topology, so a lines or points submesh that no group joins
+        /// stays as it was. A group of two or more must draw triangles,
+        /// because the capture refuses every other slot. With
+        /// <paramref name="idOfSubmesh"/> null the clone keeps UV0 as
+        /// it was and writes no material ID.
         /// </summary>
         internal static Mesh Build(
             Mesh source,
@@ -62,18 +66,31 @@ namespace Alrauna.Amuse.Editor.Build
                 var meshBounds = clone.bounds;
                 var sourceIndices = new int[sourceCount][];
                 var sourceBounds = new Bounds[sourceCount];
+                var sourceTopology = new MeshTopology[sourceCount];
                 for (var submesh = 0; submesh < sourceCount; submesh++)
                 {
-                    if (clone.GetTopology(submesh) != MeshTopology.Triangles)
-                    {
-                        throw new ArgumentException(
-                            "Submesh " + submesh + " of the source mesh" +
-                            " does not draw triangles.",
-                            nameof(source));
-                    }
-
                     sourceIndices[submesh] = clone.GetIndices(submesh);
                     sourceBounds[submesh] = clone.GetSubMesh(submesh).bounds;
+                    sourceTopology[submesh] = clone.GetTopology(submesh);
+                }
+
+                foreach (var members in ordered)
+                {
+                    if (members.Length < 2)
+                    {
+                        continue;
+                    }
+
+                    foreach (var member in members)
+                    {
+                        if (sourceTopology[member] != MeshTopology.Triangles)
+                        {
+                            throw new ArgumentException(
+                                "Submesh " + member + " of a merge group" +
+                                " does not draw triangles.",
+                                nameof(submeshGroups));
+                        }
+                    }
                 }
 
                 clone.subMeshCount = ordered.Count;
@@ -102,7 +119,7 @@ namespace Alrauna.Amuse.Editor.Build
 
                     clone.SetIndices(
                         indices,
-                        MeshTopology.Triangles,
+                        sourceTopology[members[0]],
                         output,
                         calculateBounds: false);
                     outputBounds[output] = bounds;

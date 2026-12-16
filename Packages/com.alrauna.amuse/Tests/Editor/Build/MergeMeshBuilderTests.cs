@@ -179,5 +179,53 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     source, Groups(new[] { 0, 1 }, new[] { 1, 2 }), null),
                 Throws.ArgumentException);
         }
+
+        /// <summary>
+        /// Submeshes 0 and 1 draw triangles. Submesh 2 draws a line
+        /// strip of four vertices.
+        /// </summary>
+        private static Mesh NewMeshWithALinesSubmesh()
+        {
+            var mesh = NewThreeSubmeshMesh();
+            mesh.SetIndices(
+                new[] { 8, 9, 10, 11 }, MeshTopology.LineStrip, 2);
+            return mesh;
+        }
+
+        // --- Falsifier 2: a builder that requires triangles of every source submesh, so a lines submesh that no group joins throws and blocks the build. ---
+        [Test]
+        public void ASubmeshThatNoGroupJoinsKeepsItsTopologyAndItsIndices()
+        {
+            var source = Track(NewMeshWithALinesSubmesh());
+
+            var built = Track(MergeMeshBuilder.Build(
+                source, Groups(new[] { 0, 1 }, new[] { 2 }), null));
+
+            Assert.That(built.subMeshCount, Is.EqualTo(2));
+            Assert.That(
+                built.GetTopology(0), Is.EqualTo(MeshTopology.Triangles));
+            Assert.That(
+                built.GetIndices(0),
+                Is.EqualTo(new[] { 0, 2, 1, 2, 3, 1, 4, 6, 5, 6, 7, 5 }));
+            Assert.That(
+                built.GetTopology(1), Is.EqualTo(MeshTopology.LineStrip));
+            Assert.That(built.GetIndices(1), Is.EqualTo(new[] { 8, 9, 10, 11 }));
+        }
+
+        /// <summary>
+        /// Catches a builder that concatenates a lines submesh into a
+        /// triangle group, which would read its indices as triangles.
+        /// The planner never forms such a group, so the builder throws.
+        /// </summary>
+        [Test]
+        public void AGroupOfTwoThatHoldsALinesSubmeshThrows()
+        {
+            var source = Track(NewMeshWithALinesSubmesh());
+
+            Assert.That(
+                () => MergeMeshBuilder.Build(
+                    source, Groups(new[] { 0 }, new[] { 1, 2 }), null),
+                Throws.ArgumentException);
+        }
     }
 }
