@@ -439,10 +439,24 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             }
         }
 
-        /// <summary>The uniform facts of the attested sources of the row.</summary>
-        internal static UniformFacts UniformFactsOf(string shaderRowName)
+        /// <summary>
+        /// The uniform facts of the attested sources of the row, or
+        /// false with the source that does not match the pinned 2.4.1
+        /// bytes. A mismatch is a fact of the installed environment, so
+        /// the planner refuses on it instead of throwing.
+        /// </summary>
+        internal static bool TryUniformFactsOf(
+            string shaderRowName,
+            out UniformFacts facts,
+            out string unattested)
         {
-            var sources = ReadAttestedSources(shaderRowName);
+            facts = null;
+            if (!TryReadInstalledSources(shaderRowName, out var sources, out unattested) ||
+                !TryAttest(sources, out unattested))
+            {
+                return false;
+            }
+
             var declaredTypes = new Dictionary<string, List<string>>(
                 StringComparer.Ordinal);
             foreach (var line in Lines(IncludeText(sources, InputBaseFile)))
@@ -475,7 +489,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             AddTokens(
                 WithoutPropertiesBlock(sources.PassText, "the pass shader"),
                 tokens);
-            return new UniformFacts(declaredTypes, tokens);
+            facts = new UniformFacts(declaredTypes, tokens);
+            return true;
         }
 
         private static void AddTokens(string text, HashSet<string> tokens)
@@ -522,7 +537,14 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// <summary>The installed sources of the row, after attestation.</summary>
         internal static Sources ReadAttestedSources(string shaderRowName)
         {
-            return Attest(ReadInstalledSources(shaderRowName));
+            if (!TryReadInstalledSources(shaderRowName, out var sources, out var missing))
+            {
+                throw new InvalidOperationException(
+                    "The lilToon sources of '" + shaderRowName + "' cannot" +
+                    " be read: " + missing + ".");
+            }
+
+            return Attest(sources);
         }
 
         /// <summary>
@@ -532,6 +554,20 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// shaders. Throws when any differs.
         /// </summary>
         internal static Sources Attest(Sources sources)
+        {
+            if (!TryAttest(sources, out var what))
+            {
+                throw Unattested(sources, what);
+            }
+
+            return sources;
+        }
+
+        /// <summary>
+        /// The check of <see cref="Attest"/> without the throw: false
+        /// with the part that differs.
+        /// </summary>
+        private static bool TryAttest(Sources sources, out string what)
         {
             if (sources == null)
             {
@@ -546,12 +582,14 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     LilToonSourceAttestation.IncludeTreeDigest,
                     StringComparison.Ordinal))
             {
-                throw Unattested(sources, "the include folder");
+                what = "the include folder";
+                return false;
             }
 
             if (tree.Files.Count != sources.IncludeTexts.Count)
             {
-                throw Unattested(sources, "the include file list");
+                what = "the include file list";
+                return false;
             }
 
             foreach (var (relativePath, hash) in tree.Files)
@@ -562,7 +600,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                         NormalizedSourceHash.Compute(text), hash,
                         StringComparison.Ordinal))
                 {
-                    throw Unattested(sources, relativePath);
+                    what = relativePath;
+                    return false;
                 }
             }
 
@@ -573,17 +612,20 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     sources.RowText, shaderDirectory, projectRoot, tree,
                     row.RowDigest))
             {
-                throw Unattested(sources, "the row shader");
+                what = "the row shader";
+                return false;
             }
 
             if (!HasCanonicalDigest(
                     sources.PassText, shaderDirectory, projectRoot, tree,
                     row.PassDigest))
             {
-                throw Unattested(sources, "the pass shader");
+                what = "the pass shader";
+                return false;
             }
 
-            return sources;
+            what = null;
+            return true;
         }
 
         /// <summary>
@@ -693,16 +735,33 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             return row;
         }
 
-        private static Sources ReadInstalledSources(string shaderRowName)
+        /// <summary>
+        /// Replaces the installed source read in tests, so a test can
+        /// hand the attestation a changed text without touching the
+        /// installed package. Null in production.
+        /// </summary>
+        internal static Func<string, Sources> InstalledSourcesForTests = null;
+
+        private static bool TryReadInstalledSources(
+            string shaderRowName,
+            out Sources sources,
+            out string missing)
         {
+            sources = null;
+            missing = null;
             var row = RowOf(shaderRowName);
+            if (InstalledSourcesForTests != null)
+            {
+                sources = InstalledSourcesForTests(shaderRowName);
+                return true;
+            }
+
             var rowPath = AssetDatabase.GUIDToAssetPath(row.RowGuid);
             var passPath = AssetDatabase.GUIDToAssetPath(row.PassGuid);
             if (string.IsNullOrEmpty(rowPath) || string.IsNullOrEmpty(passPath))
             {
-                throw new InvalidOperationException(
-                    "The lilToon row '" + shaderRowName + "' is not" +
-                    " installed.");
+                missing = "the row or pass shader is not installed";
+                return false;
             }
 
             var shaderFolder = Path.GetDirectoryName(rowPath).Replace('\\', '/');
@@ -711,9 +770,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     shaderFolder,
                     StringComparison.Ordinal))
             {
-                throw new InvalidOperationException(
-                    "The lilToon row '" + shaderRowName + "' and its pass" +
-                    " shader lie in different folders.");
+                missing = "the row and pass shaders lie in different folders";
+                return false;
             }
 
             var projectRoot = ProjectRoot();
@@ -742,18 +800,22 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 }
             }
 
-            return new Sources(
+            var rowText = ReadText(Path.GetFullPath(Path.Combine(projectRoot, rowPath)));
+            var passText = ReadText(Path.GetFullPath(Path.Combine(projectRoot, passPath)));
+            if (rowText == null || passText == null)
+            {
+                missing = "the row or pass shader is unreadable";
+                return false;
+            }
+
+            sources = new Sources(
                 shaderRowName,
-                ReadText(Path.GetFullPath(Path.Combine(projectRoot, rowPath))) ??
-                    throw new InvalidOperationException(
-                        "The lilToon row '" + shaderRowName + "' is unreadable."),
-                ReadText(Path.GetFullPath(Path.Combine(projectRoot, passPath))) ??
-                    throw new InvalidOperationException(
-                        "The lilToon pass of '" + shaderRowName +
-                        "' is unreadable."),
+                rowText,
+                passText,
                 shaderFolder,
                 tree,
                 includeTexts);
+            return true;
         }
 
         private static string ProjectRoot()

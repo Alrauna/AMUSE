@@ -72,7 +72,11 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 int[] vertices = null,
                 int vertexCount = 4,
                 string fallback = "Hidden",
-                string keywords = "")
+                string keywords = "",
+                string remainder = "rest",
+                string nonFallbackRemainder = null,
+                long indexCount = 0,
+                int indexBytes = 2)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -82,6 +86,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     Row,
                     liveKey,
                     Header(state, queue, fallback, keywords),
+                    remainder,
+                    nonFallbackRemainder ?? remainder,
                     values ?? new Dictionary<string, MergeValue>(),
                     textures ?? new Dictionary<string, CapturedTextureBinding>(),
                     animated ?? new string[0],
@@ -96,6 +102,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     uv0Dimension == 0 ? 0 : uv0Dimension * 4,
                     vertexCount,
                     VertexBytes - Uv0Bytes + uv0Dimension * 4,
+                    indexCount,
+                    indexBytes,
                     vertices ?? new int[0],
                     unadmittedSlots ?? new int[0],
                     swappedSlots ?? (swapped ? new[] { slot } : new int[0]),
@@ -906,6 +914,134 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(plan.Groups, Is.Empty);
             Assert.That(
                 RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.NoMergeModel));
+        }
+
+        // --- Falsifier 17: a generated group that copies a fallback-visible value the table does not hold from its ID 0 use. Slot 1 saved another stale _Glossiness, which the VRChat fallback reads. ---
+        [Test]
+        public void ADifferentFallbackValueOutsideTheTableRefusesWithFallbackValueDiffers()
+        {
+            var list = new UseList()
+                .Add(0, 0, "a", fallback: "",
+                    values: Values(("_AsUnlit", MergeValue.Float(0f))),
+                    remainder: "f:_Glossiness=0.2", nonFallbackRemainder: "rest")
+                .Add(0, 1, "b", fallback: "",
+                    values: Values(("_AsUnlit", MergeValue.Float(1f))),
+                    remainder: "f:_Glossiness=0.9", nonFallbackRemainder: "rest");
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.FallbackValueDiffers));
+            Assert.That(
+                RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.FallbackValueDiffers));
+            Assert.That(DetailOf(plan, 0), Does.Contain("_Glossiness"));
+        }
+
+        /// <summary>
+        /// Catches a generated group that drops any other material
+        /// state outside the table, such as an override tag.
+        /// </summary>
+        [Test]
+        public void AnyOtherDifferenceOutsideTheTableRefusesWithNoMergeModel()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), remainder: "tag=A;")
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), remainder: "tag=B;");
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.NoMergeModel));
+            Assert.That(DetailOf(plan, 0), Does.Contain("tag"));
+        }
+
+        /// <summary>
+        /// Catches a planner that collapses uses whose only table
+        /// difference is ignored, although they differ in a
+        /// fallback-visible value outside the table. The first
+        /// material would then draw both.
+        /// </summary>
+        [Test]
+        public void AnIgnoredOnlyDifferenceDoesNotCollapseADifferentRemainder()
+        {
+            var list = new UseList()
+                .Add(0, 0, "old",
+                    values: Values(("_lilToonVersion", MergeValue.Int(44))),
+                    remainder: "f:_Glossiness=0.2", nonFallbackRemainder: "rest")
+                .Add(0, 1, "new",
+                    values: Values(("_lilToonVersion", MergeValue.Int(45))),
+                    remainder: "f:_Glossiness=0.9", nonFallbackRemainder: "rest");
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.FallbackValueDiffers));
+        }
+
+        // --- Falsifier 18: a byte count that misses the index buffer, which grows to 32-bit indices once a split passes 65535 vertices. ---
+        [Test]
+        public void ASplitPastTheSixteenBitIndexLimitCountsTheWiderIndexBuffer()
+        {
+            const int vertexCount = 65535;
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), vertices: new[] { 0, 1, 2 },
+                    vertexCount: vertexCount, indexCount: 6, indexBytes: 2)
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), vertices: new[] { 2, 3, 4 },
+                    vertexCount: vertexCount, indexCount: 6, indexBytes: 2);
+            var wide = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), vertices: new[] { 0, 1, 2 },
+                    vertexCount: vertexCount, indexCount: 6, indexBytes: 4)
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f), vertices: new[] { 2, 3, 4 },
+                    vertexCount: vertexCount, indexCount: 6, indexBytes: 4);
+
+            var widened = (long)vertexCount * 8 + (VertexBytes - Uv0Bytes + 16);
+            Assert.That(
+                Plan(list, Strict).Groups.Single().AddedBytes,
+                Is.EqualTo(widened + 6 * 2),
+                "6 indices grow from 2 to 4 bytes each");
+            Assert.That(
+                Plan(wide, Strict).Groups.Single().AddedBytes,
+                Is.EqualTo(widened),
+                "32-bit indices do not grow");
+        }
+
+        // --- Falsifier 19: a planner that throws, and so blocks the build and the preview, when the installed lilToon sources differ from the pinned bytes. ---
+        [Test]
+        public void ChangedLilToonSourcesRefuseWithNoMergeModelInsteadOfThrowing()
+        {
+            var attested = LilToonMergeShaderGenerator.ReadAttestedSources(Row);
+            var includes = attested.IncludeTexts.ToDictionary(
+                pair => pair.Key, pair => pair.Value);
+            includes["lil_common_input_base.hlsl"] += "\n// changed\n";
+            var changed = new LilToonMergeShaderGenerator.Sources(
+                attested.ShaderRowName,
+                attested.RowText,
+                attested.PassText,
+                attested.ShaderFolder,
+                attested.IncludeTree,
+                includes);
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f));
+
+            MergePlan plan;
+            LilToonMergeShaderGenerator.InstalledSourcesForTests = row => changed;
+            try
+            {
+                plan = Plan(list, Strict);
+            }
+            finally
+            {
+                LilToonMergeShaderGenerator.InstalledSourcesForTests = null;
+            }
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.NoMergeModel));
+            Assert.That(DetailOf(plan, 0), Does.Contain("lil_common_input_base.hlsl"));
         }
 
         private static IDictionary<string, CapturedTextureBinding> Texture(

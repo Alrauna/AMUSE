@@ -380,6 +380,39 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(built.vertexCount, Is.EqualTo(4));
             Assert.That(Uv0Of(built).Select(uv => uv.z), Has.All.EqualTo(3f));
+            Assert.That(built.indexFormat, Is.EqualTo(IndexFormat.UInt16));
+        }
+
+        // --- Falsifier 6: a split that pushes a 16-bit index mesh past 65535 vertices and keeps 16-bit indices, so the copy's index cannot be stored. ---
+        [Test]
+        public void ASplitPastTheSixteenBitLimitSwitchesTheCloneToThirtyTwoBitIndices()
+        {
+            const int vertexCount = 65535;
+            var source = Track(new Mesh());
+            source.SetVertices(Enumerable.Range(0, vertexCount)
+                .Select(vertex => new Vector3(vertex % 7, vertex / 7 % 7, 0f))
+                .ToList());
+            source.SetUVs(0, Enumerable.Range(0, vertexCount)
+                .Select(vertex => new Vector2(0.5f, 0.5f))
+                .ToList());
+            source.subMeshCount = 2;
+            source.SetTriangles(new[] { 0, 1, 2 }, 0);
+            source.SetTriangles(new[] { 2, 3, 4 }, 1);
+            Assume.That(
+                source.indexFormat, Is.EqualTo(IndexFormat.UInt16),
+                "fixture precondition: the source has 16-bit indices");
+
+            var built = Track(MergeMeshBuilder.Build(
+                source, Groups(new[] { 0, 1 }), new[] { 0, 1 }));
+
+            Assert.That(built.vertexCount, Is.EqualTo(vertexCount + 1));
+            Assert.That(built.indexFormat, Is.EqualTo(IndexFormat.UInt32));
+            Assert.That(
+                built.GetIndices(0),
+                Is.EqualTo(new[] { 0, 1, 2, vertexCount, 3, 4 }),
+                "submesh 1 draws the copy of vertex 2 at index 65535");
+            Assert.That(source.indexFormat, Is.EqualTo(IndexFormat.UInt16));
+            Assert.That(source.vertexCount, Is.EqualTo(vertexCount));
         }
 
         // --- Falsifier 5: a builder that overwrites data the mesh already holds in UV0.zw. ---

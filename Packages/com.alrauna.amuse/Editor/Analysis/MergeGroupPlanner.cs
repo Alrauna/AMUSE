@@ -36,8 +36,11 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// A run whose uses are all live-equal (equal
     /// <see cref="CapturedMergeUse.LiveValueKey"/>) is a canonical
     /// group (stage 1). Any other run becomes a generated group (stage
-    /// 2) when the ID channel is free and every differing property has
-    /// a table route. Each use gets its own ID, in submesh order. A run
+    /// 2) when the ID channel is free, every use holds the same
+    /// <see cref="CapturedMergeUse.RemainderKey"/> (the merged material
+    /// copies everything outside the table from its ID 0 use), and
+    /// every differing table property has a table route or is
+    /// ignored. Each use gets its own ID, in submesh order. A run
     /// that cannot become a generated group refuses its uses with the
     /// first failing rule, and its live-equal uses still form
     /// canonical groups where draw order allows. A run beyond
@@ -175,7 +178,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             var uniformFacts =
-                new Dictionary<string, LilToonMergeShaderGenerator.UniformFacts>(
+                new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
                     StringComparer.Ordinal);
             var groupsOfRenderer = new List<List<Candidate>>();
             foreach (var rendererUses in renderers)
@@ -220,7 +223,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             IReadOnlyList<CapturedMergeUse> uses,
             List<int> rendererUses,
             MergePlanSettings settings,
-            Dictionary<string, LilToonMergeShaderGenerator.UniformFacts> uniformFacts,
+            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
             List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals)
         {
             var useOfSubmesh = new Dictionary<int, int>();
@@ -355,7 +358,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             Dictionary<int, int> useOfSubmesh,
             List<int> run,
             MergePlanSettings settings,
-            Dictionary<string, LilToonMergeShaderGenerator.UniformFacts> uniformFacts,
+            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
             RendererPlan plan)
         {
             var verdict = Stage2(uses, run, uniformFacts);
@@ -500,7 +503,7 @@ namespace Alrauna.Amuse.Editor.Analysis
         private static Stage2Verdict Stage2(
             IReadOnlyList<CapturedMergeUse> uses,
             List<int> members,
-            Dictionary<string, LilToonMergeShaderGenerator.UniformFacts> uniformFacts)
+            Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts)
         {
             var first = uses[members[0]];
             if (first.SwappedSlots.Count > 0)
@@ -550,6 +553,39 @@ namespace Alrauna.Amuse.Editor.Analysis
                             " and offset differs between the slots. Only" +
                             " equal textures merge.");
                     }
+                }
+            }
+
+            // The merged material copies everything outside the table
+            // from its ID 0 use, so it must be equal for every use.
+            foreach (var index in members)
+            {
+                var other = uses[index];
+                if (!string.Equals(
+                        other.NonFallbackRemainderKey,
+                        first.NonFallbackRemainderKey,
+                        StringComparison.Ordinal))
+                {
+                    return Refuse(
+                        MergeUseRefusal.NoMergeModel,
+                        "The slots differ in '" +
+                        FirstKeyDifference(
+                            first.NonFallbackRemainderKey,
+                            other.NonFallbackRemainderKey) +
+                        "', which the merge table cannot hold per slot.");
+                }
+
+                if (!string.Equals(
+                        other.RemainderKey,
+                        first.RemainderKey,
+                        StringComparison.Ordinal))
+                {
+                    return Refuse(
+                        MergeUseRefusal.FallbackValueDiffers,
+                        "The slots differ in the saved value '" +
+                        FirstKeyDifference(first.RemainderKey, other.RemainderKey) +
+                        "', which the VRChat fallback shader reads and the" +
+                        " merge table cannot hold per slot.");
                 }
             }
 
@@ -616,12 +652,24 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
-            if (!uniformFacts.TryGetValue(first.ShaderRowName, out var facts))
+            if (!uniformFacts.TryGetValue(first.ShaderRowName, out var known))
             {
-                facts = LilToonMergeShaderGenerator.UniformFactsOf(
-                    first.ShaderRowName);
-                uniformFacts.Add(first.ShaderRowName, facts);
+                LilToonMergeShaderGenerator.TryUniformFactsOf(
+                    first.ShaderRowName, out var read, out var unattested);
+                known = (read, unattested);
+                uniformFacts.Add(first.ShaderRowName, known);
             }
+
+            if (known.Facts == null)
+            {
+                // A changed install is environment input, so it refuses.
+                return Refuse(
+                    MergeUseRefusal.NoMergeModel,
+                    "The installed lilToon sources do not match the" +
+                    " attested 2.4.1 bytes at " + known.Unattested + ".");
+            }
+
+            var facts = known.Facts;
 
             var entries = new List<MergeTableEntry>();
             foreach (var property in differing)
@@ -688,6 +736,17 @@ namespace Alrauna.Amuse.Editor.Analysis
         {
             return left.TextureInstanceId == right.TextureInstanceId &&
                    left.ScaleOffset == right.ScaleOffset;
+        }
+
+        /// <summary>
+        /// The name part of the first ';'-separated token of one key that
+        /// the other key lacks, for a detail sentence.
+        /// </summary>
+        private static string FirstKeyDifference(string key, string otherKey)
+        {
+            var token = FirstTokenDifference(key, otherKey, ';');
+            var equals = token.IndexOf('=');
+            return equals < 0 ? token : token.Substring(0, equals);
         }
 
         private static string TableLimitDetail(int largestIdCount, int entryCount)
@@ -1137,9 +1196,12 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// widened vertex. A vertex that submeshes with k different IDs
         /// share is split into k vertices. Each extra copy counts on the
         /// group of the first submesh, in group order, that needs it.
-        /// A clone that several renderers share counts once. Blend
-        /// shape deltas of a split vertex are not counted. Spec section
-        /// 6.8.
+        /// When the splits push a mesh with 16-bit indices past 65535
+        /// vertices, the clone switches to 32-bit indices, and every
+        /// index of the mesh grows by 2 bytes, counted on the first
+        /// generated group. A clone that several renderers share counts
+        /// once. Blend shape deltas of a split vertex are not counted.
+        /// Spec section 6.8.
         /// </summary>
         private static void CountAddedBytes(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1157,7 +1219,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
 
                 var idsOfVertex = new Dictionary<int, HashSet<int>>();
-                var widened = false;
+                Candidate firstGenerated = null;
+                var copies = 0L;
                 foreach (var group in groupsOfRenderer[r])
                 {
                     if (group.Layout == null)
@@ -1168,11 +1231,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                     var mesh = uses[group.Members[0]];
                     var wideVertexBytes =
                         (long)(mesh.VertexBytes - mesh.Uv0Bytes + WideUv0Bytes);
-                    if (!widened)
+                    if (firstGenerated == null)
                     {
                         group.AddedBytes +=
                             (long)mesh.VertexCount * (WideUv0Bytes - mesh.Uv0Bytes);
-                        widened = true;
+                        firstGenerated = group;
                     }
 
                     for (var id = 0; id < group.Members.Count; id++)
@@ -1188,9 +1251,23 @@ namespace Alrauna.Amuse.Editor.Analysis
                             if (ids.Add(id) && ids.Count > 1)
                             {
                                 group.AddedBytes += wideVertexBytes;
+                                copies++;
                             }
                         }
                     }
+                }
+
+                if (firstGenerated == null)
+                {
+                    continue;
+                }
+
+                var facts = uses[firstGenerated.Members[0]];
+                if (facts.IndexBytes == 2 &&
+                    facts.VertexCount + copies >
+                        MergeMeshBuilder.MaximumSixteenBitVertexCount)
+                {
+                    firstGenerated.AddedBytes += facts.IndexCount * 2;
                 }
             }
         }

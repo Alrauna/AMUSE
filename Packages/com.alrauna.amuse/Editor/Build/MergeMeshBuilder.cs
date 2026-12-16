@@ -27,6 +27,12 @@ namespace Alrauna.Amuse.Editor.Build
         private const string NameSuffix = " (AMUSE merge)";
 
         /// <summary>
+        /// The most vertices a mesh with 16-bit indices can name. A
+        /// split past it switches the clone to 32-bit indices.
+        /// </summary>
+        internal const int MaximumSixteenBitVertexCount = 65535;
+
+        /// <summary>
         /// Builds the clone. Each entry of
         /// <paramref name="submeshGroups"/> becomes one output submesh,
         /// in list order. Together the groups name every source submesh
@@ -49,7 +55,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// the original. A vertex
         /// that only -1 submeshes draw gets ID 0. The source must have
         /// a two-component UV0, because a wider one may hold data
-        /// (spec section 6.8).
+        /// (spec section 6.8). When the copies take the clone past
+        /// <see cref="MaximumSixteenBitVertexCount"/> vertices, the clone
+        /// switches from 16-bit to 32-bit indices.
         /// </para>
         /// </summary>
         internal static Mesh Build(
@@ -249,6 +257,14 @@ namespace Alrauna.Amuse.Editor.Build
 
             if (copies.Count > 0)
             {
+                // The copies take indices past the source vertices, so a
+                // 16-bit index buffer that cannot name them grows first.
+                if (vertexCount + copies.Count > MaximumSixteenBitVertexCount &&
+                    clone.indexFormat == IndexFormat.UInt16)
+                {
+                    clone.indexFormat = IndexFormat.UInt32;
+                }
+
                 AppendCopies(source, clone, copies);
             }
 

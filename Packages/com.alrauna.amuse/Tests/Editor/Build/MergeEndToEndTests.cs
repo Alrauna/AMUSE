@@ -257,18 +257,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// The facts of a source material that a merge must not change:
-        /// the shader, the keywords, the queue, the fallback tag and the
-        /// color.
+        /// Every serialized fact of a source material: the shader, the
+        /// keywords, the queue, the tags and every saved property.
         /// </summary>
         private static string MaterialDigest(Material material)
         {
-            return material.shader.name + "|" +
-                   string.Join(" ", material.shaderKeywords) + "|" +
-                   material.renderQueue + "|" +
-                   material.GetTag("VRCFallback", false, string.Empty) + "|" +
-                   material.GetColor("_Color").ToString("R") + "|" +
-                   material.GetFloat("_AsUnlit").ToString("R");
+            return material.shader.name + "|" + material.renderQueue + "|" +
+                   EditorJsonUtility.ToJson(material);
         }
 
         /// <summary>The vertex buffer bytes of every stream of the mesh.</summary>
@@ -761,12 +756,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// </summary>
         private static string MeshDigest(Mesh mesh)
         {
+            var uv0 = new List<Vector4>();
+            mesh.GetUVs(0, uv0);
             var parts = new List<string>
             {
                 "submeshes=" + mesh.subMeshCount,
                 "vertices=" + mesh.vertexCount,
+                "indexFormat=" + mesh.indexFormat,
+                "uv0Dimension=" + (mesh.HasVertexAttribute(
+                    UnityEngine.Rendering.VertexAttribute.TexCoord0)
+                    ? mesh.GetVertexAttributeDimension(
+                        UnityEngine.Rendering.VertexAttribute.TexCoord0)
+                    : 0),
                 string.Join(",", mesh.vertices.Select(
                     vertex => vertex.ToString("R"))),
+                string.Join(",", uv0.Select(uv => uv.ToString("R"))),
             };
             for (var submesh = 0; submesh < mesh.subMeshCount; submesh++)
             {
@@ -1060,6 +1064,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.GreaterThan(20),
                     "fixture precondition: the light changes the render");
                 var redBefore = MaterialDigest(red);
+                var blueBefore = MaterialDigest(blue);
+                var sourceBefore = MeshDigest(sourceMesh);
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -1074,7 +1080,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
                     Is.LessThanOrEqualTo(1));
                 Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
-                Assert.That(sourceMesh.vertexCount, Is.EqualTo(4));
+                Assert.That(MaterialDigest(blue), Is.EqualTo(blueBefore));
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
             }
             finally
             {
@@ -1119,6 +1126,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var before = AtlasEndToEndTests.RenderQuad(renderer);
                 var sourceBefore = MeshDigest(sourceMesh);
                 var redBefore = MaterialDigest(red);
+                var blueBefore = MaterialDigest(blue);
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -1150,6 +1158,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.LessThanOrEqualTo(1));
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
                 Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+                Assert.That(MaterialDigest(blue), Is.EqualTo(blueBefore));
             }
             finally
             {
@@ -1185,14 +1194,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "merge shared red", new Color(0.9f, 0.1f, 0.1f, 1f));
                 var blue = NewHiddenFallbackLilToon(
                     "merge shared blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var mergingMesh = Track(NewSplitQuadMesh());
+                var keepingMesh = Track(NewQuadMesh());
                 var merging = NewMeshRenderer(
-                    root, "merging", Track(NewSplitQuadMesh()), red, blue);
+                    root, "merging", mergingMesh, red, blue);
                 var keeping = NewMeshRenderer(
-                    root, "keeping", Track(NewQuadMesh()), red);
+                    root, "keeping", keepingMesh, red);
                 merging.enabled = false;
                 var keepingBefore = AtlasEndToEndTests.RenderQuad(keeping);
                 merging.enabled = true;
                 var redBefore = MaterialDigest(red);
+                var blueBefore = MaterialDigest(blue);
+                var mergingMeshBefore = MeshDigest(mergingMesh);
+                var keepingMeshBefore = MeshDigest(keepingMesh);
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -1203,6 +1217,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "fixture precondition: the pair merges");
                 Assert.That(keeping.sharedMaterials.Single(), Is.SameAs(red));
                 Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+                Assert.That(MaterialDigest(blue), Is.EqualTo(blueBefore));
+                Assert.That(MeshDigest(mergingMesh), Is.EqualTo(mergingMeshBefore));
+                Assert.That(MeshDigest(keepingMesh), Is.EqualTo(keepingMeshBefore));
+                Assert.That(
+                    keeping.GetComponent<MeshFilter>().sharedMesh,
+                    Is.SameAs(keepingMesh));
                 merging.enabled = false;
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
@@ -1249,6 +1269,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     root, "body", sourceMesh, redA, redB, blue);
                 var before = AtlasEndToEndTests.RenderQuad(renderer);
                 var sourceBefore = MeshDigest(sourceMesh);
+                var materialsBefore = new[] { redA, redB, blue }
+                    .Select(MaterialDigest).ToArray();
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -1274,6 +1296,81 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
                     Is.LessThanOrEqualTo(1));
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
+                Assert.That(
+                    new[] { redA, redB, blue }.Select(MaterialDigest),
+                    Is.EqualTo(materialsBefore));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// A lilToon material converted from Standard, so it keeps a
+        /// saved <c>_Glossiness</c> that lilToon does not declare and
+        /// the VRChat fallback reads.
+        /// </summary>
+        private Material NewConvertedLilToon(
+            string name, float glossiness, float shadowStrength)
+        {
+            var material = Track(new Material(Shader.Find("Standard"))
+            {
+                name = name,
+            });
+            material.SetFloat("_Glossiness", glossiness);
+            material.shader = AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(
+                    LilToonSourceAttestation.SupportedShaderGuid));
+            material.SetFloat("_ShadowStrength", shadowStrength);
+            return material;
+        }
+
+        /// <summary>
+        /// --- Falsifier 6: a generated group that copies a fallback
+        /// value the table does not hold from its ID 0 use. The two
+        /// materials keep different stale <c>_Glossiness</c> values,
+        /// which the VRChat fallback reads, and differ in
+        /// <c>_ShadowStrength</c>, which the table could hold. ---
+        /// </summary>
+        [Test]
+        public void AStaleFallbackValueOutsideTheTableKeepsTheSlotsApart()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge stale fallback");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var low = NewConvertedLilToon("stale low", 0.2f, 0.3f);
+                var high = NewConvertedLilToon("stale high", 0.9f, 0.8f);
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, low, high);
+                var sourceBefore = MeshDigest(sourceMesh);
+                var lowBefore = MaterialDigest(low);
+                var highBefore = MaterialDigest(high);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    renderer.sharedMaterials, Is.EqualTo(new[] { low, high }));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.FallbackValueDiffers,
+                        MergeUseRefusal.FallbackValueDiffers,
+                    }));
+                Assert.That(
+                    state.MergeUseRefusals[0].Detail, Does.Contain("_Glossiness"));
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
+                Assert.That(MaterialDigest(low), Is.EqualTo(lowBefore));
+                Assert.That(MaterialDigest(high), Is.EqualTo(highBefore));
             }
             finally
             {

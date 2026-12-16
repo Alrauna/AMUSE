@@ -656,6 +656,76 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 Is.EqualTo(Enumerable.Range(0, mesh.vertexBufferCount)
                     .Sum(mesh.GetVertexBufferStride)));
             Assert.That(second.VertexBytes, Is.EqualTo(20));
+            Assert.That(second.IndexCount, Is.EqualTo(6),
+                "the index count covers every submesh of the mesh");
+            Assert.That(second.IndexBytes, Is.EqualTo(2));
+        }
+
+        /// <summary>
+        /// A lilToon material converted from Standard, so it keeps a
+        /// saved <c>_Glossiness</c> that lilToon does not declare and the
+        /// VRChat fallback reads.
+        /// </summary>
+        private Material NewConvertedOpaque(float glossiness)
+        {
+            var material = Track(new Material(Shader.Find("Standard")));
+            material.SetFloat("_Glossiness", glossiness);
+            material.shader = LoadShaderOfGuid(
+                LilToonSourceAttestation.SupportedShaderGuid);
+            return material;
+        }
+
+        /// <summary>
+        /// Catches a remainder key that leaves out undeclared saved
+        /// values, so a stale fallback value could differ inside a
+        /// generated group. A fallback name leaves only the non-fallback
+        /// remainder equal.
+        /// </summary>
+        [Test]
+        public void AStaleFallbackValueTheRowDoesNotDeclareEntersOnlyTheFullRemainderKey()
+        {
+            var (low, high) = CaptureTwoSlots(
+                NewConvertedOpaque(0.2f), NewConvertedOpaque(0.9f));
+
+            Assert.That(low.RemainderKey, Is.Not.EqualTo(high.RemainderKey));
+            Assert.That(
+                low.NonFallbackRemainderKey,
+                Is.EqualTo(high.NonFallbackRemainderKey));
+            Assert.That(low.TableValues.ContainsKey("_Glossiness"), Is.False,
+                "fixture precondition: lilToon does not declare it");
+        }
+
+        /// <summary>
+        /// Catches a remainder key that keeps table values, which would
+        /// stop every generated group.
+        /// </summary>
+        [Test]
+        public void ADifferentTableValueLeavesBothRemainderKeysEqual()
+        {
+            var (red, blue) = CaptureTwoSlots(
+                NewOpaque(Color.red), NewOpaque(Color.blue));
+
+            Assert.That(red.RemainderKey, Is.EqualTo(blue.RemainderKey));
+            Assert.That(
+                red.NonFallbackRemainderKey,
+                Is.EqualTo(blue.NonFallbackRemainderKey));
+        }
+
+        /// <summary>
+        /// Catches a remainder key that leaves out the override tags,
+        /// which the merged material copies from its ID 0 use.
+        /// </summary>
+        [Test]
+        public void ADifferentOverrideTagEntersBothRemainderKeys()
+        {
+            var tagged = NewOpaque();
+            tagged.SetOverrideTag("AmuseProbeTag", "A");
+            var (first, second) = CaptureTwoSlots(tagged, NewOpaque());
+
+            Assert.That(first.RemainderKey, Is.Not.EqualTo(second.RemainderKey));
+            Assert.That(
+                first.NonFallbackRemainderKey,
+                Is.Not.EqualTo(second.NonFallbackRemainderKey));
         }
 
         /// <summary>

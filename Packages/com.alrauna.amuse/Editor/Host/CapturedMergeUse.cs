@@ -23,6 +23,8 @@ namespace Alrauna.Amuse.Editor.Host
             string shaderRowName,
             string liveValueKey,
             string headerKey,
+            string remainderKey,
+            string nonFallbackRemainderKey,
             IDictionary<string, MergeValue> tableValues,
             IDictionary<string, CapturedTextureBinding> textures,
             IEnumerable<string> animatedPropertyNames,
@@ -37,6 +39,8 @@ namespace Alrauna.Amuse.Editor.Host
             int uv0Bytes,
             int vertexCount,
             int vertexBytes,
+            long indexCount,
+            int indexBytes,
             IEnumerable<int> submeshVertices,
             IEnumerable<int> unadmittedSlots,
             IEnumerable<int> swappedSlots,
@@ -53,6 +57,10 @@ namespace Alrauna.Amuse.Editor.Host
                 throw new ArgumentNullException(nameof(liveValueKey));
             HeaderKey = headerKey ??
                 throw new ArgumentNullException(nameof(headerKey));
+            RemainderKey = remainderKey ??
+                throw new ArgumentNullException(nameof(remainderKey));
+            NonFallbackRemainderKey = nonFallbackRemainderKey ??
+                throw new ArgumentNullException(nameof(nonFallbackRemainderKey));
             TableValues = new ReadOnlyDictionary<string, MergeValue>(
                 new Dictionary<string, MergeValue>(
                     tableValues ??
@@ -87,6 +95,8 @@ namespace Alrauna.Amuse.Editor.Host
             Uv0Bytes = uv0Bytes;
             VertexCount = vertexCount;
             VertexBytes = vertexBytes;
+            IndexCount = indexCount;
+            IndexBytes = indexBytes;
             SubmeshVertices = new ReadOnlyCollection<int>(
                 new List<int>(
                     submeshVertices ??
@@ -130,6 +140,25 @@ namespace Alrauna.Amuse.Editor.Host
         /// and the render state values. Spec section 6.4.
         /// </summary>
         internal string HeaderKey { get; }
+
+        /// <summary>
+        /// The material key under the dead set of the row with every
+        /// table property left out: everything a generated group cannot
+        /// hold per ID. It covers saved values the row does not declare
+        /// but a VRChat fallback shader reads, the override tags and the
+        /// textures. Every use of a generated group must hold the same
+        /// key, because the merged material copies these from its ID 0
+        /// use. Spec section 6.4.
+        /// </summary>
+        internal string RemainderKey { get; }
+
+        /// <summary>
+        /// <see cref="RemainderKey"/> with every VRChat fallback property
+        /// name left out too. When only <see cref="RemainderKey"/>
+        /// differs between two uses, the difference lies in a
+        /// fallback-visible value.
+        /// </summary>
+        internal string NonFallbackRemainderKey { get; }
 
         /// <summary>Every table property of the row with its value.</summary>
         internal IReadOnlyDictionary<string, MergeValue> TableValues { get; }
@@ -188,6 +217,12 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>The bytes per vertex of every vertex stream of the mesh together.</summary>
         internal int VertexBytes { get; }
+
+        /// <summary>The index count of every submesh of the mesh together.</summary>
+        internal long IndexCount { get; }
+
+        /// <summary>The bytes per index of the mesh: 2 for 16-bit and 4 for 32-bit indices.</summary>
+        internal int IndexBytes { get; }
 
         /// <summary>
         /// The distinct vertex indices the submesh of the use draws,

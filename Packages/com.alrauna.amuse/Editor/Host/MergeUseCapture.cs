@@ -429,6 +429,30 @@ namespace Alrauna.Amuse.Editor.Host
                     toonStandardFallback)
                 .Walk(material);
 
+            // The remainder keys leave out every table property, because
+            // the planner decides each of those itself. Everything else
+            // a generated group copies from its ID 0 use stays in.
+            var withoutTable = new HashSet<string>(
+                deadProperties, StringComparer.Ordinal);
+            withoutTable.UnionWith(tableValues.Keys);
+            var withoutTableAndFallback = new HashSet<string>(
+                withoutTable, StringComparer.Ordinal);
+            withoutTableAndFallback.UnionWith(VRChatFallbackProperties.Names);
+            var remainderKey = new MaterialKeyWalker(
+                    NoSkippedTextures,
+                    withoutTable,
+                    liveValues,
+                    !toonStandardFallback,
+                    toonStandardFallback)
+                .Walk(material);
+            var nonFallbackRemainderKey = new MaterialKeyWalker(
+                    NoSkippedTextures,
+                    withoutTableAndFallback,
+                    liveValues,
+                    !toonStandardFallback,
+                    toonStandardFallback)
+                .Walk(material);
+
             var mesh = facts.Mesh;
             var swappedSlots = new List<int>(animation.SwappedSlots);
             swappedSlots.Sort();
@@ -442,6 +466,8 @@ namespace Alrauna.Amuse.Editor.Host
                 liveValueKey,
                 HeaderKeyOf(
                     material, rowName, renderState, toonStandardFallback),
+                remainderKey,
+                nonFallbackRemainderKey,
                 tableValues,
                 textures,
                 animation.AnimatedMaterialPropertyNames,
@@ -458,6 +484,8 @@ namespace Alrauna.Amuse.Editor.Host
                 hasUv0 ? Uv0BytesOf(mesh) : 0,
                 mesh.vertexCount,
                 VertexBytesOf(mesh),
+                IndexCountOf(mesh),
+                mesh.indexFormat == IndexFormat.UInt16 ? 2 : 4,
                 SubmeshVerticesOf(mesh, submeshIndex),
                 facts.UnadmittedSlots,
                 swappedSlots,
@@ -502,6 +530,17 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return bytes;
+        }
+
+        private static long IndexCountOf(Mesh mesh)
+        {
+            long count = 0;
+            for (var submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                count += mesh.GetIndexCount(submesh);
+            }
+
+            return count;
         }
 
         private static List<int> SubmeshVerticesOf(Mesh mesh, int submeshIndex)
