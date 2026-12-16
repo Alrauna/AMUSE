@@ -814,45 +814,103 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(FactsOf(capture, "Body").IsVisemeMesh, Is.False);
         }
 
-        // Catches receivers keyed by transform path: two receivers on one
-        // GameObject are two d4rk wrappers when their settings differ
-        // (MaterialContactWrapper.cs:48-68, :1322-1331).
+        private Component AddReceiver(
+            GameObject holder, Renderer[] targets, float radius = 0.5f, bool writeToMaterials = true)
+        {
+            var receiver = holder.AddComponent(
+                VrcType("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver"));
+            var serialized = new SerializedObject(receiver);
+            var property = serialized.FindProperty("shaderTargetRenderers");
+            var write = serialized.FindProperty("writeToMaterials");
+            if (property == null || write == null)
+            {
+                Assert.Ignore("This VRChat SDK has no material contact receivers.");
+            }
+
+            write.boolValue = writeToMaterials;
+            serialized.FindProperty("radius").floatValue = radius;
+            property.arraySize = targets.Length;
+            for (var i = 0; i < targets.Length; i++)
+            {
+                property.GetArrayElementAtIndex(i).objectReferenceValue = targets[i];
+            }
+
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            return receiver;
+        }
+
+        // Catches receivers keyed per component: d4rk merges receivers of
+        // one GameObject whose settings match into one wrapper
+        // (MaterialContactWrapper.cs:48-71, :103-115), so A and B may merge.
         [Test]
-        public void TwoReceiversOnOneGameObjectStayDistinct()
+        public void ReceiversWithTheSameSettingsOnOneGameObjectShareAKey()
         {
             var avatar = NewAvatar();
             AddD4rk(avatar);
             var a = AddSkinned(avatar, "A");
             var b = AddSkinned(avatar, "B");
-            AddSkinned(avatar, "C");
-            var receiverType = VrcType("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver");
             var holder = Child(avatar, "Receivers");
-            void Receiver(params Renderer[] targets)
-            {
-                var serialized = new SerializedObject(holder.AddComponent(receiverType));
-                var property = serialized.FindProperty("shaderTargetRenderers");
-                if (property == null)
-                {
-                    Assert.Ignore("This VRChat SDK has no material contact receivers.");
-                }
-
-                property.arraySize = targets.Length;
-                for (var i = 0; i < targets.Length; i++)
-                {
-                    property.GetArrayElementAtIndex(i).objectReferenceValue = targets[i];
-                }
-
-                serialized.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            Receiver(a, b);
-            Receiver(a);
+            AddReceiver(holder, new Renderer[] { a, b });
+            AddReceiver(holder, new Renderer[] { a });
             var capture = Capture(avatar);
             Assert.That(FactsOf(capture, "A").MaterialContactReceivers, Is.Not.Empty);
             Assert.That(
                 FactsOf(capture, "A").MaterialContactReceivers,
+                Is.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+        }
+
+        // Catches receivers keyed by transform path only: receivers whose
+        // settings differ are separate wrappers (:57, :103-115).
+        [Test]
+        public void ReceiversWithDifferentSettingsOnOneGameObjectSplit()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            var holder = Child(avatar, "Receivers");
+            AddReceiver(holder, new Renderer[] { a, b });
+            AddReceiver(holder, new Renderer[] { a }, radius: 2f);
+            var capture = Capture(avatar);
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
                 Is.Not.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
-            Assert.That(FactsOf(capture, "C").MaterialContactReceivers, Is.Empty);
+        }
+
+        // Catches a settings key applied to animated receivers: each
+        // receiver on an animated transform is its own raw wrapper
+        // (d4rkAvatarOptimizer.cs:1266-1276).
+        [Test]
+        public void ReceiversOnAnAnimatedTransformKeepOneKeyEach()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            var holder = Child(avatar, "Receivers");
+            var receiver = AddReceiver(holder, new Renderer[] { a, b });
+            AddReceiver(holder, new Renderer[] { a });
+            var clip = new AnimationClip();
+            AnimationUtility.SetEditorCurve(
+                clip,
+                EditorCurveBinding.FloatCurve("Receivers", receiver.GetType(), "radius"),
+                AnimationCurve.Constant(0, 0, 1));
+            var capture = Capture(avatar, new[] { clip });
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
+                Is.Not.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+        }
+
+        // Catches a capture that counts receivers which do not write to
+        // materials (MaterialContactWrapper.cs:124-129).
+        [Test]
+        public void ReceiversThatDoNotWriteToMaterialsAreIgnored()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            AddReceiver(Child(avatar, "Receivers"), new Renderer[] { a }, writeToMaterials: false);
+            Assert.That(FactsOf(Capture(avatar), "A").MaterialContactReceivers, Is.Empty);
         }
 
         // Catches a UV0 port that reads the channel count wrongly (:1386-1402).

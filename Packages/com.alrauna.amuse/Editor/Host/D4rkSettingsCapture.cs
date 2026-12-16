@@ -294,6 +294,21 @@ namespace Alrauna.Amuse.Editor.Host
             return type != null && typeof(Renderer).IsAssignableFrom(type);
         }
 
+        // d4rkAvatarOptimizer.cs:1268 the binding type derives from
+        // VRC.Dynamics.ContactReceiver. AMUSE matches it by name.
+        private static bool IsContactReceiverType(Type type)
+        {
+            for (; type != null; type = type.BaseType)
+            {
+                if (type.FullName == "VRC.Dynamics.ContactReceiver")
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>
         /// The avatar-wide facts d4rk derives from the hierarchy and the
         /// used clips.
@@ -306,6 +321,8 @@ namespace Alrauna.Amuse.Editor.Host
             private readonly bool _deleteUnusedComponents;
             private readonly List<(Transform t, bool children)> _manualExclusions;
             private readonly HashSet<string> _gameObjectTogglePaths =
+                new HashSet<string>(StringComparer.Ordinal);
+            private readonly HashSet<string> _contactReceiverAnimatedPaths =
                 new HashSet<string>(StringComparer.Ordinal);
             private readonly HashSet<string> _behaviourTogglePaths =
                 new HashSet<string>(StringComparer.Ordinal);
@@ -348,12 +365,23 @@ namespace Alrauna.Amuse.Editor.Host
                         {
                             _behaviourTogglePaths.Add(binding.path);
                         }
+
+                        // :1266-1272 animated contact receivers.
+                        if (IsContactReceiverType(binding.type))
+                        {
+                            _contactReceiverAnimatedPaths.Add(binding.path);
+                        }
                     }
 
                     // :3731-3756 FindAllMaterialSwapMaterials.
                     foreach (var binding in AnimationUtility
                                  .GetObjectReferenceCurveBindings(clip))
                     {
+                        if (IsContactReceiverType(binding.type))
+                        {
+                            _contactReceiverAnimatedPaths.Add(binding.path);
+                        }
+
                         // :3694-3699 IsMaterialSwapBinding.
                         const string prefix = "m_Materials.Array.data[";
                         if (!IsRendererType(binding.type)
@@ -1020,12 +1048,28 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             /// <summary>
-            /// :1261-1279 and :1298-1320. AMUSE compares the raw
-            /// receivers that target each renderer, not d4rk's merged
-            /// wrappers. Equal receivers give equal wrappers. Each
-            /// receiver is keyed by its path and its component index,
-            /// because receivers on one GameObject can be separate
-            /// wrappers (MaterialContactWrapper.cs:48-68, :1276).
+            /// The setting fields that d4rk's <c>MatchSettings</c> compares,
+            /// copied from <c>Util/MaterialContactWrapper.cs:73-96</c>
+            /// <c>s_settingFieldNames</c>.
+            /// </summary>
+            private static readonly string[] ReceiverSettingFieldNames =
+            {
+                "allowSelf", "allowOthers", "useFaceProximity", "receiverType",
+                "parameter", "minVelocity", "writeToMaterialsContactTags",
+                "separateShaderParameter", "advancedParameters", "contentTypes",
+                "localOnly", "collisionTags", "shapeType", "radius", "size",
+                "height", "position", "rotation",
+            };
+
+            /// <summary>
+            /// :1261-1279 and :1298-1320 the material contact wrappers that
+            /// target each renderer, as keys. A receiver on a transform
+            /// that a used clip animates is its own wrapper (:1266-1276),
+            /// keyed by path and component index. Other receivers of one
+            /// transform share a wrapper when <c>MatchSettings</c>
+            /// (MaterialContactWrapper.cs:103-115) matches, keyed by path
+            /// and a settings fingerprint. A setting AMUSE cannot read
+            /// falls back to the component index key.
             /// </summary>
             private Dictionary<Renderer, List<string>> MaterialContactReceivers()
             {
@@ -1038,36 +1082,137 @@ namespace Alrauna.Amuse.Editor.Host
                         continue;
                     }
 
-                    var targets = new SerializedObject(component)
-                        .FindProperty("shaderTargetRenderers");
+                    var serialized = new SerializedObject(component);
+                    var targets = serialized.FindProperty("shaderTargetRenderers");
                     if (targets == null || !targets.isArray)
                     {
                         continue;
                     }
 
-                    var receiverPath = PathOf(component.transform) + "#"
-                        + Array.IndexOf(component.GetComponents<Component>(), component)
-                            .ToString(CultureInfo.InvariantCulture);
+                    // MaterialContactWrapper.cs:124-129 IsMaterialContact.
+                    var writeToMaterials = serialized.FindProperty("writeToMaterials");
+                    if (writeToMaterials != null
+                        && writeToMaterials.propertyType == SerializedPropertyType.Boolean
+                        && !writeToMaterials.boolValue)
+                    {
+                        continue;
+                    }
+
+                    var path = PathOf(component.transform);
+                    var fingerprint = _contactReceiverAnimatedPaths.Contains(path)
+                        ? null
+                        : SettingsFingerprint(component, serialized);
+                    var key = fingerprint == null
+                        ? path + "#" + Array.IndexOf(component.GetComponents<Component>(), component)
+                            .ToString(CultureInfo.InvariantCulture)
+                        : path + "|" + fingerprint;
                     for (var i = 0; i < targets.arraySize; i++)
                     {
                         if (targets.GetArrayElementAtIndex(i).objectReferenceValue
                                 is Renderer target
                             && target != null)
                         {
-                            if (!result.TryGetValue(target, out var paths))
+                            if (!result.TryGetValue(target, out var keys))
                             {
-                                result[target] = paths = new List<string>();
+                                result[target] = keys = new List<string>();
                             }
 
-                            if (!paths.Contains(receiverPath))
+                            if (!keys.Contains(key))
                             {
-                                paths.Add(receiverPath);
+                                keys.Add(key);
                             }
                         }
                     }
                 }
 
                 return result;
+            }
+
+            /// <summary>
+            /// The values <c>MatchSettings</c> compares: <c>enabled</c>, the
+            /// root transform (<c>rootTransform</c>, else the receiver's own
+            /// transform), and every setting field. Null when a value cannot
+            /// be read.
+            /// </summary>
+            private static string SettingsFingerprint(
+                MonoBehaviour receiver, SerializedObject serialized)
+            {
+                var rootProperty = serialized.FindProperty("rootTransform");
+                if (rootProperty == null
+                    || rootProperty.propertyType != SerializedPropertyType.ObjectReference)
+                {
+                    return null;
+                }
+
+                var root = rootProperty.objectReferenceValue as Transform;
+                var builder = new StringBuilder();
+                builder.Append(receiver.enabled ? "on" : "off").Append(';')
+                    .Append((root != null ? root : receiver.transform).GetInstanceID()
+                        .ToString(CultureInfo.InvariantCulture));
+                foreach (var name in ReceiverSettingFieldNames)
+                {
+                    var property = serialized.FindProperty(name);
+                    if (property == null || !AppendValue(builder, property))
+                    {
+                        return null;
+                    }
+                }
+
+                return builder.ToString();
+            }
+
+            /// <summary>
+            /// Appends a property and every child to the fingerprint. False
+            /// for a property type AMUSE does not read.
+            /// </summary>
+            private static bool AppendValue(StringBuilder builder, SerializedProperty property)
+            {
+                var iterator = property.Copy();
+                var end = property.GetEndProperty();
+                do
+                {
+                    builder.Append(';').Append(iterator.propertyPath).Append('=');
+                    switch (iterator.propertyType)
+                    {
+                        case SerializedPropertyType.Generic:
+                            break;
+                        case SerializedPropertyType.ArraySize:
+                        case SerializedPropertyType.Integer:
+                            builder.Append(iterator.longValue.ToString(CultureInfo.InvariantCulture));
+                            break;
+                        case SerializedPropertyType.Enum:
+                            builder.Append(iterator.intValue.ToString(CultureInfo.InvariantCulture));
+                            break;
+                        case SerializedPropertyType.Boolean:
+                            builder.Append(iterator.boolValue ? '1' : '0');
+                            break;
+                        case SerializedPropertyType.Float:
+                            builder.Append(iterator.floatValue.ToString("R", CultureInfo.InvariantCulture));
+                            break;
+                        case SerializedPropertyType.String:
+                            builder.Append(iterator.stringValue.Length.ToString(CultureInfo.InvariantCulture))
+                                .Append(':').Append(iterator.stringValue);
+                            break;
+                        case SerializedPropertyType.Vector3:
+                            var v = iterator.vector3Value;
+                            builder.Append(v.x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                                .Append(v.y.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                                .Append(v.z.ToString("R", CultureInfo.InvariantCulture));
+                            break;
+                        case SerializedPropertyType.Quaternion:
+                            var q = iterator.quaternionValue;
+                            builder.Append(q.x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                                .Append(q.y.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                                .Append(q.z.ToString("R", CultureInfo.InvariantCulture)).Append(',')
+                                .Append(q.w.ToString("R", CultureInfo.InvariantCulture));
+                            break;
+                        default:
+                            return false;
+                    }
+                }
+                while (iterator.Next(true) && !SerializedProperty.EqualContents(iterator, end));
+
+                return true;
             }
 
             private static SerializedObject DescriptorOf(Transform root)
