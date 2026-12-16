@@ -4,6 +4,8 @@ using System.Linq;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
@@ -136,28 +138,53 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     context => TransientUnlockWindowClose.Execute(
                         context));
                 sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
+                sequence.Run("AMUSE test pre merge probe", ProbeBeforeMerge);
                 sequence.Run(MergePass.PassName, MergePass.Execute);
             }
+
+            private static void ProbeBeforeMerge(BuildContext context)
+            {
+                var renderer = context.AvatarRootObject
+                    .GetComponentsInChildren<Renderer>(true)
+                    .FirstOrDefault();
+                context.GetState<MergeEndToEndProbe>().MeshBeforeMerge =
+                    UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+            }
+        }
+
+        /// <summary>
+        /// Records the mesh of the first renderer right before the
+        /// merge pass, while the build still holds it.
+        /// </summary>
+        public sealed class MergeEndToEndProbe
+        {
+            internal Mesh MeshBeforeMerge;
         }
 
         // --- fixtures ------------------------------------------------------
 
         /// <summary>
-        /// An opted in avatar root with alpha separation off and
-        /// merging on. Atlasing is off by default.
+        /// An opted in avatar root with merging on. Alpha separation is
+        /// off unless the test asks for it. Atlasing is off by default.
         /// </summary>
-        private GameObject NewMergeOnlyRoot(string name)
+        private GameObject NewMergeOnlyRoot(
+            string name, bool alphaSeparationOn = false)
         {
             var root = new GameObject(name);
             var component =
                 root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
+            if (alphaSeparationOn)
+            {
+                FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            }
+
             var serialized = new SerializedObject(component);
             var alphaSwitch =
                 serialized.FindProperty("_alphaSeparatorEnabled");
             Assert.That(alphaSwitch, Is.Not.Null,
                 "AmuseAvatarOptimizer._alphaSeparatorEnabled field pin");
-            alphaSwitch.boolValue = false;
+            alphaSwitch.boolValue = alphaSeparationOn;
             var mergeSwitch =
                 serialized.FindProperty("_materialMergingEnabled");
             Assert.That(mergeSwitch, Is.Not.Null,
@@ -165,6 +192,31 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             mergeSwitch.boolValue = true;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             return root;
+        }
+
+        /// <summary>
+        /// A real installed Poiyomi material in the convertible Fade
+        /// render state whose alpha proof reads the split texture, so
+        /// alpha separation splits its submesh and clones the mesh.
+        /// </summary>
+        private Material NewPoiyomiSplitMaterial(Texture2D mainTexture)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(
+                PoiyomiSourceAttestation.CanonicalShaderGuid);
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            Assert.That(
+                shader, Is.Not.Null,
+                "fixture precondition: the installed Poiyomi shader must" +
+                " load by its pinned GUID");
+            var material = Track(new Material(shader));
+            PoiyomiFixtureTestBase.ApplyConvertibleRenderState(material);
+            material.SetFloat("_AlphaForceOpaque", 0f);
+            material.SetFloat("_MainAlphaMaskMode", 0f);
+            material.SetColor("_Color", new Color(1f, 1f, 1f, 1f));
+            material.SetTexture("_MainTex", mainTexture);
+            material.SetTextureScale("_MainTex", Vector2.one);
+            material.SetTextureOffset("_MainTex", Vector2.zero);
+            return material;
         }
 
         /// <summary>
@@ -563,6 +615,140 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var refused = EntriesWithKey(reports, "amuse.merge.UseRefused");
                 Assert.That(refused, Is.Empty,
                     "slot 1 has no partner, so it is not a refusal");
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 2: a merge that leaves the mesh clone alpha
+        /// separation made alive after it replaced it, or that destroys
+        /// a source mesh asset. Alpha separation splits submesh 0 and
+        /// clones the mesh. The merge then joins the two live-equal
+        /// lilToon slots on a second clone. The intermediate clone is
+        /// AMUSE-owned and no renderer or curve names it, so it is
+        /// destroyed. ---
+        /// </summary>
+        [Test]
+        public void AMeshThatAlphaSeparationAlreadyReplacedIsDestroyedAfterTheMerge()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot(
+                "AMUSE merge after split", alphaSeparationOn: true);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                AlphaSeparationSplitTests.EnsureSplitFolder();
+                var texture = Track(
+                    AlphaSeparationSplitTests.ImportSplitAlphaTexture(
+                        "merge_end_to_end_split"));
+                var sourceMesh = Track(
+                    AlphaSeparationSplitTests.CreateSplitSourceMesh());
+                sourceMesh.subMeshCount = 3;
+                sourceMesh.SetIndices(
+                    new[] { 0, 1, 2 }, MeshTopology.Triangles, 2,
+                    calculateBounds: false, baseVertex: 0);
+                var first = NewLilToon("split first", Color.white, 0f);
+                var second = NewLilToon("split second", Color.white, 1f);
+                var renderer = AlphaSeparationTestLifecycle.AddRenderer(
+                    root,
+                    "body",
+                    sourceMesh,
+                    NewPoiyomiSplitMaterial(texture),
+                    first,
+                    second);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                var probe = context.GetState<MergeEndToEndProbe>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                var intermediate = probe.MeshBeforeMerge;
+                Assert.That(
+                    ReferenceEquals(intermediate, sourceMesh), Is.False,
+                    "fixture precondition: alpha separation must clone the" +
+                    " mesh before the merge");
+                Assert.That(
+                    state.AmuseOwnedObjects.Contains(intermediate), Is.True,
+                    "fixture precondition: AMUSE owns the alpha clone");
+                Assert.That(state.MergedUseCount, Is.EqualTo(2),
+                    "fixture precondition: the lilToon pair must merge");
+                Assert.That(
+                    renderer.sharedMaterials,
+                    Has.Length.EqualTo(3),
+                    "three slots remain: the split slot, the merged pair" +
+                    " and the opaque clone slot");
+                Assert.That(
+                    ReferenceEquals(renderer.sharedMesh, intermediate),
+                    Is.False);
+                Assert.That(
+                    state.AmuseOwnedObjects.Contains(renderer.sharedMesh),
+                    Is.True);
+                Assert.That(intermediate == null, Is.True,
+                    "the replaced alpha clone must be destroyed");
+                Assert.That(sourceMesh != null, Is.True,
+                    "the source mesh is never destroyed");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                AlphaSeparationSplitTests.DeleteSplitFolder();
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 3: a merge that joins a slot with its own
+        /// property block. The block stays on its material index, so it
+        /// would land on another submesh after the merge. ---
+        /// </summary>
+        [Test]
+        public void ASlotWithItsOwnPropertyBlockDoesNotMergeAndItsLineNamesTheRefusal()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge slot block");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(
+                    root,
+                    "body",
+                    sourceMesh,
+                    NewLilToon("block first", Color.white, 0f),
+                    NewLilToon("block second", Color.white, 1f));
+                var block = new MaterialPropertyBlock();
+                block.SetColor("_Color", Color.red);
+                renderer.SetPropertyBlock(block, 1);
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(
+                    () => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(2));
+                Assert.That(
+                    renderer.GetComponent<MeshFilter>().sharedMesh,
+                    Is.SameAs(sourceMesh));
+                Assert.That(state.MergedUseCount, Is.EqualTo(0));
+                var lines = EntriesWithKey(reports, "amuse.merge.UseRefused");
+                Assert.That(lines, Has.Count.EqualTo(1));
+                var message = lines[0].TheError.ToMessage();
+                Assert.That(message, Does.Contain(
+                    "material slot 1 of renderer 'body'"));
+                Assert.That(message, Does.Contain(
+                    AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(
+                            MergeUseRefusal.PropertyBlockOnDifferingProperty) +
+                        ":short")));
+                Assert.That(message, Does.Contain("Slot 1"));
             }
             finally
             {

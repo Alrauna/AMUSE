@@ -28,6 +28,7 @@ namespace Alrauna.Amuse.Editor.Host
             IEnumerable<string> animatedPropertyNames,
             bool swapped,
             IEnumerable<string> propertyBlockNames,
+            IEnumerable<int> propertyBlockSlots,
             int renderQueue,
             bool blended,
             bool zWrite,
@@ -67,6 +68,11 @@ namespace Alrauna.Amuse.Editor.Host
                     propertyBlockNames ??
                         throw new ArgumentNullException(
                             nameof(propertyBlockNames))));
+            PropertyBlockSlots = new ReadOnlyCollection<int>(
+                new List<int>(
+                    propertyBlockSlots ??
+                        throw new ArgumentNullException(
+                            nameof(propertyBlockSlots))));
             RenderQueue = renderQueue;
             Blended = blended;
             ZWrite = zWrite;
@@ -122,6 +128,16 @@ namespace Alrauna.Amuse.Editor.Host
         /// without a block.
         /// </summary>
         internal IReadOnlyList<string> PropertyBlockNames { get; }
+
+        /// <summary>
+        /// The slot indices of the renderer that carry their own
+        /// property block, ascending. A block on one material index
+        /// stays on that index when a merge renumbers the slots, so it
+        /// would move to another submesh. It is a renderer fact: every
+        /// use of one renderer holds the same list, which also names
+        /// slots the capture refused.
+        /// </summary>
+        internal IReadOnlyList<int> PropertyBlockSlots { get; }
 
         /// <summary>The render queue in effect.</summary>
         internal int RenderQueue { get; }

@@ -46,7 +46,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 int queue = OpaqueQueue,
                 bool blended = false,
                 bool swapped = false,
-                int mesh = 0)
+                int mesh = 0,
+                int[] blockSlots = null)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -61,6 +62,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     new string[0],
                     swapped,
                     new string[0],
+                    blockSlots ?? new int[0],
                     queue,
                     blended,
                     !blended,
@@ -307,6 +309,72 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var plan = Plan(list, AllowDrawOrder);
 
             Assert.That(plan.Groups, Has.Count.EqualTo(2));
+            Assert.That(plan.Refusals, Is.Empty);
+        }
+
+        // --- Falsifier 8: a planner that merges a slot with its own property block, which then stays on a slot index that names another submesh. ---
+        [Test]
+        public void ASlotWithItsOwnPropertyBlockRefusesAndItsPartnerStaysAlone()
+        {
+            var blocks = new[] { 1 };
+            var list = new UseList()
+                .Add(0, 0, "live", blockSlots: blocks)
+                .Add(0, 1, "live", blockSlots: blocks);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 1),
+                Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
+            Assert.That(
+                plan.Refusals.Single().Detail, Does.Contain("Slot 1"));
+            Assert.That(
+                RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.None),
+                "the partner has no other partner, so it is not a refusal");
+        }
+
+        // --- Falsifier 9: a planner that merges slots below a slot with its own property block, so the renumbered block lands on another submesh. ---
+        [Test]
+        public void AGroupBelowASlotWithItsOwnPropertyBlockRefusesBecauseTheBlockWouldMove()
+        {
+            var blocks = new[] { 2 };
+            var list = new UseList()
+                .Add(0, 0, "live", blockSlots: blocks)
+                .Add(0, 1, "live", blockSlots: blocks)
+                .Add(0, 2, "other", blockSlots: blocks);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0),
+                Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
+            Assert.That(
+                RefusalOf(plan, 1),
+                Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
+            Assert.That(
+                plan.Refusals.First().Detail, Does.Contain("Slot 2"));
+            Assert.That(RefusalOf(plan, 2), Is.EqualTo(MergeUseRefusal.None));
+        }
+
+        /// <summary>
+        /// Catches a planner that refuses every renderer with a slot
+        /// block, although a block below the group keeps its index.
+        /// </summary>
+        [Test]
+        public void ASlotBlockBelowTheGroupKeepsItsIndexAndTheGroupMerges()
+        {
+            var blocks = new[] { 0 };
+            var list = new UseList()
+                .Add(0, 0, "other", blockSlots: blocks)
+                .Add(0, 1, "live", blockSlots: blocks)
+                .Add(0, 2, "live", blockSlots: blocks);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            Assert.That(
+                plan.Groups.Single().UseIndices, Is.EqualTo(new[] { 1, 2 }));
             Assert.That(plan.Refusals, Is.Empty);
         }
 

@@ -20,7 +20,9 @@ namespace Alrauna.Amuse.Editor.Build
     /// share one source mesh get one shared clone. The source mesh
     /// never changes. Each clone registers as the replacement of its
     /// source mesh with the NDMF object registry, and the state owns
-    /// it.
+    /// it. A replaced mesh that AMUSE owns, such as an alpha separation
+    /// clone, is destroyed once no renderer and no curve holds it, as
+    /// the atlas write does.
     /// </para>
     /// </summary>
     internal static class MergeWrite
@@ -89,12 +91,20 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes);
-            WriteMeshes(state, analysis, writes);
+            var replaced = new List<UnityEngine.Object>();
+            var keepAlive = new HashSet<UnityEngine.Object>();
+            WriteMeshes(state, analysis, writes, replaced, keepAlive);
             foreach (var write in writes)
             {
                 write.Renderer.sharedMaterials = write.NewSlots;
             }
 
+            ReplacedObjectCleanup.DestroyUnreferencedOwned(
+                state,
+                context.AvatarRootObject,
+                replaced,
+                keepAlive,
+                ReplacedObjectCleanup.CurveReferencedObjects(analysis.Graph));
             Record(state, analysis);
         }
 
@@ -403,12 +413,19 @@ namespace Alrauna.Amuse.Editor.Build
         /// Builds one clone per source mesh and sets it on every
         /// renderer of that mesh. The planner proved that renderers on
         /// one mesh group it the same way, so the first one decides.
+        /// Each clone registers as the replacement of its source mesh,
+        /// and each replaced mesh becomes a cleanup candidate. Only an
+        /// AMUSE-owned one, such as an alpha separation clone, can be
+        /// destroyed later.
         /// </summary>
         private static void WriteMeshes(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
-            List<RendererWrite> writes)
+            List<RendererWrite> writes,
+            List<UnityEngine.Object> replaced,
+            HashSet<UnityEngine.Object> keepAlive)
         {
+            var registry = ObjectRegistry.ActiveRegistry;
             var cloneOfMesh = new Dictionary<int, (Mesh Clone, string Grouping)>();
             foreach (var write in writes)
             {
@@ -430,7 +447,9 @@ namespace Alrauna.Amuse.Editor.Build
                     built = (MergeMeshBuilder.Build(source, groups, null), grouping);
                     cloneOfMesh.Add(write.MeshInstanceId, built);
                     state.AmuseOwnedObjects.Add(built.Clone);
-                    ObjectRegistry.RegisterReplacedObject(source, built.Clone);
+                    ReplacedObjectCleanup.Register(
+                        registry, source, built.Clone, keepAlive);
+                    replaced.Add(source);
                 }
 
                 SetMesh(write.Renderer, built.Clone);

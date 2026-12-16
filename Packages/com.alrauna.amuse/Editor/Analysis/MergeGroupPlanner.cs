@@ -26,6 +26,12 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// Change.</item>
     /// <item>A member cut off from every partner refuses with
     /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>.</item>
+    /// <item>A slot with its own property block never joins, and no
+    /// group forms that would give such a slot a new index. Both
+    /// refuse with
+    /// <see cref="MergeUseRefusal.PropertyBlockOnDifferingProperty"/>.
+    /// A renderer-wide block does not refuse, because every property
+    /// of a canonical group is equal.</item>
     /// </list>
     /// <para>
     /// Renderers that share one mesh share one clone. When their
@@ -140,9 +146,17 @@ namespace Alrauna.Amuse.Editor.Analysis
                 members.Add(index);
             }
 
+            var blockSlots = uses[rendererUses[0]].PropertyBlockSlots;
             var groups = new List<List<int>>();
-            foreach (var members in candidates)
+            foreach (var candidate in candidates)
             {
+                if (candidate.Count < 2)
+                {
+                    continue;
+                }
+
+                var members = WithoutSlotBlocks(
+                    uses, candidate, blockSlots, refusals);
                 if (members.Count < 2)
                 {
                     continue;
@@ -174,9 +188,112 @@ namespace Alrauna.Amuse.Editor.Analysis
                 CloseRun(uses, run, groups, refusals, lastBreak);
             }
 
+            RefuseGroupsThatMoveASlotBlock(uses, groups, blockSlots, refusals);
             groups.Sort((left, right) =>
                 uses[left[0]].SubmeshIndex.CompareTo(uses[right[0]].SubmeshIndex));
             return groups;
+        }
+
+        /// <summary>
+        /// The members without their own property block. A member with
+        /// one refuses, because its block stays on its material index
+        /// while the merge moves its triangles.
+        /// </summary>
+        private static List<int> WithoutSlotBlocks(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> members,
+            IReadOnlyList<int> blockSlots,
+            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals)
+        {
+            var free = new List<int>(members.Count);
+            foreach (var index in members)
+            {
+                var slot = uses[index].SlotIndex;
+                if (!Contains(blockSlots, slot))
+                {
+                    free.Add(index);
+                    continue;
+                }
+
+                refusals.Add((
+                    index,
+                    MergeUseRefusal.PropertyBlockOnDifferingProperty,
+                    SlotBlockDetail(slot)));
+            }
+
+            return free;
+        }
+
+        /// <summary>
+        /// A merge removes every member slot but the first of each
+        /// group, so every slot above the lowest removed slot gets a
+        /// new index. A slot with its own property block there would
+        /// keep its old index and color another mesh part. Then every
+        /// group of the renderer refuses, which keeps every index.
+        /// </summary>
+        private static void RefuseGroupsThatMoveASlotBlock(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<List<int>> groups,
+            IReadOnlyList<int> blockSlots,
+            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals)
+        {
+            var lowestRemoved = int.MaxValue;
+            foreach (var members in groups)
+            {
+                for (var m = 1; m < members.Count; m++)
+                {
+                    lowestRemoved = Math.Min(
+                        lowestRemoved, uses[members[m]].SlotIndex);
+                }
+            }
+
+            var moved = -1;
+            foreach (var slot in blockSlots)
+            {
+                if (slot > lowestRemoved)
+                {
+                    moved = slot;
+                    break;
+                }
+            }
+
+            if (moved < 0)
+            {
+                return;
+            }
+
+            foreach (var members in groups)
+            {
+                foreach (var index in members)
+                {
+                    refusals.Add((
+                        index,
+                        MergeUseRefusal.PropertyBlockOnDifferingProperty,
+                        SlotBlockDetail(moved)));
+                }
+            }
+
+            groups.Clear();
+        }
+
+        private static bool Contains(IReadOnlyList<int> values, int value)
+        {
+            foreach (var item in values)
+            {
+                if (item == value)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string SlotBlockDetail(int slot)
+        {
+            return "Slot " + slot.ToString(CultureInfo.InvariantCulture) +
+                   " has its own property block. A merge would move the" +
+                   " block to another mesh part.";
         }
 
         /// <summary>

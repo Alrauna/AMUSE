@@ -296,43 +296,9 @@ namespace Alrauna.Amuse.Editor.Build
 
             state.AtlasAdmittedUseCount = pageMaterialByUse.Count;
             AtlasWrite.Apply(
-                state, outputs, CollectCurveReferences(graph));
-        }
-
-        /// <summary>
-        /// Every object the committed object reference curves name.
-        /// The cleanup keeps each owned member of this set, because a
-        /// curve keyframe references objects no renderer holds.
-        /// </summary>
-        private static HashSet<UnityEngine.Object>
-            CollectCurveReferences(CommittedControllerGraphResult graph)
-        {
-            var referenced = new HashSet<UnityEngine.Object>();
-            if (graph == null)
-            {
-                return referenced;
-            }
-
-            foreach (var layer in graph.Layers)
-            {
-                foreach (var clip in layer.Clips)
-                {
-                    foreach (var binding in AnimationUtility
-                        .GetObjectReferenceCurveBindings(clip))
-                    {
-                        foreach (var frame in AnimationUtility
-                            .GetObjectReferenceCurve(clip, binding))
-                        {
-                            if (frame.value != null)
-                            {
-                                referenced.Add(frame.value);
-                            }
-                        }
-                    }
-                }
-            }
-
-            return referenced;
+                state,
+                outputs,
+                ReplacedObjectCleanup.CurveReferencedObjects(graph));
         }
 
         /// <summary>

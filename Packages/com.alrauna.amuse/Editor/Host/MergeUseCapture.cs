@@ -386,6 +386,7 @@ namespace Alrauna.Amuse.Editor.Host
                 animation.AnimatedMaterialPropertyNames,
                 animation.SwappedSlots.Contains(slotIndex),
                 PropertyBlockNamesOf(renderer, slotIndex, shader),
+                PropertyBlockSlotsOf(renderer),
                 material.renderQueue,
                 IsBlended(material, renderState),
                 WritesDepth(material, renderState),
@@ -744,6 +745,31 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The slot indices of the renderer that carry their own
+        /// property block, ascending. Unity keeps a block set for one
+        /// material index apart from the renderer-wide block, and
+        /// reading one index returns only that index's block. The
+        /// capture reads every index, because a renderer-wide check
+        /// would not prove that no index has a block.
+        /// </summary>
+        private static List<int> PropertyBlockSlotsOf(Renderer renderer)
+        {
+            var slots = new List<int>();
+            var block = new MaterialPropertyBlock();
+            var slotCount = renderer.sharedMaterials.Length;
+            for (var slot = 0; slot < slotCount; slot++)
+            {
+                renderer.GetPropertyBlock(block, slot);
+                if (!block.isEmpty)
+                {
+                    slots.Add(slot);
+                }
+            }
+
+            return slots;
         }
 
         /// <summary>

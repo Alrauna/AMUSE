@@ -649,6 +649,34 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(AssertCaptured(outcomes[2]).PropertyBlockNames, Is.Empty);
         }
 
+        // --- Falsifier 11: a capture that reads the renderer-wide block as a block of every slot, or that misses a block set for one material index. ---
+        [Test]
+        public void EveryUseListsTheSlotsThatCarryTheirOwnPropertyBlock()
+        {
+            var root = NewRoot();
+            var body = AddSkinnedRenderer(
+                root, "Body", NewOpaque(), NewOpaque(), NewOpaque());
+            AddSkinnedRenderer(root, "Plain", NewOpaque());
+            var wide = new MaterialPropertyBlock();
+            wide.SetColor("_Color", Color.red);
+            body.SetPropertyBlock(wide);
+            var slot = new MaterialPropertyBlock();
+            slot.SetFloat("_Cutoff", 0.25f);
+            body.SetPropertyBlock(slot, 1);
+
+            var outcomes = CaptureUses(root);
+
+            for (var index = 0; index < 3; index++)
+            {
+                Assert.That(
+                    AssertCaptured(outcomes[index]).PropertyBlockSlots,
+                    Is.EqualTo(new[] { 1 }));
+            }
+
+            Assert.That(
+                AssertCaptured(outcomes[3]).PropertyBlockSlots, Is.Empty);
+        }
+
         // --- slots and submeshes -------------------------------------------
 
         /// <summary>
