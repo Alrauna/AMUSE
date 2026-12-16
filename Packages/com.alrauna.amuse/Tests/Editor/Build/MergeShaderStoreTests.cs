@@ -113,30 +113,38 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// Review Focus 4. Catches: a cache that lives longer than one
-        /// build. NDMF deletes the first build's folder when the next
-        /// build of the avatar starts, so a session-wide cache would
-        /// hand out a deleted shader.
+        /// build. The first build belongs to another avatar, so its
+        /// shader still exists when the second build starts. A
+        /// session-wide cache would hand out that shader, whose folder
+        /// NDMF deletes on the other avatar's next build.
         /// </summary>
         [Test]
         public void ASecondBuildInTheSameSessionDoesNotReferenceTheFirstBuildsShader()
         {
             var source = Generated();
             var first = MergeShaderStore.Persist(
-                NewContext(persisted: true), source);
+                NewContext(persisted: true, "AMUSE merge store first"),
+                source);
             var firstPath = AssetDatabase.GetAssetPath(first);
-            var secondContext = NewContext(persisted: true);
+            var secondContext = NewContext(
+                persisted: true, "AMUSE merge store second");
+            Assume.That(
+                first != null && firstPath.Length > 0, Is.True,
+                "fixture precondition: the first build's shader survives" +
+                " the second build's start");
 
             var second = MergeShaderStore.Persist(secondContext, source);
 
-            Assert.That(second != null, Is.True);
+            var secondPath = AssetDatabase.GetAssetPath(second);
             Assert.That(second.name, Is.EqualTo(source.ShaderName));
             Assert.That(
-                AssetDatabase.GetAssetPath(second),
+                secondPath,
                 Does.StartWith(Path.GetDirectoryName(
                         AssetDatabase.GetAssetPath(
                             secondContext.AssetContainer))
-                    .Replace('\\', '/')));
-            Assert.That(firstPath, Is.Not.Empty);
+                    .Replace('\\', '/') + "/"));
+            Assert.That(secondPath, Is.Not.EqualTo(firstPath));
+            Assert.That(first != null, Is.True, "the first shader is still alive");
             Assert.That(ReferenceEquals(second, first), Is.False);
         }
 
@@ -211,9 +219,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(shader.name, Is.EqualTo(source.ShaderName));
         }
 
-        private BuildContext NewContext(bool persisted)
+        private BuildContext NewContext(
+            bool persisted,
+            string rootName = "AMUSE merge store")
         {
-            var root = _scope.Track(new GameObject("AMUSE merge store"));
+            var root = _scope.Track(new GameObject(rootName));
             return new BuildContext(root, persisted ? TempFolder : null);
         }
 
