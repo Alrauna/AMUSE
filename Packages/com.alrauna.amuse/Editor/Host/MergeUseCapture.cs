@@ -1,0 +1,813 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Semantics.LilToon;
+using nadena.dev.ndmf.animator;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Alrauna.Amuse.Editor.Host
+{
+    /// <summary>
+    /// Captures one merge use per renderer slot of the avatar, or the
+    /// first refusal that stops that use. A use is one material slot of
+    /// one renderer. The caller passes the committed animation graph it
+    /// enumerated after the animator scope closed. Spec sections 6.2 to
+    /// 6.4.
+    /// <para>
+    /// The check order per slot is part of the contract. The first
+    /// refusal wins: the animation graph, the renderer kind, the mesh
+    /// presence, the topology, renderer shape animation, an animation
+    /// binding on the renderer that the capture does not recognize, a
+    /// particle system that emits from the renderer, a slot that shares
+    /// the last submesh, the slot material, and then the shader row. The
+    /// renderer-wide refusals come before the slot facts, so they refuse
+    /// every use of the renderer.
+    /// </para>
+    /// <para>
+    /// A material swap does not refuse. The use records
+    /// <see cref="CapturedMergeUse.Swapped"/>, and the analysis decides.
+    /// </para>
+    /// </summary>
+    internal static class MergeUseCapture
+    {
+        /// <summary>
+        /// The last queue Unity draws front to back. A higher queue
+        /// sorts back to front, so its uses blend.
+        /// </summary>
+        private const int LastOpaqueQueue = 2500;
+
+        private const string MaterialPrefix = "material.";
+        private const string BlendShapePrefix = "blendShape.";
+        private const string EnabledPropertyName = "m_Enabled";
+        private const string MeshPropertyName = "m_Mesh";
+        private const string SlotCountPropertyName = "m_Materials.Array.size";
+        private const string FallbackTagName = "VRCFallback";
+        private const string InvalidKeywordsPath = "m_InvalidKeywords";
+
+        private static readonly ShaderTagId LightModeTag =
+            new ShaderTagId("LightMode");
+
+        /// <summary>
+        /// The color blend factor pairs of every drawing pass group.
+        /// A row reads a pair when its render state lists the pair.
+        /// The forward add groups add light on top of a drawn pixel,
+        /// so they never make a use blend.
+        /// </summary>
+        private static readonly (string Source, string Destination)[]
+            ColorBlendPairs =
+            {
+                ("_SrcBlend", "_DstBlend"),
+                ("_OutlineSrcBlend", "_OutlineDstBlend"),
+                ("_PreSrcBlend", "_PreDstBlend"),
+            };
+
+        /// <summary>The depth write switch of every drawing pass group.</summary>
+        private static readonly string[] DepthWriteProperties =
+        {
+            "_ZWrite",
+            "_OutlineZWrite",
+            "_PreZWrite",
+        };
+
+        /// <summary>
+        /// The suffixes of the uniforms Unity derives from a texture
+        /// property. A property block can set each of them.
+        /// </summary>
+        private static readonly string[] TextureUniformSuffixes =
+        {
+            "_ST",
+            "_TexelSize",
+            "_HDR",
+        };
+
+        private static readonly ISet<string> NoSkippedTextures =
+            new HashSet<string>();
+
+        private static readonly ISet<string> NoDeadProperties =
+            new HashSet<string>();
+
+        private static HashSet<string> rendererTypeNames;
+
+        internal static IReadOnlyList<MergeUseOutcome> Capture(
+            GameObject avatarRoot,
+            CommittedControllerGraphResult graph,
+            IPlatformAnimatorBindings bindings)
+        {
+            if (avatarRoot == null)
+            {
+                throw new ArgumentNullException(nameof(avatarRoot));
+            }
+
+            // A null binding capability names the same fact as a refused
+            // graph: the capture cannot observe animation, so every use
+            // refuses. A null avatar root is a caller defect and throws.
+            var graphReady =
+                bindings != null &&
+                graph != null &&
+                graph.Refusal == AvatarAnimationRefusal.None;
+            var observations =
+                graphReady
+                    ? RendererAnimationFacts.ObserveGraph(graph, bindings)
+                    : null;
+            var particleTargets = ParticleShapeTargetsOf(avatarRoot);
+
+            var outcomes = new List<MergeUseOutcome>();
+            var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            var captureOrder = 0;
+            for (var rendererIndex = 0;
+                rendererIndex < renderers.Length;
+                rendererIndex++)
+            {
+                var renderer = renderers[rendererIndex];
+                var slots = renderer.sharedMaterials;
+                var path = AnimationUtility.CalculateTransformPath(
+                    renderer.transform, avatarRoot.transform);
+                var facts = graphReady
+                    ? new RendererFacts(
+                        renderer,
+                        rendererIndex,
+                        path,
+                        UnityRendererGeometryExtractor.SharedMeshOf(renderer),
+                        RendererAnimationFacts.Of(
+                            avatarRoot, renderer, observations),
+                        UnrecognizedBindingOf(renderer, path, observations),
+                        particleTargets.TryGetValue(
+                            renderer, out var particleSystem)
+                            ? particleSystem
+                            : null)
+                    : null;
+                for (var slotIndex = 0; slotIndex < slots.Length; slotIndex++)
+                {
+                    CapturedMergeUse use = null;
+                    MergeUseRefusal refusal;
+                    string detail;
+                    if (facts == null)
+                    {
+                        refusal = MergeUseRefusal.AnimationGraphUnavailable;
+                        detail = string.Empty;
+                    }
+                    else
+                    {
+                        refusal = CaptureSlot(
+                            facts,
+                            slots,
+                            slotIndex,
+                            captureOrder,
+                            out use,
+                            out detail);
+                    }
+
+                    outcomes.Add(new MergeUseOutcome(
+                        renderer,
+                        slotIndex,
+                        use,
+                        refusal,
+                        slots[slotIndex],
+                        detail));
+                    captureOrder++;
+                }
+            }
+
+            return outcomes;
+        }
+
+        /// <summary>The per-renderer facts every slot of the renderer reads.</summary>
+        private sealed class RendererFacts
+        {
+            internal RendererFacts(
+                Renderer renderer,
+                int rendererIndex,
+                string path,
+                Mesh mesh,
+                RendererAnimationFacts animation,
+                string unrecognizedBinding,
+                ParticleSystem particleSystem)
+            {
+                Renderer = renderer;
+                RendererIndex = rendererIndex;
+                Path = path;
+                Mesh = mesh;
+                Animation = animation;
+                UnrecognizedBinding = unrecognizedBinding;
+                ParticleSystem = particleSystem;
+            }
+
+            internal Renderer Renderer { get; }
+            internal int RendererIndex { get; }
+            internal string Path { get; }
+            internal Mesh Mesh { get; }
+            internal RendererAnimationFacts Animation { get; }
+
+            /// <summary>The first unrecognized renderer binding, or null.</summary>
+            internal string UnrecognizedBinding { get; }
+
+            /// <summary>A particle system that emits from the renderer, or null.</summary>
+            internal ParticleSystem ParticleSystem { get; }
+        }
+
+        private static MergeUseRefusal CaptureSlot(
+            RendererFacts facts,
+            Material[] slots,
+            int slotIndex,
+            int captureOrder,
+            out CapturedMergeUse use,
+            out string detail)
+        {
+            use = null;
+            detail = string.Empty;
+            var renderer = facts.Renderer;
+            if (!(renderer is MeshRenderer) &&
+                !(renderer is SkinnedMeshRenderer))
+            {
+                detail = AtlasRefusalDetail.UnsupportedRenderer(renderer);
+                return MergeUseRefusal.UnsupportedRenderer;
+            }
+
+            var mesh = facts.Mesh;
+            if (mesh == null || mesh.subMeshCount == 0)
+            {
+                detail = AtlasRefusalDetail.MissingMesh(mesh);
+                return MergeUseRefusal.MissingMesh;
+            }
+
+            // A slot past the last submesh draws the last submesh again,
+            // so its submesh read stays in range for the checks below.
+            var submeshCount = mesh.subMeshCount;
+            var submeshIndex = Math.Min(slotIndex, submeshCount - 1);
+            var topology = mesh.GetTopology(submeshIndex);
+            if (topology != MeshTopology.Triangles)
+            {
+                detail = AtlasRefusalDetail.NonTriangleTopology(
+                    mesh, submeshIndex, topology);
+                return MergeUseRefusal.NonTriangleTopology;
+            }
+
+            var animation = facts.Animation;
+            if (animation.ShapeAnimated)
+            {
+                detail = AtlasRefusalDetail.AnimatedProperty(
+                    animation.ShapeProperty);
+                return MergeUseRefusal.AnimatedRendererShape;
+            }
+
+            if (facts.UnrecognizedBinding != null)
+            {
+                detail = AtlasRefusalDetail.AnimatedProperty(
+                    facts.UnrecognizedBinding);
+                return MergeUseRefusal.UnrecognizedRendererBinding;
+            }
+
+            if (facts.ParticleSystem != null)
+            {
+                detail = "The particle system on '" +
+                         facts.ParticleSystem.gameObject.name +
+                         "' emits from this renderer.";
+                return MergeUseRefusal.ParticleSystemUsesSlot;
+            }
+
+            if (slots.Length > submeshCount &&
+                slotIndex >= submeshCount - 1)
+            {
+                detail = AtlasRefusalDetail.SlotSharesSubmesh(
+                    slots.Length, mesh, submeshCount);
+                return MergeUseRefusal.SlotSharesSubmesh;
+            }
+
+            var material = slots[slotIndex];
+            if (material == null)
+            {
+                return MergeUseRefusal.MissingMaterial;
+            }
+
+            if (!LilToonMergeModel.AdmitsRow(material, out var rowName))
+            {
+                detail = AtlasRefusalDetail.Shader(material.shader);
+                return RowRefusalOf(material);
+            }
+
+            use = CaptureUse(
+                facts, material, rowName, slotIndex, submeshIndex, captureOrder);
+            return MergeUseRefusal.None;
+        }
+
+        /// <summary>
+        /// The refusal of a material the merge model does not admit. A
+        /// row that an attestation knows, such as a Poiyomi row, lilToon
+        /// Multi or an older lilToon row, has no merge model. Every
+        /// other shader is unattested. An attested row is an asset, so
+        /// an in-memory shader is unattested without a gather.
+        /// </summary>
+        private static MergeUseRefusal RowRefusalOf(Material material)
+        {
+            var shader = material.shader;
+            if (shader == null ||
+                string.IsNullOrEmpty(AssetDatabase.GetAssetPath(shader)))
+            {
+                return MergeUseRefusal.UnattestedShader;
+            }
+
+            return AtlasUseCapture.AttestRow(material, out _, out _) ==
+                   AtlasUseRefusal.UnattestedShader
+                ? MergeUseRefusal.UnattestedShader
+                : MergeUseRefusal.NoMergeModel;
+        }
+
+        private static CapturedMergeUse CaptureUse(
+            RendererFacts facts,
+            Material material,
+            string rowName,
+            int slotIndex,
+            int submeshIndex,
+            int captureOrder)
+        {
+            var renderer = facts.Renderer;
+            var animation = facts.Animation;
+            var shader = material.shader;
+            var renderState = LilToonMergeModel.RenderStateProperties(rowName);
+
+            var tableValues = new Dictionary<string, MergeValue>(
+                StringComparer.Ordinal);
+            var textures = new Dictionary<string, CapturedTextureBinding>(
+                StringComparer.Ordinal);
+            var propertyCount = shader.GetPropertyCount();
+            for (var index = 0; index < propertyCount; index++)
+            {
+                var name = shader.GetPropertyName(index);
+                switch (LilToonMergeModel.Classify(rowName, name))
+                {
+                    case MergePropertyClass.Table:
+                        tableValues[name] = ValueOf(material, shader, index);
+                        break;
+                    case MergePropertyClass.Texture:
+                        textures[name] = BindingOf(material, name);
+                        break;
+                }
+            }
+
+            // The dead set and the key follow the atlas row gate of the
+            // reviewed lilToon 2.4.1 model exactly. A toon standard
+            // fallback tag swaps the shader at runtime, so every value
+            // and every keyword counts there.
+            var liveValues = AtlasRouteTable.LilToonReviewedMainColor.LiveValues;
+            var toonStandardFallback =
+                AtlasUseCapture.IsToonStandardFallback(material);
+            var deadProperties = toonStandardFallback
+                ? NoDeadProperties
+                : liveValues.DeadProperties(
+                    material,
+                    rowName,
+                    AtlasUseCapture.SwitchIsDynamicOf(
+                        renderer, slotIndex, animation));
+            var liveValueKey = new MaterialKeyWalker(
+                    NoSkippedTextures,
+                    deadProperties,
+                    liveValues,
+                    !toonStandardFallback,
+                    toonStandardFallback)
+                .Walk(material);
+
+            var mesh = facts.Mesh;
+            return new CapturedMergeUse(
+                facts.RendererIndex,
+                slotIndex,
+                submeshIndex,
+                facts.Path,
+                rowName,
+                liveValueKey,
+                HeaderKeyOf(
+                    material, rowName, renderState, toonStandardFallback),
+                tableValues,
+                textures,
+                animation.AnimatedMaterialPropertyNames,
+                animation.SwappedSlots.Contains(slotIndex),
+                PropertyBlockNamesOf(renderer, slotIndex, shader),
+                material.renderQueue,
+                IsBlended(material, renderState),
+                WritesDepth(material, renderState),
+                mesh.GetInstanceID(),
+                mesh.HasVertexAttribute(VertexAttribute.TexCoord0)
+                    ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0)
+                    : 0,
+                captureOrder);
+        }
+
+        // --- renderer-wide facts -------------------------------------------
+
+        /// <summary>
+        /// Every renderer that the enabled shape module of a particle
+        /// system under the avatar emits from, with the first such
+        /// particle system. A merge renumbers submeshes, and the shape
+        /// can select one by material index.
+        /// </summary>
+        private static Dictionary<Renderer, ParticleSystem>
+            ParticleShapeTargetsOf(GameObject avatarRoot)
+        {
+            var targets = new Dictionary<Renderer, ParticleSystem>();
+            foreach (var particleSystem in
+                avatarRoot.GetComponentsInChildren<ParticleSystem>(true))
+            {
+                var shape = particleSystem.shape;
+                if (!shape.enabled)
+                {
+                    continue;
+                }
+
+                Renderer target = null;
+                if (shape.shapeType == ParticleSystemShapeType.MeshRenderer)
+                {
+                    target = shape.meshRenderer;
+                }
+                else if (shape.shapeType ==
+                         ParticleSystemShapeType.SkinnedMeshRenderer)
+                {
+                    target = shape.skinnedMeshRenderer;
+                }
+
+                if (target != null && !targets.ContainsKey(target))
+                {
+                    targets.Add(target, particleSystem);
+                }
+            }
+
+            return targets;
+        }
+
+        /// <summary>
+        /// The first animation binding on the renderer that the capture
+        /// does not recognize, or null. A binding is on the renderer
+        /// when its path is the renderer path and its type is a renderer
+        /// type. The capture recognizes material properties, blend
+        /// shapes, the enabled switch, material slot swaps, and the
+        /// shape bindings that refused before this check.
+        /// </summary>
+        private static string UnrecognizedBindingOf(
+            Renderer renderer,
+            string path,
+            List<LiveClipObservation> observations)
+        {
+            var typeNames = RendererTypeNames();
+            foreach (var observation in observations)
+            {
+                foreach (var floated in observation.Floats)
+                {
+                    if (string.Equals(
+                            floated.Path, path, StringComparison.Ordinal) &&
+                        typeNames.Contains(floated.TypeName) &&
+                        !IsRecognizedFloat(floated.PropertyName))
+                    {
+                        return floated.PropertyName;
+                    }
+                }
+
+                foreach (var referenced in observation.Objects)
+                {
+                    if (string.Equals(
+                            referenced.Path, path, StringComparison.Ordinal) &&
+                        typeNames.Contains(referenced.TypeName) &&
+                        !string.Equals(
+                            referenced.PropertyName,
+                            MeshPropertyName,
+                            StringComparison.Ordinal) &&
+                        !LiveAnimationObservation.TryParseMaterialSlotBinding(
+                            referenced.PropertyName, out _))
+                    {
+                        return referenced.PropertyName;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static bool IsRecognizedFloat(string propertyName)
+        {
+            return propertyName.StartsWith(
+                       MaterialPrefix, StringComparison.Ordinal) ||
+                   propertyName.StartsWith(
+                       BlendShapePrefix, StringComparison.Ordinal) ||
+                   string.Equals(
+                       propertyName, EnabledPropertyName,
+                       StringComparison.Ordinal) ||
+                   string.Equals(
+                       propertyName, MeshPropertyName,
+                       StringComparison.Ordinal) ||
+                   string.Equals(
+                       propertyName, SlotCountPropertyName,
+                       StringComparison.Ordinal);
+        }
+
+        /// <summary>The full names of Unity's renderer type and every type derived from it.</summary>
+        private static HashSet<string> RendererTypeNames()
+        {
+            if (rendererTypeNames == null)
+            {
+                var names = new HashSet<string>(StringComparer.Ordinal)
+                {
+                    typeof(Renderer).FullName,
+                };
+                foreach (var type in TypeCache.GetTypesDerivedFrom<Renderer>())
+                {
+                    names.Add(type.FullName);
+                }
+
+                rendererTypeNames = names;
+            }
+
+            return rendererTypeNames;
+        }
+
+        // --- material facts ------------------------------------------------
+
+        private static MergeValue ValueOf(
+            Material material,
+            Shader shader,
+            int propertyIndex)
+        {
+            var nameId = shader.GetPropertyNameId(propertyIndex);
+            switch (shader.GetPropertyType(propertyIndex))
+            {
+                case ShaderPropertyType.Float:
+                case ShaderPropertyType.Range:
+                    return MergeValue.Float(material.GetFloat(nameId));
+                case ShaderPropertyType.Int:
+                    return MergeValue.Int(material.GetInteger(nameId));
+                case ShaderPropertyType.Color:
+                case ShaderPropertyType.Vector:
+                    return MergeValue.Vector(material.GetVector(nameId));
+                default:
+                    throw new InvalidOperationException(
+                        "The property '" + shader.GetPropertyName(propertyIndex) +
+                        "' holds no number.");
+            }
+        }
+
+        private static CapturedTextureBinding BindingOf(
+            Material material,
+            string name)
+        {
+            var scale = material.GetTextureScale(name);
+            var offset = material.GetTextureOffset(name);
+            var scaleOffset = MergeValue.Vector(
+                new Vector4(scale.x, scale.y, offset.x, offset.y));
+            var texture = material.GetTexture(name);
+            if (texture == null)
+            {
+                return new CapturedTextureBinding(
+                    0,
+                    0,
+                    0,
+                    0,
+                    UnityEngine.Experimental.Rendering.GraphicsFormat.None,
+                    default,
+                    scaleOffset);
+            }
+
+            return new CapturedTextureBinding(
+                texture.GetInstanceID(),
+                texture.width,
+                texture.height,
+                texture.mipmapCount,
+                texture.graphicsFormat,
+                new AtlasSamplerFacts(
+                    texture.filterMode,
+                    texture.wrapModeU,
+                    texture.wrapModeV,
+                    texture.anisoLevel,
+                    texture.mipMapBias),
+                scaleOffset);
+        }
+
+        /// <summary>
+        /// The header of one use: every fact a group must share. Each
+        /// line names its fact, so two facts never run together.
+        /// </summary>
+        private static string HeaderKeyOf(
+            Material material,
+            string rowName,
+            IReadOnlyCollection<string> renderState,
+            bool toonStandardFallback)
+        {
+            var builder = new StringBuilder(1024);
+            builder.Append("row=").Append(rowName).Append('\n');
+
+            builder.Append("keywords=");
+            foreach (var keyword in KeywordsOf(material, toonStandardFallback))
+            {
+                builder.Append(keyword).Append(' ');
+            }
+
+            builder.Append('\n');
+            builder.Append("queue=")
+                .Append(material.renderQueue.ToString(
+                    CultureInfo.InvariantCulture))
+                .Append('\n');
+
+            builder.Append("passes=");
+            var shader = material.shader;
+            var lightModes = new HashSet<string>(StringComparer.Ordinal);
+            for (var pass = 0; pass < material.passCount; pass++)
+            {
+                var lightMode = shader.FindPassTagValue(pass, LightModeTag).name;
+                if (string.IsNullOrEmpty(lightMode) || !lightModes.Add(lightMode))
+                {
+                    continue;
+                }
+
+                builder.Append(lightMode)
+                    .Append(material.GetShaderPassEnabled(lightMode) ? ":1 " : ":0 ");
+            }
+
+            builder.Append('\n');
+            builder.Append("instancing=")
+                .Append(material.enableInstancing ? '1' : '0')
+                .Append('\n');
+            builder.Append("fallback=")
+                .Append(material.GetTag(FallbackTagName, false, string.Empty))
+                .Append('\n');
+
+            builder.Append("state=");
+            foreach (var property in renderState)
+            {
+                var index = shader.FindPropertyIndex(property);
+                if (index < 0)
+                {
+                    throw new InvalidOperationException(
+                        "The admitted row '" + rowName +
+                        "' does not declare its render state property '" +
+                        property + "'.");
+                }
+
+                var value = ValueOf(material, shader, index);
+                builder.Append(property).Append(':')
+                    .Append(Bits(value.X)).Append(',')
+                    .Append(Bits(value.Y)).Append(',')
+                    .Append(Bits(value.Z)).Append(',')
+                    .Append(Bits(value.W)).Append(' ');
+            }
+
+            builder.Append('\n');
+            return builder.ToString();
+        }
+
+        /// <summary>
+        /// The enabled keywords the shader declares, sorted ordinal. A
+        /// toon standard fallback tag makes VRChat copy same-named
+        /// keywords to the fallback shader, so the undeclared keywords
+        /// count there too, as in the live value key.
+        /// </summary>
+        private static List<string> KeywordsOf(
+            Material material,
+            bool toonStandardFallback)
+        {
+            var keywords = new List<string>();
+            foreach (var keyword in material.enabledKeywords)
+            {
+                keywords.Add(keyword.name);
+            }
+
+            if (toonStandardFallback)
+            {
+                using var serialized = new SerializedObject(material);
+                var invalid = serialized.FindProperty(InvalidKeywordsPath);
+                if (invalid != null)
+                {
+                    for (var index = 0; index < invalid.arraySize; index++)
+                    {
+                        keywords.Add(
+                            "?" + invalid.GetArrayElementAtIndex(index)
+                                .stringValue);
+                    }
+                }
+            }
+
+            keywords.Sort(StringComparer.Ordinal);
+            return keywords;
+        }
+
+        private static bool IsBlended(
+            Material material,
+            IReadOnlyCollection<string> renderState)
+        {
+            if (material.renderQueue > LastOpaqueQueue)
+            {
+                return true;
+            }
+
+            foreach (var (source, destination) in ColorBlendPairs)
+            {
+                if (!Lists(renderState, source))
+                {
+                    continue;
+                }
+
+                if (material.GetFloat(source) != (float)BlendMode.One ||
+                    material.GetFloat(destination) != (float)BlendMode.Zero)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool WritesDepth(
+            Material material,
+            IReadOnlyCollection<string> renderState)
+        {
+            foreach (var property in DepthWriteProperties)
+            {
+                if (Lists(renderState, property) &&
+                    material.GetFloat(property) == 0f)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool Lists(
+            IReadOnlyCollection<string> renderState,
+            string property)
+        {
+            foreach (var listed in renderState)
+            {
+                if (string.Equals(listed, property, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The row property names a property block sets, on the whole
+        /// renderer or on this slot, sorted ordinal. A block cannot be
+        /// listed, so the capture asks for every declared property and
+        /// for the uniforms Unity derives from each texture property.
+        /// </summary>
+        private static List<string> PropertyBlockNamesOf(
+            Renderer renderer,
+            int slotIndex,
+            Shader shader)
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            var block = new MaterialPropertyBlock();
+            renderer.GetPropertyBlock(block);
+            AddBlockNames(block, shader, names);
+            renderer.GetPropertyBlock(block, slotIndex);
+            AddBlockNames(block, shader, names);
+            return new List<string>(names);
+        }
+
+        private static void AddBlockNames(
+            MaterialPropertyBlock block,
+            Shader shader,
+            SortedSet<string> names)
+        {
+            if (block.isEmpty)
+            {
+                return;
+            }
+
+            var count = shader.GetPropertyCount();
+            for (var index = 0; index < count; index++)
+            {
+                var name = shader.GetPropertyName(index);
+                AddIfSet(block, name, names);
+                if (shader.GetPropertyType(index) != ShaderPropertyType.Texture)
+                {
+                    continue;
+                }
+
+                foreach (var suffix in TextureUniformSuffixes)
+                {
+                    AddIfSet(block, name + suffix, names);
+                }
+            }
+        }
+
+        private static void AddIfSet(
+            MaterialPropertyBlock block,
+            string name,
+            SortedSet<string> names)
+        {
+            if (block.HasProperty(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        private static string Bits(float value)
+        {
+            return BitConverter.SingleToInt32Bits(value)
+                .ToString("x8", CultureInfo.InvariantCulture);
+        }
+    }
+}

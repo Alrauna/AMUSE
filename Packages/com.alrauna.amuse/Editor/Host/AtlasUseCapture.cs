@@ -940,7 +940,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// so it refuses with its own name. Every other shader refuses
         /// as unattested. Version consent never extends a row here.
         /// </summary>
-        private static AtlasUseRefusal AttestRow(
+        internal static AtlasUseRefusal AttestRow(
             Material material,
             out string shaderRowName,
             out AtlasRouteTable table)
@@ -1428,7 +1428,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// material binding with the shared prefix rule, and the two
         /// renderer property blocks with the shared block lookup.
         /// </summary>
-        private static Func<string, bool> SwitchIsDynamicOf(
+        internal static Func<string, bool> SwitchIsDynamicOf(
             Renderer renderer,
             int slotIndex,
             RendererAnimationFacts animation)
@@ -1469,7 +1469,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// the toon standard shader. VRChat swaps the shader then, so
         /// the fallback shader reads values that the row never reads.
         /// </summary>
-        private static bool IsToonStandardFallback(Material material)
+        internal static bool IsToonStandardFallback(Material material)
         {
             return material
                 .GetTag("VRCFallback", false, string.Empty)
