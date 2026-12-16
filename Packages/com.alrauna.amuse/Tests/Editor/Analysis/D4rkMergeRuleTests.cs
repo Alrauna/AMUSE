@@ -38,7 +38,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             bool isFaceTrackingMesh = false,
             bool usesUv0Zw = false,
             string materialContactReceivers = "",
-            bool isSkinned = true)
+            bool isSkinned = true,
+            bool excludedBySubAnimatorOnly = false)
         {
             return new D4rkRendererFacts(
                 index, path, isSkinned, excluded, hasCloth, onRoot,
@@ -47,7 +48,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 particleSystemUses, disableBatchingMaterial,
                 animationCurveSignature, sharedMeshVertexCount,
                 sharedMeshUserCount, hasRendererChildren, isVisemeMesh,
-                isFaceTrackingMesh, usesUv0Zw, materialContactReceivers);
+                isFaceTrackingMesh, usesUv0Zw, materialContactReceivers,
+                excludedBySubAnimatorOnly);
         }
 
         private static D4rkCapture Standard(
@@ -486,6 +488,69 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Skinned(1, "B"),
                 Skinned(2, "C", isSkinned: false),
             }, mergeStaticMeshesAsSkinned: true), 0, 1);
+        }
+
+        // --- the renderers d4rk might merge (R17) -----------------------------
+
+        // --- Falsifier 3: a may-merge answer that reads the facts the capture takes from more clips or particle systems than d4rk reads. Such a fact can rule out a renderer d4rk still merges, and a material ID on that renderer would stop the merge. The pair stays apart in the prediction, yet each may merge. ---
+        [Test]
+        public void MayMergeIgnoresTheFactsReadFromASupersetOfClipsAndParticles()
+        {
+            var candidates = new[]
+            {
+                Skinned(1, "B", independentToggles: true),
+                Skinned(1, "B", particleSystemUses: true),
+                Skinned(1, "B", disableBatchingMaterial: true),
+            };
+            foreach (var candidate in candidates)
+            {
+                var capture = Standard(new[] { Skinned(0, "A"), candidate });
+                AssertSeparate(capture);
+                Assert.That(D4rkMergeRule.MayMerge(capture, candidate), Is.True);
+            }
+        }
+
+        // --- Falsifier 4: a may-merge answer that reads every exclusion as certain. The capture excludes the whole subtree of a sub animator, while d4rk excludes only the paths it animates (:4373-4392). ---
+        [Test]
+        public void ARendererExcludedOnlyByASubAnimatorMayStillMerge()
+        {
+            var bySubAnimator = Skinned(
+                1, "Animated/B", excluded: true, excludedBySubAnimatorOnly: true);
+            var excluded = Skinned(2, "C", excluded: true);
+            var capture = Standard(new[] { Skinned(0, "A"), bySubAnimator, excluded });
+
+            AssertSeparate(capture);
+            Assert.That(D4rkMergeRule.MayMerge(capture, bySubAnimator), Is.True);
+            Assert.That(D4rkMergeRule.MayMerge(capture, excluded), Is.False);
+        }
+
+        // --- Falsifier 5: a may-merge answer that keeps a renderer d4rk certainly never merges, or that answers for a presence other than Standard. Padding such a renderer costs memory and changes nothing. ---
+        [Test]
+        public void MayMergeIsFalseWhereD4rkCertainlyMergesNothing()
+        {
+            var plain = Skinned(0, "A");
+            var cloth = Skinned(1, "B", hasCloth: true);
+            var onRoot = Skinned(2, "", onRoot: true);
+            var staticMesh = Skinned(3, "D", isSkinned: false);
+            var shared = Skinned(4, "E", sharedMeshVertexCount: 1025, sharedMeshUserCount: 2);
+            var capture = Standard(new[] { plain, cloth, onRoot, staticMesh, shared });
+
+            Assert.That(D4rkMergeRule.MayMerge(capture, plain), Is.True);
+            Assert.That(D4rkMergeRule.MayMerge(capture, cloth), Is.False);
+            Assert.That(D4rkMergeRule.MayMerge(capture, onRoot), Is.False);
+            Assert.That(D4rkMergeRule.MayMerge(capture, staticMesh), Is.False);
+            Assert.That(D4rkMergeRule.MayMerge(capture, shared), Is.False);
+            var mergedAsSkinned = Skinned(1, "D", isSkinned: false);
+            Assert.That(
+                D4rkMergeRule.MayMerge(
+                    Standard(new[] { plain, mergedAsSkinned }, mergeStaticMeshesAsSkinned: true),
+                    mergedAsSkinned),
+                Is.True);
+            Assert.That(
+                D4rkMergeRule.MayMerge(
+                    Standard(new[] { plain }, presence: D4rkPresence.PendingUnknownSettings),
+                    plain),
+                Is.False);
         }
     }
 }

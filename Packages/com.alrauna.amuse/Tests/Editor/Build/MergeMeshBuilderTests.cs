@@ -431,5 +431,32 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     new[] { 0, 1, -1 }),
                 Throws.ArgumentException);
         }
+
+        // --- Falsifier 7: a padding that writes zw = (0, 0), or that changes UV0.xy, the submeshes or the source. A missing component reads as (0, 1), so only that padding keeps the look of a material that reads UV0.zw. ---
+        [Test]
+        public void PaddingWritesZeroAndOneInUv0ZwOnTheCloneOnly()
+        {
+            var source = Track(NewThreeSubmeshMesh());
+            var sourceUv = source.uv;
+            var sourceIndices = Enumerable.Range(0, 3).Select(s => source.GetIndices(s)).ToArray();
+
+            var built = Track(MergeMeshBuilder.Build(
+                source, Groups(new[] { 0 }, new[] { 1 }, new[] { 2 }), null, padUv0: true));
+
+            Assert.That(
+                built.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(4));
+            var uvs = Uv0Of(built);
+            Assert.That(uvs.Select(uv => new Vector2(uv.z, uv.w)), Has.All.EqualTo(new Vector2(0f, 1f)));
+            Assert.That(uvs.Select(uv => new Vector2(uv.x, uv.y)), Is.EqualTo(sourceUv));
+            Assert.That(
+                Enumerable.Range(0, 3).Select(s => built.GetIndices(s)), Is.EqualTo(sourceIndices));
+            Assert.That(
+                source.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(2));
+            Assert.That(
+                () => MergeMeshBuilder.Build(
+                    source, Groups(new[] { 0, 1 }, new[] { 2 }), new[] { 0, 1, -1 }, padUv0: true),
+                Throws.ArgumentException,
+                "a clone carries IDs or padding, never both");
+        }
     }
 }

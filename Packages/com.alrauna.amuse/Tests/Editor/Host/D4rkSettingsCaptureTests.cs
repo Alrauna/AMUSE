@@ -689,6 +689,80 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(FactsOf(capture, "Idle/Mesh").Excluded, Is.False);
         }
 
+        // --- Falsifier 5: a capture that reads a renderer under a sub animator as one d4rk can never merge. d4rk excludes only the paths that sub animator animates (:4373-4392), so the renderer stays in the set of renderers d4rk might merge, unless another rule excludes it. ---
+        [Test]
+        public void ARendererUnderASubAnimatorIsExcludedBySubAnimatorOnlyUnlessAnotherRuleExcludesIt()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var animated = Child(avatar, "Animated");
+            animated.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(new UnityEditor.Animations.AnimatorController());
+            AddSkinned(animated, "Mesh");
+            AddSkinned(animated, "Disabled").enabled = false;
+            AddSkinned(avatar, "Plain");
+            AddSkinned(avatar, "Off").enabled = false;
+
+            var capture = Capture(avatar);
+
+            Assert.That(FactsOf(capture, "Animated/Mesh").Excluded, Is.True);
+            Assert.That(FactsOf(capture, "Animated/Mesh").ExcludedBySubAnimatorOnly, Is.True);
+            Assert.That(FactsOf(capture, "Animated/Disabled").Excluded, Is.True);
+            Assert.That(
+                FactsOf(capture, "Animated/Disabled").ExcludedBySubAnimatorOnly, Is.False,
+                "d4rk deletes a disabled renderer whatever animates it");
+            Assert.That(FactsOf(capture, "Plain").ExcludedBySubAnimatorOnly, Is.False);
+            Assert.That(FactsOf(capture, "Off").ExcludedBySubAnimatorOnly, Is.False);
+        }
+
+        private AnimationClip TrackedClip(string name)
+        {
+            return _scope.Track(new AnimationClip { name = name });
+        }
+
+        private static void SetReferencePose(AnimationClip clip, AnimationClip reference)
+        {
+            var settings = AnimationUtility.GetAnimationClipSettings(clip);
+            settings.hasAdditiveReferencePose = true;
+            settings.additiveReferencePoseClip = reference;
+            AnimationUtility.SetAnimationClipSettings(clip, settings);
+        }
+
+        private UnityEditor.Animations.AnimatorController ControllerOf(params AnimationClip[] clips)
+        {
+            var controller = _scope.Track(new UnityEditor.Animations.AnimatorController());
+            controller.AddLayer("Base");
+            var machine = controller.layers[0].stateMachine;
+            for (var index = 0; index < clips.Length; index++)
+            {
+                machine.AddState("State " + index).motion = clips[index];
+            }
+
+            return controller;
+        }
+
+        // --- Falsifier 4: used clips without the additive reference pose clips, or without the reference pose of a reference pose (:3456-3471). d4rk reads those clips too, so their toggles and curves would be missing from the prediction. ---
+        [Test]
+        public void UsedClipsAreEveryControllerClipAndItsReferencePosesTransitivelyEachOnce()
+        {
+            var walk = TrackedClip("walk");
+            var wave = TrackedClip("wave");
+            var pose = TrackedClip("pose");
+            var basePose = TrackedClip("base pose");
+            SetReferencePose(wave, pose);
+            SetReferencePose(pose, basePose);
+            SetReferencePose(walk, pose);
+
+            var clips = D4rkSettingsCapture.UsedAnimationClips(new RuntimeAnimatorController[]
+            {
+                ControllerOf(walk, wave),
+                null,
+                ControllerOf(wave),
+            });
+
+            Assert.That(clips, Is.EquivalentTo(new[] { walk, wave, pose, basePose }));
+        }
+
         // Catches a capture without the Virtual Lens exclusion (:4281).
         [Test]
         public void VirtualLensRootIsExcludedWithItsChildren()

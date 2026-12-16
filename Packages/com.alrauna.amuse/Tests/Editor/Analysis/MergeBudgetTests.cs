@@ -19,7 +19,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         /// <summary>
         /// A generated group of <paramref name="useCount"/> uses that
         /// adds <paramref name="ownBytes"/> by itself and needs a clone
-        /// whose fixed cost is <paramref name="cloneBytes"/>.
+        /// whose fixed cost is <paramref name="cloneBytes"/>, and the d4rk
+        /// UV0 widening of <paramref name="wideningBytes"/> when not 0.
         /// </summary>
         private static MergeGroupPlan GroupOf(
             long ownBytes,
@@ -27,10 +28,32 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             int captureOrder = 0,
             long cloneBytes = 0,
             bool chargesClone = false,
-            int mesh = 0)
+            int mesh = 0,
+            long wideningBytes = 0,
+            bool chargesWidening = false)
         {
             var uses = Enumerable.Range(captureOrder, useCount).ToList();
             var meshId = mesh == 0 ? _nextMesh++ : mesh;
+            var costs = new List<(string, long)>();
+            var charged = new List<string>();
+            if (cloneBytes > 0)
+            {
+                costs.Add((MergeGroupPlan.CloneCostKey(meshId), cloneBytes));
+                if (chargesClone)
+                {
+                    charged.Add(MergeGroupPlan.CloneCostKey(meshId));
+                }
+            }
+
+            if (wideningBytes > 0)
+            {
+                costs.Add((MergeD4rkSharing.WideningCostKey, wideningBytes));
+                if (chargesWidening)
+                {
+                    charged.Add(MergeD4rkSharing.WideningCostKey);
+                }
+            }
+
             return new MergeGroupPlan(
                 MergeGroupMode.WithinRenderer,
                 MergeStage.Generated,
@@ -43,8 +66,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Array.Empty<CapturedAtlasUse>(),
                 0,
                 ownBytes,
-                cloneBytes > 0 ? new[] { (MergeGroupPlan.CloneCostKey(meshId), cloneBytes) } : new (string, long)[0],
-                chargesClone ? new[] { MergeGroupPlan.CloneCostKey(meshId) } : new string[0],
+                costs,
+                charged,
                 new[] { (meshId, 0) },
                 captureOrder);
         }
@@ -238,6 +261,44 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     yield return new[] { items[index] }.Concat(tail).ToArray();
                 }
             }
+        }
+
+        /// <summary>
+        /// --- Falsifier 4: a budget that charges one fixed cost per
+        /// group, as when a group needed only its clone. A group on a
+        /// mesh d4rk might merge needs its clone and the UV0 widening of
+        /// every renderer d4rk might merge. Two such groups on two
+        /// meshes pay each clone and the widening once. When the group
+        /// that holds the widening is refused, the other pays it. ---
+        /// </summary>
+        [Test]
+        public void GroupsOnMeshesD4rkMightMergePayTheirClonesAndTheWideningOnce()
+        {
+            var groups = new[]
+            {
+                GroupOf(10, captureOrder: 0, cloneBytes: 100, chargesClone: true, mesh: 7,
+                    wideningBytes: 50, chargesWidening: true),
+                GroupOf(10, captureOrder: 2, cloneBytes: 100, chargesClone: true, mesh: 8,
+                    wideningBytes: 50),
+            };
+
+            var both = MergeBudget.Decide(groups, 270);
+
+            Assert.That(both.Select(verdict => verdict.Admitted), Is.EqualTo(new[] { true, true }));
+            Assert.That(both.Sum(verdict => verdict.ChargedBytes), Is.EqualTo(270));
+            Assert.That(
+                MergeBudget.Decide(groups, 269).Select(verdict => verdict.Admitted),
+                Is.EqualTo(new[] { true, false }),
+                "the second group still needs its own clone");
+
+            groups[0] = GroupOf(1000, captureOrder: 0, cloneBytes: 100, chargesClone: true, mesh: 7,
+                wideningBytes: 50, chargesWidening: true);
+            var second = MergeBudget.Decide(groups, 200)[1];
+            Assert.That(second.Admitted, Is.True);
+            Assert.That(second.ChargedBytes, Is.EqualTo(160));
+            Assert.That(
+                second.PaidCosts,
+                Is.EquivalentTo(new[] { MergeGroupPlan.CloneCostKey(8), MergeD4rkSharing.WideningCostKey }));
         }
     }
 }

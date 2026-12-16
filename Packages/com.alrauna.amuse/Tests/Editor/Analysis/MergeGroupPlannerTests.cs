@@ -82,7 +82,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 IDictionary<string, MergeValue> slotZero = null,
                 string[] slotZeroLacks = null,
                 IDictionary<string, string> curves = null,
-                IDictionary<string, IReadOnlyList<int>> readingSlots = null)
+                IDictionary<string, IReadOnlyList<int>> readingSlots = null,
+                bool? zWrite = null)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -102,7 +103,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     blockSlots ?? new int[0],
                     queue,
                     blended,
-                    !blended,
+                    zWrite ?? !blended,
                     mesh == 0 ? 1000 + renderer : mesh,
                     uv0Dimension,
                     uv0Dimension == 0 ? 0 : uv0Dimension * 4,
@@ -1411,6 +1412,197 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 new MergeGroupPlanner.Context(
                     list.Uses, new CapturedAtlasUse[list.Uses.Count], Strict),
                 members.ToList());
+        }
+
+        // --- shared groups for d4rk ------------------------------------------
+
+        /// <summary>
+        /// A renderer d4rk might merge, named and meshed as the use list
+        /// names and meshes it.
+        /// </summary>
+        private static (int, string, int, int, int, int) MayMerge(
+            int renderer, int uv0Dimension = 2, int vertexCount = 4, int mesh = 0)
+        {
+            return (renderer, "Body" + renderer, mesh == 0 ? 1000 + renderer : mesh,
+                vertexCount, uv0Dimension, uv0Dimension * 4);
+        }
+
+        /// <summary>The Standard presence with its predicted groups and renderers.</summary>
+        private static MergeD4rkSharing Standard(
+            int[][] groups, params (int, string, int, int, int, int)[] mayMerge)
+        {
+            return new MergeD4rkSharing(
+                groups.Select(group => new D4rkPredictedGroup(group)),
+                MergeUseRefusal.None,
+                string.Empty,
+                mayMerge);
+        }
+
+        private static MergeD4rkSharing Refusing(D4rkPresence presence)
+        {
+            var generated = MergeD4rkSharing.GeneratedRefusalOf(presence);
+            return new MergeD4rkSharing(
+                new D4rkPredictedGroup[0],
+                generated.Refusal,
+                generated.Detail,
+                new (int, string, int, int, int, int)[0]);
+        }
+
+        private static MergePlan Plan(
+            UseList list, MergePlanSettings settings, MergeD4rkSharing d4rk)
+        {
+            return MergeGroupPlanner.Plan(
+                list.Uses, new CapturedAtlasUse[list.Uses.Count], d4rk, settings);
+        }
+
+        // --- Falsifier 36: a shared group whose IDs restart on each renderer, so both renderers draw ID 0 once d4rk merges them, or one that takes a renderer outside the predicted d4rk group. Renderers 0 and 1 merge, renderer 2 stays apart. ---
+        [Test]
+        public void UsesOfTwoRenderersD4rkMergesFormOneSharedGeneratedGroupWithIdsUniqueAcrossThem()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f))
+                .Add(2, 0, "green", values: Color(0f, 1f, 0f));
+            var d4rk = Standard(
+                new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1), MayMerge(2));
+
+            var plan = Plan(list, Strict, d4rk);
+
+            var group = plan.Groups.Single();
+            Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk),
+                "the write marks the uses of such a group as dependent on d4rk");
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(group.IdOfUse[0], Is.EqualTo(0));
+            Assert.That(group.IdOfUse[1], Is.EqualTo(1));
+            Assert.That(group.Layout.IdCount, Is.EqualTo(2));
+            Assert.That(group.MeshParts, Is.EqualTo(new[] { (1000, 0), (1001, 0) }));
+            Assert.That(plan.Refusals, Is.Empty);
+            Assert.That(Plan(list, Strict).Groups, Is.Empty,
+                "without d4rk no group crosses renderers");
+        }
+
+        // --- Falsifier 37: a planner that shares one material across renderers for slots that blend or write no depth. d4rk draws its merged mesh in one fixed order, while Unity sorts such renderers by distance every frame. Cutout slots write depth, so they share. ---
+        [TestCase(2450, false, true, true)]
+        [TestCase(TransparentQueue, true, false, false)]
+        [TestCase(OpaqueQueue, false, false, false)]
+        public void OnlyOpaqueAndCutoutSlotsThatWriteDepthShareAcrossRenderers(
+            int queue, bool blended, bool zWrite, bool shares)
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", queue: queue, blended: blended, zWrite: zWrite,
+                    values: Color(1f, 0f, 0f))
+                .Add(1, 0, "blue", queue: queue, blended: blended, zWrite: zWrite,
+                    values: Color(0f, 0f, 1f));
+
+            var plan = Plan(
+                list, Strict, Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+
+            if (shares)
+            {
+                Assert.That(plan.Groups.Single().Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                Assert.That(plan.Refusals, Is.Empty);
+                return;
+            }
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.BlendedAcrossRenderers));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.BlendedAcrossRenderers));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'Body1'"));
+        }
+
+        // --- Falsifier 38: a planner that writes the material ID while d4rk writes UV0.zw itself, rewrites every shader, or runs in a way AMUSE cannot predict (R15, R17). Every generated group of the avatar refuses with the cause, and live-equal slots still collapse. ---
+        [TestCase("PendingWithIdChannelOptions", "IdChannelDisabledByD4rk")]
+        [TestCase("PendingWithShaderRewrite", "ShaderRewrittenByD4rk")]
+        [TestCase("PendingUnknownSettings", "IdChannelWouldChangeD4rkMerge")]
+        [TestCase("VersionNotPinned", "IdChannelWouldChangeD4rkMerge")]
+        [TestCase("MultipleComponents", "IdChannelWouldChangeD4rkMerge")]
+        public void APresenceWithoutAPredictableIdChannelRefusesEveryGeneratedGroupWhileCanonicalGroupsRun(
+            string presenceName, string refusalName)
+        {
+            var presence = (D4rkPresence)Enum.Parse(typeof(D4rkPresence), presenceName);
+            var refusal = (MergeUseRefusal)Enum.Parse(typeof(MergeUseRefusal), refusalName);
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f))
+                .Add(1, 0, "same")
+                .Add(1, 1, "same");
+            Assert.That(
+                Plan(list, Strict).Groups.Select(group => group.Stage),
+                Is.EqualTo(new[] { MergeStage.Generated, MergeStage.Canonical }),
+                "fixture precondition: without d4rk the first pair generates");
+
+            var plan = Plan(list, Strict, Refusing(presence));
+
+            var group = plan.Groups.Single();
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Canonical));
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(refusal));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(refusal));
+            Assert.That(DetailOf(plan, 0), Does.Contain("d4rk"));
+        }
+
+        // --- Falsifier 39 (R17): a planner that writes the material ID on a renderer d4rk might merge while another renderer d4rk might merge cannot take a widened UV0. d4rk merges only renderers whose UV0 uses zw alike, so that merge would stop. A renderer d4rk never merges still generates. ---
+        [TestCase(4, "already uses UV0.zw")]
+        [TestCase(0, "has no UV0")]
+        public void ARendererD4rkMightMergeWithoutATwoComponentUv0RefusesTheIdOnEveryRendererD4rkMightMerge(
+            int uv0Dimension, string cause)
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f))
+                .Add(2, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(2, 1, "blue", values: Color(0f, 0f, 1f));
+
+            var plan = Plan(
+                list, Strict, Standard(new int[0][], MayMerge(0), MayMerge(1, uv0Dimension)));
+
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.IdChannelWouldChangeD4rkMerge));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.IdChannelWouldChangeD4rkMerge));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'Body1'").And.Contain(cause));
+            var group = plan.Groups.Single();
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(
+                group.FixedCosts.Select(cost => cost.Key),
+                Has.No.Member(MergeD4rkSharing.WideningCostKey),
+                "nothing widens the renderers d4rk might merge");
+        }
+
+        // --- Falsifier 40 (R17): the UV0 widening of the renderers d4rk might merge charged with every generated group, counted per renderer instead of per mesh, or counted again in a clone. It is one fixed cost that every generated group on such a renderer needs and only the first holds. Renderer 3 shares the mesh of renderer 0. ---
+        [Test]
+        public void TheUv0WideningOfEveryRendererD4rkMightMergeIsOneFixedCostThatTheFirstGroupHolds()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "blue", values: Color(0f, 0f, 1f))
+                .Add(2, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(2, 1, "blue", values: Color(0f, 0f, 1f));
+            var d4rk = Standard(
+                new int[0][],
+                MayMerge(0),
+                MayMerge(1, vertexCount: 10),
+                MayMerge(2),
+                MayMerge(3, mesh: 1000));
+            const long widening = 4 * 8 + 10 * 8 + 4 * 8;
+            Assert.That(d4rk.WideningBytes, Is.EqualTo(widening),
+                "each mesh widens once from two to four floats");
+
+            var plan = Plan(list, Strict, d4rk);
+
+            Assert.That(plan.Groups, Has.Count.EqualTo(2));
+            foreach (var group in plan.Groups)
+            {
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(
+                    group.FixedCosts,
+                    Is.EqualTo(new[] { (MergeD4rkSharing.WideningCostKey, widening) }),
+                    "the clone grows by no UV0 bytes of its own");
+            }
+
+            Assert.That(plan.Groups[0].ChargedCosts, Is.EqualTo(new[] { MergeD4rkSharing.WideningCostKey }));
+            Assert.That(plan.Groups[1].ChargedCosts, Is.Empty);
+            Assert.That(plan.Groups.Sum(group => group.AddedBytes), Is.EqualTo(widening));
         }
 
         /// <summary>

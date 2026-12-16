@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf.animator;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.platform;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Tests.Editor.Build
@@ -341,6 +343,126 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(state.ReachedMergeAnalysis, Is.False);
             Assert.That(reports, Is.Empty,
                 "a switched-off merge must report nothing");
+        }
+
+        // --- d4rk ------------------------------------------------------------
+
+        /// <summary>
+        /// --- Falsifier 1: a limit that names the wrong cause, or none,
+        /// for a d4rk presence that disables the shared-material mode.
+        /// Only an avatar without d4rk and the Standard presence share. ---
+        /// </summary>
+        [Test]
+        public void EachD4rkPresenceMapsToItsSharingLimit()
+        {
+            var expected = new Dictionary<D4rkPresence, D4rkSharingLimit>
+            {
+                [D4rkPresence.Absent] = D4rkSharingLimit.None,
+                [D4rkPresence.PendingStandard] = D4rkSharingLimit.None,
+                [D4rkPresence.PendingWithIdChannelOptions] = D4rkSharingLimit.UsesIdChannel,
+                [D4rkPresence.PendingWithShaderRewrite] = D4rkSharingLimit.RewritesShaders,
+                [D4rkPresence.PendingUnknownSettings] = D4rkSharingLimit.SettingsUnknown,
+                [D4rkPresence.VersionNotPinned] = D4rkSharingLimit.VersionNotPinned,
+                [D4rkPresence.MultipleComponents] = D4rkSharingLimit.MultipleComponents,
+            };
+
+            Assert.That(
+                expected.Keys,
+                Is.EquivalentTo(Enum.GetValues(typeof(D4rkPresence))),
+                "every presence is named once");
+            foreach (var pair in expected)
+            {
+                Assert.That(
+                    MergePass.SharingLimitOf(pair.Key), Is.EqualTo(pair.Value),
+                    pair.Key.ToString());
+            }
+        }
+
+        /// <summary>
+        /// An avatar root with the d4rk component of the Standard
+        /// presence and an animator whose controller plays
+        /// <paramref name="clip"/>.
+        /// </summary>
+        private GameObject NewD4rkAvatar(AnimationClip clip)
+        {
+            var root = new GameObject("AMUSE merge d4rk capture fixture");
+            _created.Add(root);
+            D4rkTestFixture.AddStandard(root);
+            var controller = new AnimatorController();
+            _created.Add(controller);
+            controller.AddLayer("Base");
+            controller.layers[0].stateMachine.AddState("Clip").motion = clip;
+            root.AddComponent<Animator>().runtimeAnimatorController = controller;
+            return root;
+        }
+
+        private AnimationClip NewToggle(string path)
+        {
+            var clip = new AnimationClip();
+            _created.Add(clip);
+            AnimationUtility.SetEditorCurve(
+                clip,
+                EditorCurveBinding.FloatCurve(path, typeof(GameObject), "m_IsActive"),
+                AnimationCurve.Constant(0f, 0f, 0f));
+            return clip;
+        }
+
+        /// <summary>
+        /// --- Falsifier 2: a pass that captures d4rk without the clips
+        /// of the avatar's controllers (H10). d4rk reads every clip of
+        /// the descriptor's controllers, so a toggled GameObject is a
+        /// merge barrier in the prediction. ---
+        /// </summary>
+        [Test]
+        public void TheD4rkCaptureReadsTheClipsOfTheAvatarControllers()
+        {
+            var saved = D4rkTestFixture.SaveAndClearPrefs();
+            try
+            {
+                var root = NewD4rkAvatar(NewToggle("Group"));
+
+                var capture = MergePass.CaptureD4rk(
+                    root,
+                    GenericPlatformAnimatorBindings.Instance,
+                    AmuseBuildPath.NonPlayNdmfBuild);
+
+                Assert.That(capture.Presence, Is.EqualTo(D4rkPresence.PendingStandard),
+                    "fixture precondition: the installed d4rk is a pinned version");
+                Assert.That(capture.MergeBarrierPaths, Is.EqualTo(new[] { "Group" }));
+            }
+            finally
+            {
+                D4rkTestFixture.RestorePrefs(saved);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 3: a pass that captures every build as an
+        /// upload (H10). With d4rk's "optimize in Play mode" off, d4rk
+        /// skips a Play mode build, so only that build path captures
+        /// d4rk as absent. ---
+        /// </summary>
+        [Test]
+        public void ThePlayModeBuildPathReachesTheD4rkCapture()
+        {
+            var saved = D4rkTestFixture.SaveAndClearPrefs();
+            try
+            {
+                EditorPrefs.SetBool(D4rkSettingsCapture.DoOptimizeInPlayModeKey, false);
+                var root = NewD4rkAvatar(NewToggle("Group"));
+                var bindings = GenericPlatformAnimatorBindings.Instance;
+
+                Assert.That(
+                    MergePass.CaptureD4rk(root, bindings, AmuseBuildPath.ApplyOnPlay).Presence,
+                    Is.EqualTo(D4rkPresence.Absent));
+                Assert.That(
+                    MergePass.CaptureD4rk(root, bindings, AmuseBuildPath.NonPlayNdmfBuild).Presence,
+                    Is.EqualTo(D4rkPresence.PendingStandard));
+            }
+            finally
+            {
+                D4rkTestFixture.RestorePrefs(saved);
+            }
         }
 
         private sealed class MergeTestPlatform : INDMFPlatformProvider

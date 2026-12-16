@@ -42,6 +42,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private Func<BuildTarget> _originalTarget;
 
+        private Dictionary<string, bool?> _savedD4rkPrefs;
+
+        /// <summary>
+        /// Pins the Windows target, and clears the global d4rk
+        /// EditorPrefs. With "optimize with default settings when no
+        /// component" on, every avatar here would capture d4rk with
+        /// settings AMUSE cannot read, and stage 2 would refuse.
+        /// </summary>
         [SetUp]
         public void SetUp()
         {
@@ -49,6 +57,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AmusePlatformFinishPlugin.ActiveBuildTargetForTests;
             AmusePlatformFinishPlugin.ActiveBuildTargetForTests =
                 () => BuildTarget.StandaloneWindows64;
+            _savedD4rkPrefs = D4rkTestFixture.SaveAndClearPrefs();
             _scope.EnsureTempFolder();
         }
 
@@ -57,6 +66,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             AmusePlatformFinishPlugin.ActiveBuildTargetForTests =
                 _originalTarget;
+            D4rkTestFixture.RestorePrefs(_savedD4rkPrefs);
+            _savedD4rkPrefs = null;
             _scope.TearDown();
             if (AssetDatabase.IsValidFolder(TempFolder))
             {
@@ -2400,6 +2411,104 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     binding.path + "/" + binding.type.Name + "/" + binding.propertyName + "=" +
                     string.Join(",", AnimationUtility.GetEditorCurve(clip, binding).keys
                         .Select(key => key.time.ToString("R") + ":" + key.value.ToString("R")))));
+        }
+
+        // --- shared materials for d4rk (spec 6.2, 6.4) ----------------------
+
+        /// <summary>
+        /// A skinned renderer of one quad with one bone, its own
+        /// transform, under <paramref name="root"/>.
+        /// </summary>
+        private SkinnedMeshRenderer NewSkinnedQuad(
+            GameObject root, string name, Material material)
+        {
+            var mesh = Track(NewQuadMesh());
+            mesh.boneWeights = Enumerable.Repeat(
+                new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 4).ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            var child = new GameObject(name);
+            child.transform.SetParent(root.transform, false);
+            var renderer = child.AddComponent<SkinnedMeshRenderer>();
+            renderer.sharedMesh = mesh;
+            renderer.bones = new[] { child.transform };
+            renderer.rootBone = child.transform;
+            renderer.sharedMaterials = new[] { material };
+            return renderer;
+        }
+
+        /// <summary>
+        /// --- Falsifier 16: a shared group outside the Standard
+        /// presence, or one the record does not mark as dependent on
+        /// d4rk. Two skinned renderers d4rk merges hold live-equal
+        /// lilToon materials. Under the Standard presence both draw one
+        /// material, the group counts as dependent on d4rk, and no
+        /// limit applies. With a second d4rk component, d4rk's
+        /// behavior is unknown, so nothing is shared and the limit
+        /// names the cause. ---
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LiveEqualSlotsOfTwoRenderersD4rkMergesShareOneMaterialOnlyUnderTheStandardPresence(
+            bool secondComponent)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared canonical");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root);
+                if (secondComponent)
+                {
+                    var second = new GameObject("Second");
+                    second.transform.SetParent(root.transform, false);
+                    D4rkTestFixture.AddStandard(second);
+                }
+
+                var firstMaterial = NewLilToon(
+                    "shared first", new Color(0.8f, 0.3f, 0.2f, 1f), 0f);
+                var secondMaterial = NewLilToon(
+                    "shared second", new Color(0.8f, 0.3f, 0.2f, 1f), 1f);
+                var a = NewSkinnedQuad(root, "A", firstMaterial);
+                var b = NewSkinnedQuad(root, "B", secondMaterial);
+                var digests = new[] { MaterialDigest(firstMaterial), MaterialDigest(secondMaterial) };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    state.D4rkSharingLimit,
+                    Is.EqualTo(secondComponent
+                        ? D4rkSharingLimit.MultipleComponents
+                        : D4rkSharingLimit.None));
+                if (secondComponent)
+                {
+                    Assert.That(state.MergeGroups, Is.Empty);
+                    Assert.That(state.D4rkDependentUseCount, Is.EqualTo(0));
+                    Assert.That(b.sharedMaterial, Is.SameAs(secondMaterial));
+                }
+                else
+                {
+                    var group = state.MergeGroups.Single();
+                    Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                    Assert.That(group.Stage, Is.EqualTo(MergeStage.Canonical));
+                    Assert.That(group.D4rkDependent, Is.True);
+                    Assert.That(state.D4rkDependentUseCount, Is.EqualTo(2));
+                    Assert.That(a.sharedMaterial, Is.SameAs(firstMaterial));
+                    Assert.That(b.sharedMaterial, Is.SameAs(firstMaterial),
+                        "both renderers draw the material of the first use");
+                }
+
+                Assert.That(
+                    new[] { MaterialDigest(firstMaterial), MaterialDigest(secondMaterial) },
+                    Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         // --- draw order across renderers (spec 6.4) -------------------------

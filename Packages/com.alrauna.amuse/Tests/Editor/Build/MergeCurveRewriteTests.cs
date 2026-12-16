@@ -200,6 +200,38 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 MergeCurveRewrite.DuplicatePerId(graph, new[] { Body }, "_Color", 0));
         }
 
+        // --- Falsifier 5: a rewrite that compares curves with Keyframe.Equals, which also reads the tangent mode. The capture's curve signature leaves that editor-only field out, because the curve evaluation never reads it, so the planner admits two renderers whose curves differ only there, and such a rewrite would throw on avatar input. ---
+        [Test]
+        public void CurvesThatDifferOnlyInTheTangentModeAreDuplicatedAsOne()
+        {
+            var clip = NewClip("tangent mode");
+            var curve = new AnimationCurve(
+                new Keyframe(0f, 0.2f, 0.5f, 0.5f), new Keyframe(1f, 0.7f, 0.5f, 0.5f));
+            var broken = new AnimationCurve(curve.keys);
+            AnimationUtility.SetKeyBroken(broken, 0, true);
+            AnimationUtility.SetEditorCurve(
+                clip, EditorCurveBinding.FloatCurve(Body, typeof(SkinnedMeshRenderer), "material._Cutoff"), curve);
+            AnimationUtility.SetEditorCurve(
+                clip, EditorCurveBinding.FloatCurve(Hair, typeof(SkinnedMeshRenderer), "material._Cutoff"), broken);
+            var bodyKeys = KeysOf(clip, Body, "material._Cutoff");
+            var hairKeys = KeysOf(clip, Hair, "material._Cutoff");
+            Assert.That(bodyKeys[0].Equals(hairKeys[0]), Is.False,
+                "fixture precondition: the clip keeps the different tangent mode");
+            Assert.That(
+                hairKeys.Select(key => (key.time, key.value, key.inTangent, key.outTangent)),
+                Is.EqualTo(bodyKeys.Select(key => (key.time, key.value, key.inTangent, key.outTangent))),
+                "fixture precondition: the curves evaluate alike");
+
+            MergeCurveRewrite.DuplicatePerId(GraphOf(clip), new[] { Body, Hair }, "_Cutoff", 2);
+
+            foreach (var path in new[] { Body, Hair })
+            {
+                Assert.That(
+                    KeysOf(clip, path, "material._Cutoff_AmuseId1").Select(key => (key.time, key.value)),
+                    Is.EqualTo(bodyKeys.Select(key => (key.time, key.value))));
+            }
+        }
+
         // --- fixtures ------------------------------------------------------
 
         private T Track<T>(T tracked) where T : UnityEngine.Object

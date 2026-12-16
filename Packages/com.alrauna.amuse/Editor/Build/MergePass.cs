@@ -132,11 +132,7 @@ namespace Alrauna.Amuse.Editor.Build
                 optimizer.AllowAddedShaderWork,
                 optimizer.MaximumAtlasPageSize,
                 optimizer.ProtectedMipLevelCount);
-            var d4rk = D4rkSettingsCapture.Capture(
-                avatarRoot,
-                D4rkSettingsCapture.UsedAnimationClips(
-                    DescriptorControllers(avatarRoot, bindings)),
-                state.Lifecycle.BuildPath == AmuseBuildPath.ApplyOnPlay);
+            var d4rk = CaptureD4rk(avatarRoot, bindings, state.Lifecycle.BuildPath);
             state.D4rkSharingLimit = SharingLimitOf(d4rk.Presence);
             var analysis = MergeAnalysis.Analyze(
                 avatarRoot, graph, bindings, settings, d4rk);
@@ -238,18 +234,28 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// The controllers of the avatar as the animator bindings name
-        /// them: the descriptor's playable layers and any other
-        /// animator's controller. d4rk reads the descriptor's layers, so
-        /// this is a superset of its controllers.
+        /// The d4rk capture of the avatar with the clips d4rk reads and
+        /// the Play mode flag of the build path: every clip of each
+        /// controller the animator bindings name, the descriptor's
+        /// playable layers and any other animator's controller. d4rk
+        /// reads the descriptor's layers, so the clips are a superset of
+        /// its clips. Spec section 6.2.
         /// </summary>
-        private static IEnumerable<RuntimeAnimatorController> DescriptorControllers(
-            GameObject avatarRoot, IPlatformAnimatorBindings bindings)
+        internal static D4rkCapture CaptureD4rk(
+            GameObject avatarRoot,
+            IPlatformAnimatorBindings bindings,
+            AmuseBuildPath buildPath)
         {
+            var controllers = new List<RuntimeAnimatorController>();
             foreach (var entry in bindings.GetInnateControllers(avatarRoot))
             {
-                yield return entry.Item2;
+                controllers.Add(entry.Item2);
             }
+
+            return D4rkSettingsCapture.Capture(
+                avatarRoot,
+                D4rkSettingsCapture.UsedAnimationClips(controllers),
+                buildPath == AmuseBuildPath.ApplyOnPlay);
         }
 
         /// <summary>
