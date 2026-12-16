@@ -48,7 +48,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             string generatedDetail,
             IEnumerable<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>
                 idChannelRenderers,
-            IReadOnlyDictionary<int, string> curveSignatures = null)
+            IReadOnlyDictionary<int, string> curveSignatures = null,
+            IReadOnlyDictionary<int, IReadOnlyList<string>> slotShaders = null)
         {
             Groups = new ReadOnlyCollection<D4rkPredictedGroup>(
                 new List<D4rkPredictedGroup>(
@@ -120,6 +121,24 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             _curveSignatures = signatures;
 
+            var shaders = new Dictionary<int, IReadOnlyList<string>>();
+            if (slotShaders != null)
+            {
+                foreach (var pair in slotShaders)
+                {
+                    if (!renderers.ContainsKey(pair.Key) || pair.Value == null)
+                    {
+                        throw new ArgumentException(
+                            "Each slot shader list belongs to a renderer d4rk might merge.",
+                            nameof(slotShaders));
+                    }
+
+                    shaders.Add(pair.Key, new ReadOnlyCollection<string>(new List<string>(pair.Value)));
+                }
+            }
+
+            _slotShaders = shaders;
+
             var meshes = new HashSet<int>();
             foreach (var pair in renderers)
             {
@@ -185,6 +204,22 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// name first.
         /// </summary>
         private readonly Dictionary<int, string> _curveSignatures;
+
+        /// <summary>
+        /// The shader name of each material slot of each renderer d4rk
+        /// might merge, or null for an empty slot.
+        /// </summary>
+        private readonly Dictionary<int, IReadOnlyList<string>> _slotShaders;
+
+        /// <summary>
+        /// The shader name of each material slot of the renderer d4rk
+        /// might merge at <paramref name="rendererIndex"/>, null for an
+        /// empty slot, or null when AMUSE did not record them.
+        /// </summary>
+        internal IReadOnlyList<string> SlotShadersOf(int rendererIndex)
+        {
+            return _slotShaders.TryGetValue(rendererIndex, out var shaders) ? shaders : null;
+        }
 
         /// <summary>
         /// Whether a clip animates the material property

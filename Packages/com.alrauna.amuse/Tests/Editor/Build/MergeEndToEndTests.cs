@@ -3243,6 +3243,105 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        /// <summary>
+        /// --- Falsifier 24 (C12.1): a budget that keeps a shared group
+        /// whose draw order relies on a group it refuses. A = [P, Q] and
+        /// B = [P', Q']: P and P' differ in a table color, so they need
+        /// a generated material and its bytes. Q and Q' are live-equal
+        /// in another render state, so their canonical group adds no
+        /// bytes. Allow Draw Order Change is off, so Q' keeps its order
+        /// after d4rk only while P' moves ahead with P. With 1 MB both
+        /// groups form. With 0 MB the
+        /// budget refuses the P group, so the Q group refuses too, and
+        /// the slots of both renderers stay as they were. ---
+        /// </summary>
+        [TestCase(1)]
+        [TestCase(0)]
+        public void ASharedGroupWhoseOrderReliesOnARefusedGroupRefusesWithIt(int extraMemoryMegabytes)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot(
+                "AMUSE merge shared dependency", extraMemoryMegabytes: extraMemoryMegabytes);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root);
+                var optimizer = new SerializedObject(
+                    root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                var allowDrawOrderChange = optimizer.FindProperty("_allowDrawOrderChange");
+                Assert.That(allowDrawOrderChange, Is.Not.Null,
+                    "AmuseAvatarOptimizer._allowDrawOrderChange field pin");
+                allowDrawOrderChange.boolValue = false;
+                optimizer.ApplyModifiedPropertiesWithoutUndo();
+                var red = NewHiddenFallbackLilToon("dependency red", PairRed);
+                var blue = NewHiddenFallbackLilToon("dependency blue", PairBlue);
+                var q = NewLilToon("dependency q", PairGreen, 0f);
+                var qPrime = NewLilToon("dependency q prime", PairGreen, 1f);
+                q.SetFloat("_Cull", 0f);
+                qPrime.SetFloat("_Cull", 0f);
+                var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
+                var meshB = Track(Skinned(InHalf(NewSplitQuadMesh(), right: true)));
+                var a = NewSkinned(root, "A", meshA, red, q);
+                var b = NewSkinned(root, "B", meshB, blue, qPrime);
+                var digests = new[]
+                {
+                    MeshDigest(meshA), MeshDigest(meshB), MaterialDigest(red),
+                    MaterialDigest(blue), MaterialDigest(q), MaterialDigest(qPrime),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                if (extraMemoryMegabytes > 0)
+                {
+                    Assert.That(
+                        state.MergeGroups.Select(group => (group.Mode, group.Stage)),
+                        Is.EquivalentTo(new[]
+                        {
+                            (MergeGroupMode.SharedForD4rk, MergeStage.Generated),
+                            (MergeGroupMode.SharedForD4rk, MergeStage.Canonical),
+                        }),
+                        "fixture precondition: with the budget both groups form");
+                }
+                else
+                {
+                    Assert.That(
+                        state.MergeGroups.Select(group => group.Mode + " " + group.Stage + " " + group.AddedBytes)
+                            .Concat(state.MergeUseRefusals.Select(record =>
+                                record.Renderer.name + record.SlotIndex + " " + record.Refusal)),
+                        Is.EquivalentTo(new[]
+                        {
+                            "A0 ExtraMemoryBudget", "B0 ExtraMemoryBudget",
+                            "A1 DrawOrderNotContiguous", "B1 DrawOrderNotContiguous",
+                        }));
+                    Assert.That(
+                        state.MergeUseRefusals.First(record => record.Renderer == b && record.SlotIndex == 1).Detail,
+                        Does.Contain("slot 0 of renderer 'B'").And.Contain("slot 0 of renderer 'A'"));
+                    Assert.That(a.sharedMaterials, Is.EqualTo(new[] { red, q }));
+                    Assert.That(b.sharedMaterials, Is.EqualTo(new[] { blue, qPrime }),
+                        "Q' keeps its own material and its place after P' on B");
+                    Assert.That(a.sharedMesh, Is.SameAs(meshA));
+                    Assert.That(b.sharedMesh, Is.SameAs(meshB));
+                }
+
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(meshA), MeshDigest(meshB), MaterialDigest(red),
+                        MaterialDigest(blue), MaterialDigest(q), MaterialDigest(qPrime),
+                    },
+                    Is.EqualTo(digests),
+                    "every source mesh and material stays unchanged");
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         // --- draw order across renderers (spec 6.4) -------------------------
 
         /// <summary>

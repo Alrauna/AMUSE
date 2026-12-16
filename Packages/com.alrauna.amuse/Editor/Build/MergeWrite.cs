@@ -615,8 +615,11 @@ namespace Alrauna.Amuse.Editor.Build
         /// its textures are destroyed, and its uses refuse with
         /// <see cref="MergeUseRefusal.SourceAcquisitionFailed"/>, as do
         /// the uses of each group on another renderer that merges the
-        /// same submeshes of the same mesh. <paramref name="kept"/>
-        /// holds the other groups in plan order.
+        /// same submeshes of the same mesh. A shared group whose draw
+        /// order relies on the placement of a withdrawn group withdraws
+        /// too, with <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>
+        /// (<see cref="MergeGroupPlanner.PlacementOrphans"/>).
+        /// <paramref name="kept"/> holds the other groups in plan order.
         /// </summary>
         private static Dictionary<MergeGroupPlan, GroupTextures> BuildRouteTextures(
             AmusePlatformFinishState state,
@@ -660,13 +663,35 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             WithdrawSharedMeshPartners(analysis, withdrawn);
-            kept = new List<MergeGroupPlan>();
-            foreach (var group in analysis.Plan.Groups)
+            var groups = analysis.Plan.Groups;
+            var dropped = new HashSet<int>();
+            for (var g = 0; g < groups.Count; g++)
             {
+                if (withdrawn.ContainsKey(groups[g]))
+                {
+                    dropped.Add(g);
+                }
+            }
+
+            var orphans = new Dictionary<MergeGroupPlan, string>();
+            foreach (var pair in MergeGroupPlanner.PlacementOrphans(analysis.Uses, groups, dropped))
+            {
+                orphans.Add(groups[pair.Key], pair.Value);
+            }
+
+            kept = new List<MergeGroupPlan>();
+            foreach (var group in groups)
+            {
+                var refusal = MergeUseRefusal.SourceAcquisitionFailed;
                 if (!withdrawn.TryGetValue(group, out var detail))
                 {
-                    kept.Add(group);
-                    continue;
+                    if (!orphans.TryGetValue(group, out detail))
+                    {
+                        kept.Add(group);
+                        continue;
+                    }
+
+                    refusal = MergeUseRefusal.DrawOrderNotContiguous;
                 }
 
                 if (textures.TryGetValue(group, out var built))
@@ -682,7 +707,7 @@ namespace Alrauna.Amuse.Editor.Build
                         outcome.Renderer,
                         outcome.SlotIndex,
                         outcome.Material,
-                        MergeUseRefusal.SourceAcquisitionFailed,
+                        refusal,
                         detail));
                 }
             }

@@ -1768,6 +1768,67 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var canonical = SharedGroupOf(plan, 2);
             Assert.That(canonical.Stage, Is.EqualTo(MergeStage.Canonical));
             Assert.That(canonical.UseIndices, Is.EqualTo(new[] { 2, 4 }));
+            Assert.That(
+                canonical.PlacementDependencies, Is.EqualTo(new[] { (3, 0) }),
+                "Q' keeps its order only while P' joins the group of P");
+            Assert.That(generated.PlacementDependencies, Is.Empty);
+        }
+
+        // --- Falsifier 48 (C12.1): a group kept although the group whose placement it relies on does not form. In the F46 pattern, the Q group keeps B's order only while P' moves ahead with P. Once anything drops the P group, the Q group must drop too. ---
+        [Test]
+        public void AGroupThatReliesOnTheDrawPlaceOfADroppedGroupIsAnOrphan()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "q", state: OtherCull)
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f))
+                .Add(1, 1, "q", state: OtherCull);
+            var plan = Plan(
+                list, Strict, Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+            var groups = plan.Groups.ToList();
+            var generated = groups.IndexOf(SharedGroupOf(plan, 0));
+            var canonical = groups.IndexOf(SharedGroupOf(plan, 1));
+
+            Assert.That(
+                MergeGroupPlanner.PlacementOrphans(list.Uses, plan.Groups, new HashSet<int>()),
+                Is.Empty, "nothing relies on a group that forms");
+            var orphans = MergeGroupPlanner.PlacementOrphans(
+                list.Uses, plan.Groups, new HashSet<int> { generated });
+
+            Assert.That(orphans.Keys, Is.EqualTo(new[] { canonical }));
+            Assert.That(orphans[canonical], Does.Contain("slot 0 of renderer 'Body1'")
+                .And.Contain("slot 0 of renderer 'Body0'"));
+        }
+
+        // --- Falsifier 49 (G12.4): a canonical shared group placed at its first member although a renderer of the predicted group that the planner leaves out, ranked earlier, may hold an equal material. d4rk then starts the joined slot there, so no part may rely on a placement, the first one included. Renderer 0 has a slot block, so the planner leaves it out. With a slot of other live values there, the group shares. ---
+        [TestCase("q", false)]
+        [TestCase("other", true)]
+        public void ACanonicalGroupWhoseMaterialMayAlsoSitOnAnEarlierRendererLeftOutReliesOnNoPlacement(
+            string leftOutKey, bool shares)
+        {
+            var list = new UseList()
+                .Add(0, 0, leftOutKey, state: OtherCull, blockSlots: new[] { 0 }, submeshCount: 1)
+                .Add(1, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(1, 1, "q", state: OtherCull)
+                .Add(2, 0, "blue", values: Color(0f, 0f, 1f))
+                .Add(2, 1, "q", state: OtherCull);
+
+            var plan = Plan(
+                list, Strict,
+                Standard(new[] { new[] { 0, 1, 2 } }, MayMerge(0), MayMerge(1), MayMerge(2)));
+
+            Assert.That(SharedGroupOf(plan, 1).Stage, Is.EqualTo(MergeStage.Generated),
+                "fixture precondition: P and P' share a generated material");
+            if (shares)
+            {
+                Assert.That(SharedGroupOf(plan, 2).UseIndices, Is.EqualTo(new[] { 2, 4 }));
+                return;
+            }
+
+            Assert.That(plan.Groups, Has.Count.EqualTo(1));
+            Assert.That(RefusalOf(plan, 2), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(RefusalOf(plan, 4), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(DetailOf(plan, 4), Does.Contain("'Body0'").And.Contain("may hold a material"));
         }
 
         // --- Falsifier 47 (I12.1, R19): per-ID uniforms while a renderer that d4rk might merge outside the predicted group animates the property. AMUSE reads a superset of d4rk's clips, so d4rk may merge that renderer with the group, and the per-ID curves AMUSE writes only on the predicted renderers would then stop that merge. A curve of another property there does not refuse. ---

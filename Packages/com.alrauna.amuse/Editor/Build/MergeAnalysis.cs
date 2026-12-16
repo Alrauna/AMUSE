@@ -70,7 +70,7 @@ namespace Alrauna.Amuse.Editor.Build
                 avatarRoot,
                 uses,
                 MergeGroupPlanner.Plan(uses, atlasUses, sharing, settings));
-            plan = AdmitAgainstExtraMemory(plan, settings.ExtraMemoryBytes);
+            plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes);
             foreach (var refusal in plan.Refusals)
             {
                 var outcome = admittedOutcomes[refusal.UseIndex];
@@ -133,6 +133,7 @@ namespace Alrauna.Amuse.Editor.Build
             var mayMerge =
                 new List<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>();
             var curveSignatures = new Dictionary<int, string>();
+            var slotShaders = new Dictionary<int, IReadOnlyList<string>>();
             foreach (var facts in d4rk.Renderers)
             {
                 if (!D4rkMergeRule.MayMerge(d4rk, facts))
@@ -161,6 +162,13 @@ namespace Alrauna.Amuse.Editor.Build
                     hasUv0 ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) : 0,
                     hasUv0 ? MergeUseCapture.Uv0BytesOf(mesh) : 0));
                 curveSignatures.Add(index, facts.AnimationCurveSignature);
+                var shaders = new List<string>();
+                foreach (var material in renderer.sharedMaterials)
+                {
+                    shaders.Add(material == null || material.shader == null ? null : material.shader.name);
+                }
+
+                slotShaders.Add(index, shaders);
             }
 
             var groups = new List<D4rkPredictedGroup>();
@@ -176,7 +184,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return new MergeD4rkSharing(
-                groups, MergeUseRefusal.None, string.Empty, mayMerge, curveSignatures);
+                groups, MergeUseRefusal.None, string.Empty, mayMerge, curveSignatures, slotShaders);
         }
 
         /// <summary>
@@ -224,14 +232,19 @@ namespace Alrauna.Amuse.Editor.Build
         /// <see cref="MergeUseRefusal.ExtraMemoryBudget"/>. Renderers
         /// that share a mesh share its clone, so a group on another
         /// renderer that merges the same submeshes of the same mesh
-        /// refuses with its partner, and the budget runs again on the
-        /// groups left, until no group changes. Each kept group then
+        /// refuses with its partner. A shared group whose draw order
+        /// relies on the placement of a refused group refuses with
+        /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>
+        /// (<see cref="MergeGroupPlanner.PlacementOrphans"/>). The
+        /// budget runs again on the groups left, until no group
+        /// changes. Each kept group then
         /// holds the bytes the budget charged it. The sources of pages
         /// and arrays are never subtracted: as in the atlas budget, they
         /// count as retained, because proof that a source has no other
-        /// reference is not available. Spec sections 6.6 and 6.10.
+        /// reference is not available. Spec sections 6.4, 6.6 and 6.10.
         /// </summary>
         private static MergePlan AdmitAgainstExtraMemory(
+            IReadOnlyList<CapturedMergeUse> uses,
             MergePlan plan,
             long limitBytes)
         {
@@ -243,6 +256,7 @@ namespace Alrauna.Amuse.Editor.Build
             var groups = new List<MergeGroupPlan>(plan.Groups);
 
             var refusedDetail = new Dictionary<int, string>();
+            var orphanDetail = new Dictionary<int, string>();
             List<int> alive;
             IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)> verdicts;
             while (true)
@@ -250,7 +264,7 @@ namespace Alrauna.Amuse.Editor.Build
                 alive = new List<int>();
                 for (var index = 0; index < groups.Count; index++)
                 {
-                    if (!refusedDetail.ContainsKey(index))
+                    if (!refusedDetail.ContainsKey(index) && !orphanDetail.ContainsKey(index))
                     {
                         alive.Add(index);
                     }
@@ -275,13 +289,22 @@ namespace Alrauna.Amuse.Editor.Build
                 }
 
                 changed |= RefuseSharedMeshPartners(groups, refusedDetail);
+                var dropped = new HashSet<int>(refusedDetail.Keys);
+                dropped.UnionWith(orphanDetail.Keys);
+                foreach (var orphan in MergeGroupPlanner.PlacementOrphans(uses, groups, dropped))
+                {
+                    orphanDetail.Add(orphan.Key, orphan.Value);
+                    changed = true;
+                }
+
                 if (!changed)
                 {
                     break;
                 }
             }
 
-            if (refusedDetail.Count == 0 && !ChargesDiffer(groups, alive, verdicts))
+            if (refusedDetail.Count == 0 && orphanDetail.Count == 0 &&
+                !ChargesDiffer(groups, alive, verdicts))
             {
                 return new MergePlan(groups, plan.Refusals);
             }
@@ -301,6 +324,14 @@ namespace Alrauna.Amuse.Editor.Build
                 foreach (var index in groups[pair.Key].UseIndices)
                 {
                     refusals.Add((index, MergeUseRefusal.ExtraMemoryBudget, pair.Value));
+                }
+            }
+
+            foreach (var pair in orphanDetail)
+            {
+                foreach (var index in groups[pair.Key].UseIndices)
+                {
+                    refusals.Add((index, MergeUseRefusal.DrawOrderNotContiguous, pair.Value));
                 }
             }
 
@@ -366,7 +397,10 @@ namespace Alrauna.Amuse.Editor.Build
         /// keeps its mesh. Another renderer that shares that mesh
         /// would need its own clone, which duplicates the mesh. So
         /// every group on such a mesh refuses with
-        /// <see cref="MergeUseRefusal.SharedMeshAssignmentDiffers"/>.
+        /// <see cref="MergeUseRefusal.SharedMeshAssignmentDiffers"/>, and
+        /// each shared group whose draw order relies on the placement
+        /// of such a group refuses with
+        /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>.
         /// Spec section 6.4, mesh sharing.
         /// </summary>
         private static MergePlan KeepMeshesOfUncapturedRenderers(
@@ -412,14 +446,11 @@ namespace Alrauna.Amuse.Editor.Build
                 return plan;
             }
 
-            var groups = new List<MergeGroupPlan>();
-            var refusals =
-                new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>(
-                    plan.Refusals);
-            foreach (var group in plan.Groups)
+            var dropped = new Dictionary<int, string>();
+            for (var g = 0; g < plan.Groups.Count; g++)
             {
                 string path = null;
-                foreach (var part in group.MeshParts)
+                foreach (var part in plan.Groups[g].MeshParts)
                 {
                     if (path == null)
                     {
@@ -427,19 +458,41 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
-                if (path == null)
+                if (path != null)
+                {
+                    dropped.Add(g, path);
+                }
+            }
+
+            var orphans = MergeGroupPlanner.PlacementOrphans(uses, plan.Groups, dropped.Keys);
+            var groups = new List<MergeGroupPlan>();
+            var refusals =
+                new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>(
+                    plan.Refusals);
+            for (var g = 0; g < plan.Groups.Count; g++)
+            {
+                var group = plan.Groups[g];
+                if (dropped.TryGetValue(g, out var path))
+                {
+                    foreach (var index in group.UseIndices)
+                    {
+                        refusals.Add((
+                            index,
+                            MergeUseRefusal.SharedMeshAssignmentDiffers,
+                            "Renderer '" + path + "' uses the same mesh and" +
+                            " merges none of its slots."));
+                    }
+                }
+                else if (orphans.TryGetValue(g, out var detail))
+                {
+                    foreach (var index in group.UseIndices)
+                    {
+                        refusals.Add((index, MergeUseRefusal.DrawOrderNotContiguous, detail));
+                    }
+                }
+                else
                 {
                     groups.Add(group);
-                    continue;
-                }
-
-                foreach (var index in group.UseIndices)
-                {
-                    refusals.Add((
-                        index,
-                        MergeUseRefusal.SharedMeshAssignmentDiffers,
-                        "Renderer '" + path + "' uses the same mesh and" +
-                        " merges none of its slots."));
                 }
             }
 

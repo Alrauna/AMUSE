@@ -31,7 +31,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             IEnumerable<(string Key, long Bytes)> fixedCosts,
             IEnumerable<string> chargedCosts,
             IEnumerable<(int MeshInstanceId, int FirstSubmesh)> meshParts,
-            int firstCaptureOrder)
+            int firstCaptureOrder,
+            IEnumerable<(int Use, int Head)> placementDependencies = null)
         {
             Mode = mode;
             Stage = stage;
@@ -110,7 +111,19 @@ namespace Alrauna.Amuse.Editor.Analysis
             FixedCosts = new ReadOnlyCollection<(string Key, long Bytes)>(costs);
             ChargedCosts = new ReadOnlyCollection<string>(charged);
             FirstCaptureOrder = firstCaptureOrder;
+            PlacementDependencies = new ReadOnlyCollection<(int Use, int Head)>(
+                new List<(int Use, int Head)>(
+                    placementDependencies ?? new (int Use, int Head)[0]));
         }
+
+        /// <summary>
+        /// The slots whose move this shared group relies on to keep the
+        /// draw order once d4rk merges its renderers. Each entry is a
+        /// use outside the group that another shared group moves ahead,
+        /// with the first use of that group. The group forms only while
+        /// each such use joins a kept group (spec section 6.4).
+        /// </summary>
+        internal IReadOnlyList<(int Use, int Head)> PlacementDependencies { get; }
 
         /// <summary>
         /// The key of the fixed cost of the clone of one source mesh.
@@ -282,7 +295,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 FixedCosts,
                 chargedCosts,
                 MeshParts,
-                FirstCaptureOrder);
+                FirstCaptureOrder,
+                PlacementDependencies);
         }
     }
 }
