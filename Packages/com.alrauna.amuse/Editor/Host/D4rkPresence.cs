@@ -16,6 +16,13 @@ namespace Alrauna.Amuse.Editor.Host
         /// <summary>d4rk merges meshes with an option that writes the material ID channel.</summary>
         PendingWithIdChannelOptions,
 
+        /// <summary>
+        /// d4rk writes material properties as static values, so it
+        /// parses and rewrites every material shader, the generated
+        /// merge shaders included.
+        /// </summary>
+        PendingWithShaderRewrite,
+
         /// <summary>AMUSE could not read a d4rk setting that the prediction needs.</summary>
         PendingUnknownSettings,
 
