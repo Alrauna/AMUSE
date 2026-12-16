@@ -68,11 +68,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// An opted-in avatar root with no renderer. Alpha separation
-        /// stays on, so the shared gates pass, and no renderer means
-        /// no alpha work can change the avatar.
+        /// and atlasing are off unless a test asks for alpha
+        /// separation, so merging is the only feature switch on.
         /// </summary>
         private GameObject NewMergeFixture(
-            bool mergingOn, int extraMemoryMegabytes = 0)
+            bool mergingOn,
+            int extraMemoryMegabytes = 0,
+            bool alphaSeparatorOn = false)
         {
             var root = new GameObject("AMUSE merge gate fixture");
             _created.Add(root);
@@ -80,9 +82,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var component =
                 root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
+            var serialized = new SerializedObject(component);
+            var alphaSwitch =
+                serialized.FindProperty("_alphaSeparatorEnabled");
+            Assert.That(alphaSwitch, Is.Not.Null,
+                "AmuseAvatarOptimizer._alphaSeparatorEnabled field pin");
+            alphaSwitch.boolValue = alphaSeparatorOn;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
             SetMergeFields(component, mergingOn, extraMemoryMegabytes);
             return root;
         }
+
 
         private static void SetMergeFields(
             Alrauna.Amuse.Runtime.AmuseAvatarOptimizer component,
@@ -250,7 +260,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
-        public void AWindowsBuildWithMergingOnReachesMergeAnalysis()
+        public void AMergeOnlyWindowsBuildReachesMergeAnalysis()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeFixture(mergingOn: true);
@@ -258,10 +268,28 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             DrivePasses(root, out _, out var state);
 
             Assert.That(state.SharedGatesPassed, Is.True,
-                "fixture precondition: the shared gates must pass");
+                "merging alone must pass the shared gates");
+            Assert.That(state.FootprintBefore, Is.Not.Null,
+                "the barrier must capture the footprint for merging");
+            Assert.That(state.ReachedRendererAnalysis, Is.False,
+                "a merge-only build must start no alpha work");
             Assert.That(state.MergeAvatarRefusal,
                 Is.EqualTo(MergeAvatarRefusal.None));
             Assert.That(state.ReachedMergeAnalysis, Is.True);
+        }
+
+        [Test]
+        public void ABuildWithEverySwitchOffDoesNotReachTheSharedGates()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeFixture(mergingOn: false);
+
+            var reports = DrivePasses(root, out _, out var state);
+
+            Assert.That(state.SharedGatesPassed, Is.False);
+            Assert.That(state.FootprintBefore, Is.Null);
+            Assert.That(state.ReachedMergeAnalysis, Is.False);
+            Assert.That(reports, Is.Empty);
         }
 
         [Test]
@@ -293,8 +321,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishPlugin.ActiveBuildTargetForTests =
                 () => BuildTarget.Android;
             using var assets = new OverrideTemporaryDirectoryScope(null);
+            // Alpha separation stays on so the shared gates pass and
+            // the merge switch alone keeps the merge pass out.
             var root = NewMergeFixture(
-                mergingOn: false, extraMemoryMegabytes: 501);
+                mergingOn: false,
+                extraMemoryMegabytes: 501,
+                alphaSeparatorOn: true);
 
             var reports = DrivePasses(root, out _, out var state);
 

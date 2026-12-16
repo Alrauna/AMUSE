@@ -189,6 +189,53 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void ComputePolicyFingerprintChangesWithEachMergeField()
+        {
+            var go = new GameObject("Avatar");
+            try
+            {
+                var component = go.AddComponent<AmuseAvatarOptimizer>();
+                var baseline = PlayModeBuildStore.ComputePolicyFingerprint(
+                    component, BuildTarget.StandaloneWindows64);
+
+                SetStoredBool(component, "_materialMergingEnabled", true);
+                Assert.That(
+                    PlayModeBuildStore.ComputePolicyFingerprint(
+                        component, BuildTarget.StandaloneWindows64),
+                    Is.Not.EqualTo(baseline),
+                    "the merge switch must change the fingerprint");
+                SetStoredBool(component, "_materialMergingEnabled", false);
+
+                SetStoredInt(component, "_extraMemoryMegabytes", 64);
+                Assert.That(
+                    PlayModeBuildStore.ComputePolicyFingerprint(
+                        component, BuildTarget.StandaloneWindows64),
+                    Is.Not.EqualTo(baseline),
+                    "Extra Memory must change the fingerprint");
+                SetStoredInt(component, "_extraMemoryMegabytes", 0);
+
+                SetStoredBool(component, "_allowAddedShaderWork", true);
+                Assert.That(
+                    PlayModeBuildStore.ComputePolicyFingerprint(
+                        component, BuildTarget.StandaloneWindows64),
+                    Is.Not.EqualTo(baseline),
+                    "Allow Added Shader Work must change the fingerprint");
+                SetStoredBool(component, "_allowAddedShaderWork", false);
+
+                SetStoredBool(component, "_allowDrawOrderChange", false);
+                Assert.That(
+                    PlayModeBuildStore.ComputePolicyFingerprint(
+                        component, BuildTarget.StandaloneWindows64),
+                    Is.Not.EqualTo(baseline),
+                    "Allow Draw Order Change must change the fingerprint");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void SaveAndTryLoadRoundtripsThroughSessionState()
         {
             var record = new PlayModeBuildRecord
