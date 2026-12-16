@@ -874,8 +874,6 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(new[] { ("_MatCapTex", MergeTextureRoute.ArrayLayer) }));
             var layer = AtlasBudget.TextureBytes(4, 4, GraphicsFormat.R8G8B8A8_SRGB, 1);
             Assert.That(group.TextureBytes, Is.EqualTo(2 * layer));
-            Assert.That(group.RouteSources,
-                Is.EqualTo(new[] { (51, layer), (52, layer) }));
         }
 
         /// <summary>
@@ -1030,6 +1028,81 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     submeshCount + " submeshes");
                 Assert.That(group.CloneBytes, Is.EqualTo(4 * 8));
             }
+        }
+
+        /// <summary>
+        /// --- Falsifier 25 (C9.1): a route texture that differs but that
+        /// the atlas evidence leaves off the page, for example a
+        /// companion whose switch is off or one read through another UV.
+        /// The main textures take the atlas route, so a planner that
+        /// treats every route property as placed would merge, and the
+        /// merged material would show ID 0's texture for every ID. Each
+        /// such texture must take the other rules: a fallback texture
+        /// refuses, and a texture lilToon cannot read from an array
+        /// refuses. A companion that only one use places is not placed
+        /// either. ---
+        /// </summary>
+        [Test]
+        public void ADifferingRouteTextureTheAtlasDoesNotPlaceTakesTheOtherRules()
+        {
+            var bump = new CapturedAtlasCompanion(
+                "_BumpMap", 61, GraphicsFormat.R8G8B8A8_UNorm, 64, 64, 7, default, 0);
+            var cases = new (string Property, string Fallback, bool OnePlaces, string Detail)[]
+            {
+                ("_BumpMap", "None", false, "does not place it on a page"),
+                ("_BumpMap", "None", true, "does not place it on a page"),
+                ("_EmissionMap", "Hidden", false, "cannot follow"),
+            };
+
+            foreach (var (property, fallback, onePlaces, detail) in cases)
+            {
+                var list = new UseList()
+                    .Add(0, 0, "red", fallback: fallback, vertices: new[] { 0, 1, 2 },
+                        textures: Textures(
+                            ("_MainTex", Binding(41)), (property, Binding(61, size: 64))))
+                    .Add(0, 1, "blue", fallback: fallback, vertices: new[] { 1, 2, 3 },
+                        textures: Textures(
+                            ("_MainTex", Binding(42)), (property, Binding(62, size: 64))));
+                var atlas = new[]
+                {
+                    onePlaces
+                        ? AtlasUseOf(list.Uses[0], 41, bump)
+                        : AtlasUseOf(list.Uses[0], 41),
+                    AtlasUseOf(list.Uses[1], 42),
+                };
+
+                var plan = MergeGroupPlanner.Plan(list.Uses, atlas, NoD4rk, Strict);
+
+                Assert.That(plan.Groups, Is.Empty, property + " " + fallback);
+                Assert.That(
+                    RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.TextureNotMergeable));
+                Assert.That(DetailOf(plan, 0),
+                    Does.Contain("'" + property + "'").And.Contain(detail));
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 26 (I9.1): a property block that sets a texture
+        /// the merge moves to an array. The block's 2D texture would land
+        /// on the array property, so the render would change. ---
+        /// </summary>
+        [Test]
+        public void ABlockThatSetsAnArrayTextureRefusesWithPropertyBlockOnDifferingProperty()
+        {
+            var block = new[] { "_MatCapTex" };
+            var list = new UseList()
+                .Add(0, 0, "gold", blockNames: block,
+                    textures: Textures(("_MatCapTex", Binding(51))))
+                .Add(0, 1, "silver", blockNames: block,
+                    textures: Textures(("_MatCapTex", Binding(52))));
+
+            var plan = Plan(list, Strict);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0),
+                Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'_MatCapTex'"));
         }
 
         /// <summary>
@@ -1338,7 +1411,10 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         /// <paramref name="sourceId"/> the atlas capture admitted, with
         /// UV0 inside the unit square.
         /// </summary>
-        private static CapturedAtlasUse AtlasUseOf(CapturedMergeUse use, int sourceId)
+        private static CapturedAtlasUse AtlasUseOf(
+            CapturedMergeUse use,
+            int sourceId,
+            params CapturedAtlasCompanion[] companions)
         {
             return new CapturedAtlasUse(
                 use.RendererIndex,
@@ -1359,7 +1435,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 new AtlasUvRect(0d, 0d, 1d, 1d),
                 "atlas key " + use.LiveValueKey,
                 new string[0],
-                use.CaptureOrder);
+                use.CaptureOrder,
+                companions);
         }
     }
 }

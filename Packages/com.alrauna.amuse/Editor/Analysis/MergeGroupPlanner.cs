@@ -246,9 +246,6 @@ namespace Alrauna.Amuse.Editor.Analysis
             internal List<(string Property, MergeTextureRoute Route)> Routes { get; } =
                 new List<(string Property, MergeTextureRoute Route)>();
 
-            internal List<(int TextureInstanceId, long Bytes)> RouteSources { get; } =
-                new List<(int TextureInstanceId, long Bytes)>();
-
             /// <summary>The bytes of the pages and arrays.</summary>
             internal long TextureBytes { get; set; }
 
@@ -854,6 +851,27 @@ namespace Alrauna.Amuse.Editor.Analysis
                 }
             }
 
+            // A block that sets a routed texture would bind its own 2D
+            // texture where the merged material holds a page or an
+            // array, so every ID would render the block's texture in a
+            // way the shader no longer reads it.
+            foreach (var (property, _) in verdict.Routes)
+            {
+                foreach (var index in members)
+                {
+                    if (Contains(uses[index].PropertyBlockNames, property))
+                    {
+                        return Stage2Verdict.Refused(
+                            MergeUseRefusal.PropertyBlockOnDifferingProperty,
+                            "A property block sets the texture '" + property +
+                            "', which the merge moves to " +
+                            (verdict.ArrayTextures.Contains(property)
+                                ? "a texture array."
+                                : "an atlas page."));
+                    }
+                }
+            }
+
             if (differing.Count == 0)
             {
                 return verdict;
@@ -920,7 +938,7 @@ namespace Alrauna.Amuse.Editor.Analysis
 
         /// <summary>
         /// Gives every texture that differs between the members a route,
-        /// in property order, and fills the routes, the sources and the
+        /// in property order, and fills the routes and the
         /// bytes of <paramref name="verdict"/>. Returns false with the
         /// refusal in <paramref name="verdict"/> when a texture has no
         /// route. Spec section 6.6.
@@ -958,11 +976,14 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
 
             var unadmitted = AtlasRefusalOf(context, members);
+            var placed = unadmitted == null
+                ? PlacedProperties(context, members)
+                : new HashSet<string>(StringComparer.Ordinal);
             var fallbackHidden = IsHiddenFallback(first);
             var atlas = false;
             foreach (var property in differing)
             {
-                if (AtlasRouteProperties.Contains(property) && unadmitted == null)
+                if (placed.Contains(property))
                 {
                     atlas = true;
                     continue;
@@ -975,9 +996,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                         "The VRChat fallback shader reads the texture '" +
                         property + "', which differs between the slots. It" +
                         " may only move to an atlas page, and " +
-                        (AtlasRouteProperties.Contains(property)
-                            ? unadmitted
-                            : "'" + property + "' is not on the atlas route."));
+                        (!AtlasRouteProperties.Contains(property)
+                            ? "'" + property + "' is not on the atlas route."
+                            : unadmitted ??
+                              "the atlas capture does not place it on a" +
+                              " page for every slot."));
                 }
 
                 var arrayRefusal = ArrayRefusal(context, members, property, out var refused);
@@ -1000,7 +1023,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 foreach (var property in tilingDiffers)
                 {
-                    if (AtlasRouteProperties.Contains(property))
+                    if (placed.Contains(property))
                     {
                         return Refuse(
                             verdict,
@@ -1010,7 +1033,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                     }
                 }
 
-                var atlasRefusal = PlanAtlas(context, members, verdict);
+                var atlasRefusal = PlanAtlas(context, members, placed, verdict);
                 if (atlasRefusal != null)
                 {
                     return Refuse(verdict, atlasRefusal);
@@ -1019,7 +1042,7 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             foreach (var property in tilingDiffers)
             {
-                if (!atlas || !AtlasRouteProperties.Contains(property))
+                if (!atlas || !placed.Contains(property))
                 {
                     verdict.TilingDiffers.Add(property);
                 }
@@ -1137,8 +1160,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
 
         /// <summary>
-        /// The routes, sources and bytes of every array: one layer per
-        /// ID, so the array holds the ID count of layers.
+        /// The routes and bytes of every array: one layer per ID, so the
+        /// array holds the ID count of layers.
         /// </summary>
         private static void AddArrayFacts(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1148,28 +1171,64 @@ namespace Alrauna.Amuse.Editor.Analysis
             foreach (var property in verdict.ArrayTextures)
             {
                 verdict.Routes.Add((property, MergeTextureRoute.ArrayLayer));
-                var seen = new HashSet<int>();
                 foreach (var index in members)
                 {
                     var binding = BindingOf(uses[index], property);
-                    var bytes = AtlasBudget.TextureBytes(
+                    verdict.TextureBytes += AtlasBudget.TextureBytes(
                         binding.Width, binding.Height, binding.Format, binding.MipCount);
-                    verdict.TextureBytes += bytes;
-                    if (seen.Add(binding.TextureInstanceId))
-                    {
-                        verdict.RouteSources.Add((binding.TextureInstanceId, bytes));
-                    }
                 }
             }
         }
 
         /// <summary>
+        /// The texture properties an atlas plan of the members would put
+        /// on pages: the member texture, plus each alias and companion
+        /// that the atlas evidence of every member places. The atlas
+        /// capture admits a use while it leaves some route textures off
+        /// the page, for example a companion its switch turns off or one
+        /// read through another UV. Such a texture is not placed, so a
+        /// difference in it must take another route or refuse.
+        /// </summary>
+        private static HashSet<string> PlacedProperties(
+            Context context, List<int> members)
+        {
+            HashSet<string> placed = null;
+            foreach (var index in members)
+            {
+                var atlasUse = context.AtlasUses[index];
+                var own = new HashSet<string>(
+                    atlasUse.PageAliasProperties, StringComparer.Ordinal);
+                foreach (var companion in atlasUse.Companions)
+                {
+                    own.Add(companion.Property);
+                }
+
+                if (placed == null)
+                {
+                    placed = own;
+                }
+                else
+                {
+                    placed.IntersectWith(own);
+                }
+            }
+
+            placed = placed ?? new HashSet<string>(StringComparer.Ordinal);
+            placed.Add(AtlasRouteTable.LilToonReviewedMainColor.MemberProperty);
+            return placed;
+        }
+
+        /// <summary>
         /// Places the route textures of the members on one atlas page
-        /// with the atlas placement planner. Null when one page holds
+        /// with the atlas placement planner, and routes each property of
+        /// <paramref name="placed"/> to it. Null when one page holds
         /// them, or the sentence that names why not.
         /// </summary>
         private static string PlanAtlas(
-            Context context, List<int> members, Stage2Verdict verdict)
+            Context context,
+            List<int> members,
+            HashSet<string> placed,
+            Stage2Verdict verdict)
         {
             var uses = context.Uses;
             var ordered = new List<int>(members);
@@ -1247,46 +1306,9 @@ namespace Alrauna.Amuse.Editor.Analysis
             verdict.AtlasUses.AddRange(atlasUses);
             verdict.PlacementOfMember = placementOf;
             verdict.TextureBytes += AtlasBudget.GroupRetainedBytes(plan);
-            verdict.Routes.Add((
-                AtlasRouteTable.LilToonReviewedMainColor.MemberProperty,
-                MergeTextureRoute.AtlasPage));
-            foreach (var alias in atlasUses[0].PageAliasProperties)
+            foreach (var property in placed)
             {
-                verdict.Routes.Add((alias, MergeTextureRoute.AtlasPage));
-            }
-
-            foreach (var companion in atlasUses[0].Companions)
-            {
-                verdict.Routes.Add((companion.Property, MergeTextureRoute.AtlasPage));
-            }
-
-            var seen = new HashSet<int>();
-            foreach (var atlasUse in atlasUses)
-            {
-                if (seen.Add(atlasUse.SourceTextureInstanceId))
-                {
-                    verdict.RouteSources.Add((
-                        atlasUse.SourceTextureInstanceId,
-                        AtlasBudget.TextureBytes(
-                            atlasUse.SourceWidth,
-                            atlasUse.SourceHeight,
-                            atlasUse.SourceFormat,
-                            atlasUse.SourceMipCount)));
-                }
-
-                foreach (var companion in atlasUse.Companions)
-                {
-                    if (seen.Add(companion.SourceTextureInstanceId))
-                    {
-                        verdict.RouteSources.Add((
-                            companion.SourceTextureInstanceId,
-                            AtlasBudget.TextureBytes(
-                                companion.SourceWidth,
-                                companion.SourceHeight,
-                                companion.SourceFormat,
-                                companion.SourceMipCount)));
-                    }
-                }
+                verdict.Routes.Add((property, MergeTextureRoute.AtlasPage));
             }
 
             return null;
@@ -2026,9 +2048,6 @@ namespace Alrauna.Amuse.Editor.Analysis
                     : verdict.Routes,
                 verdict?.Atlas,
                 verdict == null ? new List<CapturedAtlasUse>() : verdict.AtlasUses,
-                verdict == null
-                    ? new List<(int TextureInstanceId, long Bytes)>()
-                    : verdict.RouteSources,
                 verdict?.TextureBytes ?? 0,
                 candidate.OwnBytes,
                 candidate.CloneBytes,

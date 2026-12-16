@@ -25,7 +25,6 @@ namespace Alrauna.Amuse.Editor.Analysis
                 textureRoutes,
             AtlasGroupPlan atlasPlan,
             IEnumerable<CapturedAtlasUse> atlasUses,
-            IEnumerable<(int TextureInstanceId, long Bytes)> routeSources,
             long textureBytes,
             long ownBytes,
             long cloneBytes,
@@ -65,12 +64,6 @@ namespace Alrauna.Amuse.Editor.Analysis
                     nameof(atlasUses));
             }
 
-            RouteSources =
-                new ReadOnlyCollection<(int TextureInstanceId, long Bytes)>(
-                    new List<(int TextureInstanceId, long Bytes)>(
-                        routeSources ??
-                            throw new ArgumentNullException(
-                                nameof(routeSources))));
             if (textureBytes < 0 || ownBytes < textureBytes || cloneBytes < 0)
             {
                 throw new ArgumentOutOfRangeException(
@@ -130,19 +123,10 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal IReadOnlyList<CapturedAtlasUse> AtlasUses { get; }
 
         /// <summary>
-        /// The distinct source textures that pages and arrays replace,
-        /// with the bytes of each, in first use order. A source that no
-        /// longer has any user after the merge is subtracted from the
-        /// bytes the group adds (spec section 6.6).
-        /// </summary>
-        internal IReadOnlyList<(int TextureInstanceId, long Bytes)>
-            RouteSources { get; }
-
-        /// <summary>
-        /// The bytes of the pages and arrays of the group, less the
-        /// sources that no longer have any user once the analysis
-        /// subtracted them, never below 0. <see cref="OwnBytes"/> holds
-        /// them.
+        /// The bytes of the pages and arrays of the group.
+        /// <see cref="OwnBytes"/> holds them. Their sources count as
+        /// retained, as in the atlas budget, because proof that a source
+        /// has no other reference is not available.
         /// </summary>
         internal long TextureBytes { get; }
 
@@ -181,10 +165,9 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal long AddedBytes => OwnBytes + (ChargesClone ? CloneBytes : 0);
 
         /// <summary>
-        /// The same group with other texture bytes and another holder of
-        /// the clone cost. The vertex bytes stay.
+        /// The same group with another holder of the clone cost.
         /// </summary>
-        internal MergeGroupPlan WithBytes(long textureBytes, bool chargesClone)
+        internal MergeGroupPlan WithChargedClone(bool chargesClone)
         {
             return new MergeGroupPlan(
                 Mode,
@@ -196,9 +179,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 TextureRoutes,
                 AtlasPlan,
                 AtlasUses,
-                RouteSources,
-                textureBytes,
-                OwnBytes - TextureBytes + textureBytes,
+                TextureBytes,
+                OwnBytes,
                 CloneBytes,
                 chargesClone,
                 MeshInstanceId,

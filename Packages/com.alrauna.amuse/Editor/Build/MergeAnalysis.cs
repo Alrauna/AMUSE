@@ -23,8 +23,6 @@ namespace Alrauna.Amuse.Editor.Build
     /// </summary>
     internal static class MergeAnalysis
     {
-        private const string TexEnvsPath = "m_SavedProperties.m_TexEnvs";
-
         internal static MergeAnalysisResult Analyze(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
@@ -70,9 +68,7 @@ namespace Alrauna.Amuse.Editor.Build
                 uses,
                 MergeGroupPlanner.Plan(
                     uses, atlasUses, new List<D4rkPredictedGroup>(), settings));
-            plan = AdmitAgainstExtraMemory(
-                avatarRoot, graph, uses, admittedOutcomes, plan,
-                settings.ExtraMemoryBytes);
+            plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes);
             foreach (var refusal in plan.Refusals)
             {
                 var outcome = admittedOutcomes[refusal.UseIndex];
@@ -128,22 +124,20 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// Subtracts from each group the sources that lose every user,
-        /// then admits the groups against Extra Memory with
+        /// Admits the groups against Extra Memory with
         /// <see cref="MergeBudget"/>. A refused group's uses refuse with
         /// <see cref="MergeUseRefusal.ExtraMemoryBudget"/>. Renderers
         /// that share a mesh share its clone, so a group on another
         /// renderer that merges the same submeshes of the same mesh
         /// refuses with its partner, and the budget runs again on the
         /// groups left, until no group changes. Each kept group then
-        /// holds the bytes the budget charged it. Spec sections 6.6 and
-        /// 6.10.
+        /// holds the bytes the budget charged it. The sources of pages
+        /// and arrays are never subtracted: as in the atlas budget, they
+        /// count as retained, because proof that a source has no other
+        /// reference is not available. Spec sections 6.6 and 6.10.
         /// </summary>
         private static MergePlan AdmitAgainstExtraMemory(
-            GameObject avatarRoot,
-            CommittedControllerGraphResult graph,
             IReadOnlyList<CapturedMergeUse> uses,
-            IReadOnlyList<MergeUseOutcome> admittedOutcomes,
             MergePlan plan,
             long limitBytes)
         {
@@ -152,14 +146,7 @@ namespace Alrauna.Amuse.Editor.Build
                 return plan;
             }
 
-            var users = TextureUsersOf(avatarRoot, graph);
-            var groups = new List<MergeGroupPlan>(plan.Groups.Count);
-            foreach (var group in plan.Groups)
-            {
-                groups.Add(group.WithBytes(
-                    CreditedTextureBytes(group, admittedOutcomes, users),
-                    group.ChargesClone));
-            }
+            var groups = new List<MergeGroupPlan>(plan.Groups);
 
             var refusedDetail = new Dictionary<int, string>();
             List<int> alive;
@@ -209,8 +196,7 @@ namespace Alrauna.Amuse.Editor.Build
             for (var position = 0; position < alive.Count; position++)
             {
                 var group = groups[alive[position]];
-                kept.Add(group.WithBytes(
-                    group.TextureBytes, verdicts[position].PaidClone));
+                kept.Add(group.WithChargedClone(verdicts[position].PaidClone));
             }
 
             var refusals =
@@ -277,156 +263,6 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return changed;
-        }
-
-        /// <summary>
-        /// The page and array bytes of the group less the sources that
-        /// no longer have any user once it merges, never below 0. A
-        /// source keeps a user when any material slot outside the group
-        /// references it, when a member slot references it on a texture
-        /// the group keeps, or when an animation curve references a
-        /// material that holds it.
-        /// </summary>
-        private static long CreditedTextureBytes(
-            MergeGroupPlan group,
-            IReadOnlyList<MergeUseOutcome> admittedOutcomes,
-            Dictionary<int, List<(Renderer Renderer, int Slot, string Property)>> users)
-        {
-            if (group.RouteSources.Count == 0)
-            {
-                return group.TextureBytes;
-            }
-
-            var members = new HashSet<(Renderer, int)>();
-            foreach (var index in group.UseIndices)
-            {
-                var outcome = admittedOutcomes[index];
-                members.Add((outcome.Renderer, outcome.SlotIndex));
-            }
-
-            var routed = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var route in group.TextureRoutes)
-            {
-                routed.Add(route.Property);
-            }
-
-            var credit = 0L;
-            foreach (var (textureInstanceId, bytes) in group.RouteSources)
-            {
-                if (!users.TryGetValue(textureInstanceId, out var list))
-                {
-                    continue;
-                }
-
-                var freed = true;
-                foreach (var user in list)
-                {
-                    freed &= user.Renderer != null &&
-                             members.Contains((user.Renderer, user.Slot)) &&
-                             routed.Contains(user.Property);
-                }
-
-                if (freed)
-                {
-                    credit += bytes;
-                }
-            }
-
-            return Math.Max(0, group.TextureBytes - credit);
-        }
-
-        /// <summary>
-        /// Every texture reference of the avatar: each saved texture of
-        /// each material slot of each renderer, by slot and property,
-        /// and each saved texture of a material an animation curve
-        /// references, with no renderer.
-        /// </summary>
-        private static Dictionary<int, List<(Renderer Renderer, int Slot, string Property)>>
-            TextureUsersOf(GameObject avatarRoot, CommittedControllerGraphResult graph)
-        {
-            var users = new Dictionary<int, List<(Renderer Renderer, int Slot, string Property)>>();
-            var texturesOf = new Dictionary<Material, List<(int Texture, string Property)>>();
-            foreach (var renderer in avatarRoot.GetComponentsInChildren<Renderer>(true))
-            {
-                var slots = renderer.sharedMaterials;
-                for (var slot = 0; slot < slots.Length; slot++)
-                {
-                    AddUsers(users, texturesOf, slots[slot], renderer, slot);
-                }
-            }
-
-            foreach (var referenced in ReplacedObjectCleanup.CurveReferencedObjects(graph))
-            {
-                AddUsers(users, texturesOf, referenced as Material, null, -1);
-            }
-
-            return users;
-        }
-
-        private static void AddUsers(
-            Dictionary<int, List<(Renderer Renderer, int Slot, string Property)>> users,
-            Dictionary<Material, List<(int Texture, string Property)>> texturesOf,
-            Material material,
-            Renderer renderer,
-            int slot)
-        {
-            if (material == null)
-            {
-                return;
-            }
-
-            if (!texturesOf.TryGetValue(material, out var textures))
-            {
-                textures = SavedTexturesOf(material);
-                texturesOf.Add(material, textures);
-            }
-
-            foreach (var (texture, property) in textures)
-            {
-                if (!users.TryGetValue(texture, out var list))
-                {
-                    list = new List<(Renderer Renderer, int Slot, string Property)>();
-                    users.Add(texture, list);
-                }
-
-                list.Add((renderer, slot, property));
-            }
-        }
-
-        /// <summary>
-        /// Every saved texture of the material with its property name,
-        /// including saved entries the shader does not declare, because
-        /// the build keeps every texture a material references.
-        /// </summary>
-        private static List<(int Texture, string Property)> SavedTexturesOf(
-            Material material)
-        {
-            var textures = new List<(int Texture, string Property)>();
-            using (var serialized = new SerializedObject(material))
-            {
-                var texEnvs = serialized.FindProperty(TexEnvsPath);
-                if (texEnvs == null)
-                {
-                    return textures;
-                }
-
-                for (var index = 0; index < texEnvs.arraySize; index++)
-                {
-                    var element = texEnvs.GetArrayElementAtIndex(index);
-                    var texture = element
-                        .FindPropertyRelative("second")
-                        .FindPropertyRelative("m_Texture")
-                        .objectReferenceValue;
-                    if (texture != null)
-                    {
-                        textures.Add((
-                            texture.GetInstanceID(),
-                            element.FindPropertyRelative("first").stringValue));
-                    }
-                }
-            }
-
-            return textures;
         }
 
         /// <summary>

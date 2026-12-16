@@ -1581,6 +1581,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(group.TextureRoutes,
                     Is.EqualTo(new[] { ("_MatCapTex", MergeTextureRoute.ArrayLayer) }));
 
+                // --- Falsifier 13 (I9.2, R12): a budget that subtracts
+                // the sources it thinks the merge frees. Both matcaps are
+                // used by these two slots only, and the array still
+                // counts in full, because nothing proves that no other
+                // object references them. ---
+                var arrayBytes = 2 * AtlasBudget.TextureBytes(
+                    redMatcap.width, redMatcap.height,
+                    redMatcap.graphicsFormat, redMatcap.mipmapCount);
+                Assert.That(group.AddedBytes, Is.GreaterThanOrEqualTo(arrayBytes));
+                Assert.That(state.MergeAddedBytes, Is.EqualTo(group.AddedBytes));
+
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
@@ -1899,6 +1910,82 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.EqualTo(digests));
                 Assert.That(sourceMesh.blendShapeCount, Is.EqualTo(2));
                 Assert.That(sourceMesh.boneWeights.Length, Is.EqualTo(4));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 14 (C9.1): an emission map the atlas leaves off
+        /// the page rides along. The atlas capture admits both slots
+        /// while their emission maps read UV1, so only the main textures
+        /// go on the page. The emission maps differ, and the VRChat
+        /// fallback reads them, so they may not become an array. A merge
+        /// would show the first slot's emission on both halves. Both
+        /// slots refuse with TextureNotMergeable. ---
+        /// </summary>
+        [Test]
+        public void ADifferentEmissionMapReadThroughAnotherUvKeepsTheSlotsApart()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge emission uv", extraMemoryMegabytes: 4);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var redTexture = ImportTexture(
+                    "merge emission red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var greenTexture = ImportTexture(
+                    "merge emission green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
+                var redGlow = ImportTexture(
+                    "merge emission red glow", new Color32(90, 0, 0, 255), new Color32(0, 0, 90, 255));
+                var greenGlow = ImportTexture(
+                    "merge emission green glow", new Color32(0, 90, 0, 255), new Color32(90, 90, 0, 255));
+                var red = NewPatternLilToon("merge emission red", redTexture);
+                var green = NewPatternLilToon("merge emission green", greenTexture);
+                foreach (var (material, glow) in new[] { (red, redGlow), (green, greenGlow) })
+                {
+                    material.SetFloat("_UseEmission", 1f);
+                    material.SetTexture("_EmissionMap", glow);
+                    material.SetFloat("_EmissionMap_UVMode", 1f);
+                }
+
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(redTexture), TextureDigest(greenTexture),
+                    TextureDigest(redGlow), TextureDigest(greenGlow),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.TextureNotMergeable,
+                        MergeUseRefusal.TextureNotMergeable,
+                    }));
+                Assert.That(state.MergeUseRefusals[0].Detail,
+                    Does.Contain("'_EmissionMap'").And.Contain("does not place it on a page"),
+                    "the atlas capture admitted both slots, and the emission maps stay off the page");
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(redTexture), TextureDigest(greenTexture),
+                        TextureDigest(redGlow), TextureDigest(greenGlow),
+                    },
+                    Is.EqualTo(digests));
             }
             finally
             {

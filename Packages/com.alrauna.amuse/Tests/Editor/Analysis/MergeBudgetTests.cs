@@ -40,7 +40,6 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Array.Empty<(string, MergeTextureRoute)>(),
                 null,
                 Array.Empty<CapturedAtlasUse>(),
-                Array.Empty<(int, long)>(),
                 0,
                 ownBytes,
                 cloneBytes,
