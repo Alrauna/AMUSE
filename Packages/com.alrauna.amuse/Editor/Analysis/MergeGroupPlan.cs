@@ -59,6 +59,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>
         /// The material ID of each use. Every use of a canonical group
         /// has ID 0, because the group draws one unchanged material.
+        /// Each use of a generated group has its own ID, its position
+        /// in <see cref="UseIndices"/>.
         /// </summary>
         internal IReadOnlyDictionary<int, int> IdOfUse { get; }
 
@@ -66,14 +68,18 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal MergeTableLayout Layout { get; }
 
         /// <summary>
-        /// How each texture property reaches every ID. It is empty in
-        /// a canonical group, because every texture stays bound as it
-        /// was.
+        /// How each texture property reaches every ID, for every texture
+        /// that does not stay bound as it was. It is empty in a
+        /// canonical group, and in a generated group whose textures
+        /// are equal across its IDs.
         /// </summary>
         internal IReadOnlyList<(string Property, MergeTextureRoute Route)>
             TextureRoutes { get; }
 
-        /// <summary>The bytes the group adds against the Extra Memory budget.</summary>
+        /// <summary>
+        /// The bytes the group adds against the Extra Memory budget:
+        /// the vertex buffer growth of its clone.
+        /// </summary>
         internal long AddedBytes { get; }
     }
 }

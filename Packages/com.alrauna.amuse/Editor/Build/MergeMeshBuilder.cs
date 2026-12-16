@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -35,6 +36,21 @@ namespace Alrauna.Amuse.Editor.Build
         /// because the capture refuses every other slot. With
         /// <paramref name="idOfSubmesh"/> null the clone keeps UV0 as
         /// it was and writes no material ID.
+        /// <para>
+        /// Otherwise <paramref name="idOfSubmesh"/> holds one entry per
+        /// source submesh: the material ID its triangles draw with, or
+        /// -1 when the submesh draws with a material that reads no ID.
+        /// UV0 becomes four floats, and every vertex gets
+        /// <c>uv0.zw = (id, 0)</c>. A vertex that submeshes with k
+        /// different IDs share is split into k vertices: the original
+        /// keeps the ID of the first such submesh, and one copy per
+        /// other ID is appended in the order the submeshes reach it,
+        /// with every attribute, bone weight and blend shape delta of
+        /// the original. A vertex
+        /// that only -1 submeshes draw gets ID 0. The source must have
+        /// a two-component UV0, because a wider one may hold data
+        /// (spec section 6.8).
+        /// </para>
         /// </summary>
         internal static Mesh Build(
             Mesh source,
@@ -53,8 +69,23 @@ namespace Alrauna.Amuse.Editor.Build
 
             if (idOfSubmesh != null)
             {
-                throw new NotSupportedException(
-                    "The merge mesh builder writes no material ID yet.");
+                if (idOfSubmesh.Count != source.subMeshCount)
+                {
+                    throw new ArgumentException(
+                        "The IDs name " + idOfSubmesh.Count + " submeshes," +
+                        " and the source mesh has " + source.subMeshCount + ".",
+                        nameof(idOfSubmesh));
+                }
+
+                if (!source.HasVertexAttribute(VertexAttribute.TexCoord0) ||
+                    source.GetVertexAttributeDimension(
+                        VertexAttribute.TexCoord0) != 2)
+                {
+                    throw new ArgumentException(
+                        "A material ID needs a source mesh whose UV0 has" +
+                        " two components.",
+                        nameof(source));
+                }
             }
 
             var sourceCount = source.subMeshCount;
@@ -91,6 +122,11 @@ namespace Alrauna.Amuse.Editor.Build
                                 nameof(submeshGroups));
                         }
                     }
+                }
+
+                if (idOfSubmesh != null)
+                {
+                    WriteIds(source, clone, sourceIndices, sourceTopology, idOfSubmesh);
                 }
 
                 clone.subMeshCount = ordered.Count;
@@ -145,6 +181,260 @@ namespace Alrauna.Amuse.Editor.Build
                 UnityEngine.Object.DestroyImmediate(clone);
                 throw;
             }
+        }
+
+        /// <summary>
+        /// Writes the ID of each vertex into UV0.zw of the clone and
+        /// splits every vertex that submeshes with different IDs share.
+        /// The index arrays of <paramref name="sourceIndices"/> change in
+        /// place to name the copies.
+        /// </summary>
+        private static void WriteIds(
+            Mesh source,
+            Mesh clone,
+            int[][] sourceIndices,
+            MeshTopology[] sourceTopology,
+            IReadOnlyList<int> idOfSubmesh)
+        {
+            var vertexCount = clone.vertexCount;
+            var idOfVertex = new int[vertexCount];
+            for (var vertex = 0; vertex < vertexCount; vertex++)
+            {
+                idOfVertex[vertex] = -1;
+            }
+
+            var copyOf = new Dictionary<(int Vertex, int Id), int>();
+            var copies = new List<(int Vertex, int Id)>();
+            for (var submesh = 0; submesh < sourceIndices.Length; submesh++)
+            {
+                var id = idOfSubmesh[submesh];
+                if (id < 0)
+                {
+                    continue;
+                }
+
+                if (sourceTopology[submesh] != MeshTopology.Triangles)
+                {
+                    throw new ArgumentException(
+                        "Submesh " + submesh + " has an ID but does not" +
+                        " draw triangles.",
+                        nameof(idOfSubmesh));
+                }
+
+                var indices = sourceIndices[submesh];
+                for (var position = 0; position < indices.Length; position++)
+                {
+                    var vertex = indices[position];
+                    if (idOfVertex[vertex] < 0)
+                    {
+                        idOfVertex[vertex] = id;
+                        continue;
+                    }
+
+                    if (idOfVertex[vertex] == id)
+                    {
+                        continue;
+                    }
+
+                    if (!copyOf.TryGetValue((vertex, id), out var copy))
+                    {
+                        copy = vertexCount + copies.Count;
+                        copyOf.Add((vertex, id), copy);
+                        copies.Add((vertex, id));
+                    }
+
+                    indices[position] = copy;
+                }
+            }
+
+            if (copies.Count > 0)
+            {
+                AppendCopies(source, clone, copies);
+            }
+
+            var uvs = new List<Vector4>(vertexCount + copies.Count);
+            clone.GetUVs(0, uvs);
+            for (var vertex = 0; vertex < vertexCount; vertex++)
+            {
+                var uv = uvs[vertex];
+                uvs[vertex] = new Vector4(
+                    uv.x, uv.y, Math.Max(idOfVertex[vertex], 0), 0f);
+            }
+
+            for (var copy = 0; copy < copies.Count; copy++)
+            {
+                var uv = uvs[vertexCount + copy];
+                uvs[vertexCount + copy] =
+                    new Vector4(uv.x, uv.y, copies[copy].Id, 0f);
+            }
+
+            clone.SetUVs(0, uvs);
+        }
+
+        /// <summary>
+        /// Appends one copy of each listed source vertex to the clone:
+        /// byte for byte in every vertex stream, with its bone weights
+        /// and its delta in every blend shape frame. The vertex layout
+        /// stays as it was. The index buffers name only original
+        /// vertices at this point, so they stay valid.
+        /// </summary>
+        private static void AppendCopies(
+            Mesh source,
+            Mesh clone,
+            List<(int Vertex, int Id)> copies)
+        {
+            var vertexCount = source.vertexCount;
+            var total = vertexCount + copies.Count;
+            var streams = new byte[source.vertexBufferCount][];
+            using (var meshData = Mesh.AcquireReadOnlyMeshData(source))
+            {
+                for (var stream = 0; stream < streams.Length; stream++)
+                {
+                    var stride = source.GetVertexBufferStride(stream);
+                    if (stride == 0)
+                    {
+                        continue;
+                    }
+
+                    var bytes = new byte[total * stride];
+                    NativeArray<byte>.Copy(
+                        meshData[0].GetVertexData<byte>(stream),
+                        0, bytes, 0, vertexCount * stride);
+                    for (var copy = 0; copy < copies.Count; copy++)
+                    {
+                        Buffer.BlockCopy(
+                            bytes, copies[copy].Vertex * stride,
+                            bytes, (vertexCount + copy) * stride,
+                            stride);
+                    }
+
+                    streams[stream] = bytes;
+                }
+            }
+
+            var bonesPerVertex = source.GetBonesPerVertex().ToArray();
+            var weights = source.GetAllBoneWeights().ToArray();
+            var shapes = BlendShapesOf(source, copies);
+
+            clone.ClearBlendShapes();
+            const MeshUpdateFlags flags =
+                MeshUpdateFlags.DontRecalculateBounds |
+                MeshUpdateFlags.DontValidateIndices;
+            clone.SetVertexBufferParams(total, source.GetVertexAttributes());
+            for (var stream = 0; stream < streams.Length; stream++)
+            {
+                if (streams[stream] != null)
+                {
+                    clone.SetVertexBufferData(
+                        streams[stream], 0, 0, streams[stream].Length, stream, flags);
+                }
+            }
+
+            if (bonesPerVertex.Length > 0)
+            {
+                SetBoneWeights(clone, bonesPerVertex, weights, copies);
+            }
+
+            foreach (var (name, frames) in shapes)
+            {
+                foreach (var (weight, positions, normals, tangents) in frames)
+                {
+                    clone.AddBlendShapeFrame(name, weight, positions, normals, tangents);
+                }
+            }
+        }
+
+        private static void SetBoneWeights(
+            Mesh clone,
+            byte[] bonesPerVertex,
+            BoneWeight1[] weights,
+            List<(int Vertex, int Id)> copies)
+        {
+            var vertexCount = bonesPerVertex.Length;
+            var start = new int[vertexCount];
+            for (var vertex = 1; vertex < vertexCount; vertex++)
+            {
+                start[vertex] = start[vertex - 1] + bonesPerVertex[vertex - 1];
+            }
+
+            var extraWeights = 0;
+            foreach (var copy in copies)
+            {
+                extraWeights += bonesPerVertex[copy.Vertex];
+            }
+
+            var newBones = new byte[vertexCount + copies.Count];
+            var newWeights = new BoneWeight1[weights.Length + extraWeights];
+            Array.Copy(bonesPerVertex, newBones, vertexCount);
+            Array.Copy(weights, newWeights, weights.Length);
+            var next = weights.Length;
+            for (var copy = 0; copy < copies.Count; copy++)
+            {
+                var vertex = copies[copy].Vertex;
+                newBones[vertexCount + copy] = bonesPerVertex[vertex];
+                for (var bone = 0; bone < bonesPerVertex[vertex]; bone++)
+                {
+                    newWeights[next++] = weights[start[vertex] + bone];
+                }
+            }
+
+            using (var bones = new NativeArray<byte>(newBones, Allocator.Temp))
+            using (var boneWeights = new NativeArray<BoneWeight1>(
+                newWeights, Allocator.Temp))
+            {
+                clone.SetBoneWeights(bones, boneWeights);
+            }
+        }
+
+        /// <summary>
+        /// Every blend shape of the source with its frames, each delta
+        /// array grown by the deltas of the copied vertices.
+        /// </summary>
+        private static List<(string Name,
+                List<(float Weight, Vector3[] Positions, Vector3[] Normals, Vector3[] Tangents)> Frames)>
+            BlendShapesOf(Mesh source, List<(int Vertex, int Id)> copies)
+        {
+            var vertexCount = source.vertexCount;
+            var total = vertexCount + copies.Count;
+            var shapes =
+                new List<(string,
+                    List<(float, Vector3[], Vector3[], Vector3[])>)>();
+            for (var shape = 0; shape < source.blendShapeCount; shape++)
+            {
+                var frames = new List<(float, Vector3[], Vector3[], Vector3[])>();
+                for (var frame = 0;
+                    frame < source.GetBlendShapeFrameCount(shape);
+                    frame++)
+                {
+                    var positions = new Vector3[vertexCount];
+                    var normals = new Vector3[vertexCount];
+                    var tangents = new Vector3[vertexCount];
+                    source.GetBlendShapeFrameVertices(
+                        shape, frame, positions, normals, tangents);
+                    frames.Add((
+                        source.GetBlendShapeFrameWeight(shape, frame),
+                        Grown(positions, total, copies),
+                        Grown(normals, total, copies),
+                        Grown(tangents, total, copies)));
+                }
+
+                shapes.Add((source.GetBlendShapeName(shape), frames));
+            }
+
+            return shapes;
+        }
+
+        private static Vector3[] Grown(
+            Vector3[] deltas, int total, List<(int Vertex, int Id)> copies)
+        {
+            var grown = new Vector3[total];
+            Array.Copy(deltas, grown, deltas.Length);
+            for (var copy = 0; copy < copies.Count; copy++)
+            {
+                grown[deltas.Length + copy] = deltas[copies[copy].Vertex];
+            }
+
+            return grown;
         }
 
         /// <summary>

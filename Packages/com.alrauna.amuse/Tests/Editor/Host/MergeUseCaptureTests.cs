@@ -595,6 +595,67 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var use = AssertCaptured(outcomes[0]);
             Assert.That(use.Swapped, Is.True);
             Assert.That(AssertCaptured(outcomes[1]).Swapped, Is.False);
+            Assert.That(
+                AssertCaptured(outcomes[1]).SwappedSlots, Is.EqualTo(new[] { 0 }),
+                "every use of the renderer names the swapped slot, so stage" +
+                " 2 can refuse the unseen swap targets");
+        }
+
+        // --- Falsifier 12: a capture that names only the captured slots, so the planner writes an ID on a renderer whose other material may read UV0.zw. ---
+        [Test]
+        public void EveryUseListsTheSlotsWhoseMaterialTheModelDoesNotAdmit()
+        {
+            var root = NewRoot();
+            AddSkinnedRenderer(
+                root,
+                "Body",
+                NewOpaque(),
+                Track(new Material(Shader.Find("Standard"))),
+                null);
+
+            var outcomes = CaptureUses(root);
+
+            Assert.That(
+                AssertCaptured(outcomes[0]).UnadmittedSlots,
+                Is.EqualTo(new[] { 1, 2 }),
+                "an unattested material and an empty slot both count");
+        }
+
+        /// <summary>
+        /// Catches a capture that drops the base vertex of a submesh, or
+        /// that counts the bytes of one vertex stream only. The planner
+        /// counts split vertices and the widened UV0 from these facts.
+        /// </summary>
+        [Test]
+        public void EachUseRecordsItsSubmeshVerticesAndTheVertexBytes()
+        {
+            var mesh = Track(new Mesh
+            {
+                vertices = new[]
+                {
+                    Vector3.zero, Vector3.right, Vector3.up,
+                    Vector3.zero, Vector3.right, Vector3.up,
+                },
+                uv = new Vector2[6],
+            });
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+            mesh.SetTriangles(new[] { 0, 2, 1 }, 1, true, 3);
+            var root = NewRoot();
+            var renderer = AddSkinnedRenderer(root, "Body", NewOpaque(), NewOpaque());
+            renderer.sharedMesh = mesh;
+
+            var outcomes = CaptureUses(root);
+
+            var second = AssertCaptured(outcomes[1]);
+            Assert.That(second.SubmeshVertices, Is.EqualTo(new[] { 3, 4, 5 }));
+            Assert.That(second.VertexCount, Is.EqualTo(6));
+            Assert.That(second.Uv0Bytes, Is.EqualTo(8));
+            Assert.That(
+                second.VertexBytes,
+                Is.EqualTo(Enumerable.Range(0, mesh.vertexBufferCount)
+                    .Sum(mesh.GetVertexBufferStride)));
+            Assert.That(second.VertexBytes, Is.EqualTo(20));
         }
 
         /// <summary>

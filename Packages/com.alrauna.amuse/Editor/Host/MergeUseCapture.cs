@@ -132,6 +132,7 @@ namespace Alrauna.Amuse.Editor.Host
                         renderer,
                         rendererIndex,
                         path,
+                        slots,
                         UnityRendererGeometryExtractor.SharedMeshOf(renderer),
                         RendererAnimationFacts.Of(
                             avatarRoot, renderer, observations),
@@ -183,6 +184,7 @@ namespace Alrauna.Amuse.Editor.Host
                 Renderer renderer,
                 int rendererIndex,
                 string path,
+                Material[] slots,
                 Mesh mesh,
                 RendererAnimationFacts animation,
                 string unrecognizedBinding,
@@ -191,6 +193,7 @@ namespace Alrauna.Amuse.Editor.Host
                 Renderer = renderer;
                 RendererIndex = rendererIndex;
                 Path = path;
+                Slots = slots;
                 Mesh = mesh;
                 Animation = animation;
                 UnrecognizedBinding = unrecognizedBinding;
@@ -200,6 +203,7 @@ namespace Alrauna.Amuse.Editor.Host
             internal Renderer Renderer { get; }
             internal int RendererIndex { get; }
             internal string Path { get; }
+            internal Material[] Slots { get; }
             internal Mesh Mesh { get; }
             internal RendererAnimationFacts Animation { get; }
 
@@ -208,6 +212,59 @@ namespace Alrauna.Amuse.Editor.Host
 
             /// <summary>A particle system that emits from the renderer, or null.</summary>
             internal ParticleSystem ParticleSystem { get; }
+
+            private string[] rowNames;
+            private List<int> unadmittedSlots;
+
+            /// <summary>
+            /// The admitted row of the slot material, or null when the
+            /// merge model does not admit it or the slot is empty.
+            /// </summary>
+            internal string RowNameOf(int slotIndex)
+            {
+                AdmitSlots();
+                return rowNames[slotIndex];
+            }
+
+            /// <summary>
+            /// The slots whose material the merge model does not admit,
+            /// ascending. An empty slot counts.
+            /// </summary>
+            internal List<int> UnadmittedSlots
+            {
+                get
+                {
+                    AdmitSlots();
+                    return unadmittedSlots;
+                }
+            }
+
+            /// <summary>
+            /// Admits every slot once, on the first use the capture
+            /// reaches, so a renderer that refuses earlier pays nothing.
+            /// </summary>
+            private void AdmitSlots()
+            {
+                if (rowNames != null)
+                {
+                    return;
+                }
+
+                rowNames = new string[Slots.Length];
+                unadmittedSlots = new List<int>();
+                for (var slot = 0; slot < Slots.Length; slot++)
+                {
+                    if (Slots[slot] != null &&
+                        LilToonMergeModel.AdmitsRow(Slots[slot], out var row))
+                    {
+                        rowNames[slot] = row;
+                    }
+                    else
+                    {
+                        unadmittedSlots.Add(slot);
+                    }
+                }
+            }
         }
 
         private static MergeUseRefusal CaptureSlot(
@@ -284,7 +341,8 @@ namespace Alrauna.Amuse.Editor.Host
                 return MergeUseRefusal.MissingMaterial;
             }
 
-            if (!LilToonMergeModel.AdmitsRow(material, out var rowName))
+            var rowName = facts.RowNameOf(slotIndex);
+            if (rowName == null)
             {
                 detail = AtlasRefusalDetail.Shader(material.shader);
                 return RowRefusalOf(material);
@@ -372,6 +430,9 @@ namespace Alrauna.Amuse.Editor.Host
                 .Walk(material);
 
             var mesh = facts.Mesh;
+            var swappedSlots = new List<int>(animation.SwappedSlots);
+            swappedSlots.Sort();
+            var hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
             return new CapturedMergeUse(
                 facts.RendererIndex,
                 slotIndex,
@@ -391,10 +452,62 @@ namespace Alrauna.Amuse.Editor.Host
                 IsBlended(material, renderState),
                 WritesDepth(material, renderState),
                 mesh.GetInstanceID(),
-                mesh.HasVertexAttribute(VertexAttribute.TexCoord0)
+                hasUv0
                     ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0)
                     : 0,
+                hasUv0 ? Uv0BytesOf(mesh) : 0,
+                mesh.vertexCount,
+                VertexBytesOf(mesh),
+                SubmeshVerticesOf(mesh, submeshIndex),
+                facts.UnadmittedSlots,
+                swappedSlots,
                 captureOrder);
+        }
+
+        // --- mesh facts ----------------------------------------------------
+
+        private static int Uv0BytesOf(Mesh mesh)
+        {
+            return mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) *
+                   FormatBytes(mesh.GetVertexAttributeFormat(
+                       VertexAttribute.TexCoord0));
+        }
+
+        private static int FormatBytes(VertexAttributeFormat format)
+        {
+            switch (format)
+            {
+                case VertexAttributeFormat.UNorm8:
+                case VertexAttributeFormat.SNorm8:
+                case VertexAttributeFormat.UInt8:
+                case VertexAttributeFormat.SInt8:
+                    return 1;
+                case VertexAttributeFormat.Float16:
+                case VertexAttributeFormat.UNorm16:
+                case VertexAttributeFormat.SNorm16:
+                case VertexAttributeFormat.UInt16:
+                case VertexAttributeFormat.SInt16:
+                    return 2;
+                default:
+                    return 4;
+            }
+        }
+
+        private static int VertexBytesOf(Mesh mesh)
+        {
+            var bytes = 0;
+            for (var stream = 0; stream < mesh.vertexBufferCount; stream++)
+            {
+                bytes += mesh.GetVertexBufferStride(stream);
+            }
+
+            return bytes;
+        }
+
+        private static List<int> SubmeshVerticesOf(Mesh mesh, int submeshIndex)
+        {
+            var vertices = new SortedSet<int>(mesh.GetIndices(submeshIndex));
+            return new List<int>(vertices);
         }
 
         // --- renderer-wide facts -------------------------------------------

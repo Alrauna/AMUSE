@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Semantics.LilToon;
 using nadena.dev.ndmf;
 using UnityEditor;
 using UnityEngine;
@@ -11,14 +13,21 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// The write step of the merge pass. It turns the plan into
     /// changes on the build copy, in contract order: revalidate every
-    /// touched renderer against the capture, then remap the material
-    /// slot curves, then set the meshes and the slot arrays. Spec
-    /// sections 6.1, 6.3 and 6.8.
+    /// touched renderer against the capture, build the generated
+    /// materials, then remap the material slot curves, then set the
+    /// meshes and the slot arrays. Spec sections 6.1, 6.3, 6.5 and 6.8.
     /// <para>
     /// A canonical group draws with the material of its first use in
-    /// capture order. No material is copied or changed. Renderers that
-    /// share one source mesh get one shared clone. The source mesh
-    /// never changes. Each clone registers as the replacement of its
+    /// capture order. No material is copied or changed. A generated
+    /// group draws with a new material: a copy of the material of its
+    /// ID 0 use that takes the generated shader of its row and layout,
+    /// and a table texture that holds each ID's values. The copy keeps
+    /// every equal value, the keywords, the render queue and the
+    /// override tags such as <c>VRCFallback</c>. The state owns the
+    /// material and its table. Renderers that share one source mesh
+    /// get one shared clone. The source mesh never changes. The clone
+    /// of a renderer with a generated group carries each submesh's ID
+    /// in UV0.zw. Each clone registers as the replacement of its
     /// source mesh with the NDMF object registry, and the state owns
     /// it. A replaced mesh that AMUSE owns, such as an alpha separation
     /// clone, is destroyed once no renderer and no curve holds it, as
@@ -45,9 +54,9 @@ namespace Alrauna.Amuse.Editor.Build
             /// <summary>The captured slot materials, in slot order.</summary>
             internal List<Material> CapturedSlots { get; } = new List<Material>();
 
-            /// <summary>The groups of the renderer, each a list of use indices.</summary>
-            internal List<IReadOnlyList<int>> Groups { get; } =
-                new List<IReadOnlyList<int>>();
+            /// <summary>The groups of the renderer.</summary>
+            internal List<MergeGroupPlan> Groups { get; } =
+                new List<MergeGroupPlan>();
 
             internal Material[] NewSlots { get; set; }
 
@@ -87,7 +96,12 @@ namespace Alrauna.Amuse.Editor.Build
             foreach (var write in writes)
             {
                 Revalidate(write);
-                PlanSlots(analysis, write);
+            }
+
+            var generated = BuildGeneratedMaterials(state, analysis, context);
+            foreach (var write in writes)
+            {
+                PlanSlots(analysis, write, generated);
             }
 
             RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes);
@@ -120,12 +134,11 @@ namespace Alrauna.Amuse.Editor.Build
             var writeOf = new Dictionary<Renderer, RendererWrite>();
             foreach (var group in analysis.Plan.Groups)
             {
-                if (group.Mode != MergeGroupMode.WithinRenderer ||
-                    group.Stage != MergeStage.Canonical)
+                if (group.Mode != MergeGroupMode.WithinRenderer)
                 {
                     throw new InvalidOperationException(
-                        "The merge write builds canonical groups inside" +
-                        " one renderer only.");
+                        "The merge write builds groups inside one renderer" +
+                        " only.");
                 }
 
                 var renderer =
@@ -149,7 +162,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
-                write.Groups.Add(group.UseIndices);
+                write.Groups.Add(group);
             }
 
             foreach (var outcome in analysis.Outcomes)
@@ -176,7 +189,7 @@ namespace Alrauna.Amuse.Editor.Build
         private static int CaptureOrderOf(
             MergeAnalysisResult analysis, RendererWrite write)
         {
-            return analysis.Uses[write.Groups[0][0]].CaptureOrder;
+            return analysis.Uses[write.Groups[0].UseIndices[0]].CaptureOrder;
         }
 
         /// <summary>
@@ -219,20 +232,24 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>
         /// Computes the new slot array and the new index of every old
-        /// slot. A group takes the place of its first slot and draws
-        /// with the material of its first use in capture order. Every
-        /// other slot keeps its material and moves up past the slots
-        /// that groups absorbed. A slot index is its submesh index for
-        /// every grouped use, because the capture refuses a slot that
-        /// shares a submesh.
+        /// slot. A group takes the place of its first slot. A canonical
+        /// group draws with the material of its first use in capture
+        /// order, and a generated group with its generated material.
+        /// Every other slot keeps its material and moves up past the
+        /// slots that groups absorbed. A slot index is its submesh index
+        /// for every grouped use, because the capture refuses a slot
+        /// that shares a submesh.
         /// </summary>
         private static void PlanSlots(
-            MergeAnalysisResult analysis, RendererWrite write)
+            MergeAnalysisResult analysis,
+            RendererWrite write,
+            Dictionary<MergeGroupPlan, Material> generated)
         {
             var canonicalOfFirstSlot = new Dictionary<int, Material>();
             var firstSlotOf = new Dictionary<int, int>();
-            foreach (var members in write.Groups)
+            foreach (var group in write.Groups)
             {
+                var members = group.UseIndices;
                 var firstSlot = int.MaxValue;
                 var canonicalUse = members[0];
                 foreach (var index in members)
@@ -254,7 +271,10 @@ namespace Alrauna.Amuse.Editor.Build
                 }
 
                 canonicalOfFirstSlot.Add(
-                    firstSlot, analysis.AdmittedOutcomes[canonicalUse].Material);
+                    firstSlot,
+                    group.Stage == MergeStage.Generated
+                        ? generated[group]
+                        : analysis.AdmittedOutcomes[canonicalUse].Material);
                 foreach (var index in members)
                 {
                     var slot = analysis.Uses[index].SlotIndex;
@@ -432,7 +452,9 @@ namespace Alrauna.Amuse.Editor.Build
                 var source = UnityRendererGeometryExtractor.SharedMeshOf(
                     write.Renderer);
                 var groups = SubmeshGroupsOf(analysis, write, source);
-                var grouping = GroupingText(groups);
+                var ids = IdsOfSubmeshes(analysis, write, source);
+                var grouping = GroupingText(groups) + "|" +
+                               (ids == null ? "no IDs" : string.Join(",", ids));
                 if (cloneOfMesh.TryGetValue(write.MeshInstanceId, out var built))
                 {
                     if (built.Grouping != grouping)
@@ -444,7 +466,7 @@ namespace Alrauna.Amuse.Editor.Build
                 }
                 else
                 {
-                    built = (MergeMeshBuilder.Build(source, groups, null), grouping);
+                    built = (MergeMeshBuilder.Build(source, groups, ids), grouping);
                     cloneOfMesh.Add(write.MeshInstanceId, built);
                     state.AmuseOwnedObjects.Add(built.Clone);
                     ReplacedObjectCleanup.Register(
@@ -479,10 +501,10 @@ namespace Alrauna.Amuse.Editor.Build
             Mesh source)
         {
             var groupOfSubmesh = new Dictionary<int, List<int>>();
-            foreach (var members in write.Groups)
+            foreach (var group in write.Groups)
             {
                 var submeshes = new List<int>();
-                foreach (var index in members)
+                foreach (var index in group.UseIndices)
                 {
                     submeshes.Add(analysis.Uses[index].SubmeshIndex);
                 }
@@ -505,6 +527,114 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// The material ID of each source submesh, or null when the
+        /// renderer has no generated group. A submesh outside every
+        /// generated group gets -1: the planner proved that every
+        /// material of the renderer is admitted, and an admitted
+        /// material reads no ID.
+        /// </summary>
+        private static int[] IdsOfSubmeshes(
+            MergeAnalysisResult analysis,
+            RendererWrite write,
+            Mesh source)
+        {
+            int[] ids = null;
+            foreach (var group in write.Groups)
+            {
+                if (group.Stage != MergeStage.Generated)
+                {
+                    continue;
+                }
+
+                if (ids == null)
+                {
+                    ids = new int[source.subMeshCount];
+                    for (var submesh = 0; submesh < ids.Length; submesh++)
+                    {
+                        ids[submesh] = -1;
+                    }
+                }
+
+                foreach (var index in group.UseIndices)
+                {
+                    ids[analysis.Uses[index].SubmeshIndex] = group.IdOfUse[index];
+                }
+            }
+
+            return ids;
+        }
+
+        /// <summary>
+        /// One generated material per generated group. The shader comes
+        /// from the store, so groups of one row and layout share it. The
+        /// material starts as a copy of the material of the ID 0 use,
+        /// takes the shader and keeps the source render queue. The table
+        /// holds each ID's captured values in ID order. It throws when
+        /// the copy loses a keyword, because the header proved that
+        /// every ID draws with those keywords.
+        /// </summary>
+        private static Dictionary<MergeGroupPlan, Material> BuildGeneratedMaterials(
+            AmusePlatformFinishState state,
+            MergeAnalysisResult analysis,
+            BuildContext context)
+        {
+            var generated = new Dictionary<MergeGroupPlan, Material>();
+            foreach (var group in analysis.Plan.Groups)
+            {
+                if (group.Stage != MergeStage.Generated)
+                {
+                    continue;
+                }
+
+                if (group.Layout.ArrayTextures.Count > 0 ||
+                    group.Layout.PerIdAnimated.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        "The merge write builds table entries only.");
+                }
+
+                var valuesById =
+                    new IReadOnlyDictionary<string, MergeValue>[group.UseIndices.Count];
+                foreach (var index in group.UseIndices)
+                {
+                    valuesById[group.IdOfUse[index]] = analysis.Uses[index].TableValues;
+                }
+
+                var source = analysis.AdmittedOutcomes[group.UseIndices[0]].Material;
+                var shader = MergeShaderStore.Persist(
+                    context,
+                    LilToonMergeShaderGenerator.Generate(
+                        group.ShaderRowName, group.Layout));
+                var material = new Material(source)
+                {
+                    name = source.name + " (AMUSE merge)",
+                };
+                state.AmuseOwnedObjects.Add(material);
+                material.shader = shader;
+                material.renderQueue = source.renderQueue;
+                if (!SameKeywords(source, material))
+                {
+                    throw new InvalidOperationException(
+                        "The generated material lost a keyword of its" +
+                        " source material.");
+                }
+
+                var table = MergeTableTexture.Build(shader, group.Layout, valuesById);
+                state.AmuseOwnedObjects.Add(table);
+                material.SetTexture(LilToonMergeShaderGenerator.TableProperty, table);
+                generated.Add(group, material);
+            }
+
+            return generated;
+        }
+
+        private static bool SameKeywords(Material left, Material right)
+        {
+            var leftNames = new HashSet<string>(left.shaderKeywords, StringComparer.Ordinal);
+            return leftNames.SetEquals(right.shaderKeywords);
         }
 
         private static void SetMesh(Renderer renderer, Mesh mesh)

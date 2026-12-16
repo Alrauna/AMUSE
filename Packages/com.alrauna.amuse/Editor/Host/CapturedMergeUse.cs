@@ -34,6 +34,12 @@ namespace Alrauna.Amuse.Editor.Host
             bool zWrite,
             int meshInstanceId,
             int uv0Dimension,
+            int uv0Bytes,
+            int vertexCount,
+            int vertexBytes,
+            IEnumerable<int> submeshVertices,
+            IEnumerable<int> unadmittedSlots,
+            IEnumerable<int> swappedSlots,
             int captureOrder)
         {
             RendererIndex = rendererIndex;
@@ -78,6 +84,24 @@ namespace Alrauna.Amuse.Editor.Host
             ZWrite = zWrite;
             MeshInstanceId = meshInstanceId;
             Uv0Dimension = uv0Dimension;
+            Uv0Bytes = uv0Bytes;
+            VertexCount = vertexCount;
+            VertexBytes = vertexBytes;
+            SubmeshVertices = new ReadOnlyCollection<int>(
+                new List<int>(
+                    submeshVertices ??
+                        throw new ArgumentNullException(
+                            nameof(submeshVertices))));
+            UnadmittedSlots = new ReadOnlyCollection<int>(
+                new List<int>(
+                    unadmittedSlots ??
+                        throw new ArgumentNullException(
+                            nameof(unadmittedSlots))));
+            SwappedSlots = new ReadOnlyCollection<int>(
+                new List<int>(
+                    swappedSlots ??
+                        throw new ArgumentNullException(
+                            nameof(swappedSlots))));
             CaptureOrder = captureOrder;
         }
 
@@ -155,6 +179,40 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>The component count of UV0 on the mesh, or 0 without UV0.</summary>
         internal int Uv0Dimension { get; }
+
+        /// <summary>The bytes of UV0 per vertex, or 0 without UV0.</summary>
+        internal int Uv0Bytes { get; }
+
+        /// <summary>The vertex count of the mesh.</summary>
+        internal int VertexCount { get; }
+
+        /// <summary>The bytes per vertex of every vertex stream of the mesh together.</summary>
+        internal int VertexBytes { get; }
+
+        /// <summary>
+        /// The distinct vertex indices the submesh of the use draws,
+        /// base vertex applied, ascending. A merge that writes an ID
+        /// splits a vertex that submeshes with different IDs share.
+        /// Spec section 6.4, mesh sharing.
+        /// </summary>
+        internal IReadOnlyList<int> SubmeshVertices { get; }
+
+        /// <summary>
+        /// The slot indices of the renderer whose material the merge
+        /// model does not admit, ascending. An empty slot counts. Such
+        /// a material may read UV0.zw, so no ID may be written on the
+        /// mesh. It is a renderer fact: every use of one renderer holds
+        /// the same list. Spec section 6.8.
+        /// </summary>
+        internal IReadOnlyList<int> UnadmittedSlots { get; }
+
+        /// <summary>
+        /// The slot indices of the renderer that an animation swaps,
+        /// ascending. The swap targets are not captured, so they may
+        /// read UV0.zw. It is a renderer fact: every use of one
+        /// renderer holds the same list. Spec section 6.8.
+        /// </summary>
+        internal IReadOnlyList<int> SwappedSlots { get; }
 
         internal int CaptureOrder { get; }
     }

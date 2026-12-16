@@ -9,9 +9,10 @@ using UnityEngine.Rendering;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The within-renderer mesh write of stage 1: one cloned mesh whose
-    /// submeshes concatenate the index ranges of each group. Spec
-    /// section 6.8.
+    /// The within-renderer mesh write: one cloned mesh whose submeshes
+    /// concatenate the index ranges of each group, and, for stage 2,
+    /// the material ID in UV0.zw with a split of every vertex that two
+    /// IDs share. Spec section 6.8.
     /// </summary>
     public sealed class MergeMeshBuilderTests
     {
@@ -225,6 +226,176 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 () => MergeMeshBuilder.Build(
                     source, Groups(new[] { 0 }, new[] { 1, 2 }), null),
+                Throws.ArgumentException);
+        }
+
+        // --- the ID write ----------------------------------------------------
+
+        private static List<Vector4> Uv0Of(Mesh mesh)
+        {
+            var uvs = new List<Vector4>();
+            mesh.GetUVs(0, uvs);
+            return uvs;
+        }
+
+        /// <summary>
+        /// The unit quad as two triangles in two submeshes. Vertices 1
+        /// and 2 lie on the diagonal, so both submeshes draw them.
+        /// Every vertex carries a bone weight and a blend shape delta of
+        /// its own.
+        /// </summary>
+        private static Mesh NewSharedDiagonalQuad()
+        {
+            var mesh = new Mesh();
+            mesh.SetVertices(new List<Vector3>
+            {
+                Vector3.zero,
+                Vector3.right,
+                Vector3.up,
+                Vector3.right + Vector3.up,
+            });
+            mesh.SetUVs(0, new List<Vector2>
+            {
+                new Vector2(0f, 0f),
+                new Vector2(1f, 0f),
+                new Vector2(0f, 1f),
+                new Vector2(1f, 1f),
+            });
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 2, 1 }, 0);
+            mesh.SetTriangles(new[] { 2, 3, 1 }, 1);
+            mesh.boneWeights = Enumerable.Range(0, 4)
+                .Select(vertex => new BoneWeight
+                {
+                    boneIndex0 = vertex,
+                    weight0 = 1f,
+                })
+                .ToArray();
+            mesh.bindposes = Enumerable.Repeat(Matrix4x4.identity, 4).ToArray();
+            mesh.AddBlendShapeFrame(
+                "Lift",
+                100f,
+                Enumerable.Range(0, 4)
+                    .Select(vertex => new Vector3(0f, 0f, vertex + 1f))
+                    .ToArray(),
+                null,
+                null);
+            return mesh;
+        }
+
+        // --- Falsifier 3: an ID write on the source mesh. The source mesh keeps two UV0 components. ---
+        [Test]
+        public void TheIdIsWrittenOnlyOnTheClone()
+        {
+            var source = Track(NewThreeSubmeshMesh());
+            var sourceUv = source.uv;
+
+            var built = Track(MergeMeshBuilder.Build(
+                source,
+                Groups(new[] { 0, 1 }, new[] { 2 }),
+                new[] { 0, 1, -1 }));
+
+            Assert.That(
+                built.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
+                Is.EqualTo(4));
+            var uvs = Uv0Of(built);
+            Assert.That(
+                uvs.Select(uv => uv.z),
+                Is.EqualTo(new[] { 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f }),
+                "each vertex holds the ID of its submesh, and a vertex of a" +
+                " submesh without an ID holds 0");
+            Assert.That(uvs.Select(uv => uv.w), Has.All.EqualTo(0f));
+            Assert.That(
+                uvs.Select(uv => new Vector2(uv.x, uv.y)),
+                Is.EqualTo(sourceUv),
+                "UV0.xy stays as it was");
+            Assert.That(built.vertexCount, Is.EqualTo(source.vertexCount),
+                "no vertex is shared, so none is split");
+
+            Assert.That(
+                source.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
+                Is.EqualTo(2),
+                "the source mesh keeps two UV0 components");
+            Assert.That(source.uv, Is.EqualTo(sourceUv));
+        }
+
+        // --- Falsifier 4: a vertex shared by two IDs keeps one ID. A shared vertex is split, and each copy keeps the vertex's data. ---
+        [Test]
+        public void AVertexSharedByTwoSubmeshesIsSplitAndCounted()
+        {
+            var source = Track(NewSharedDiagonalQuad());
+            var sourceVertices = source.vertices;
+
+            var built = Track(MergeMeshBuilder.Build(
+                source, Groups(new[] { 0, 1 }), new[] { 0, 1 }));
+
+            Assert.That(built.vertexCount, Is.EqualTo(6),
+                "vertices 1 and 2 split, one copy each");
+            Assert.That(built.subMeshCount, Is.EqualTo(1));
+            var indices = built.GetIndices(0);
+            Assert.That(indices.Take(3), Is.EqualTo(new[] { 0, 2, 1 }),
+                "submesh 0 keeps the original vertices");
+            Assert.That(indices.Skip(3), Is.EqualTo(new[] { 4, 3, 5 }),
+                "submesh 1 draws the copies of vertices 2 and 1");
+
+            var uvs = Uv0Of(built);
+            Assert.That(
+                uvs.Select(uv => uv.z),
+                Is.EqualTo(new[] { 0f, 0f, 0f, 1f, 1f, 1f }));
+            Assert.That(
+                built.vertices,
+                Is.EqualTo(sourceVertices.Concat(new[]
+                {
+                    sourceVertices[2], sourceVertices[1],
+                })));
+            Assert.That(
+                new Vector2(uvs[4].x, uvs[4].y), Is.EqualTo(new Vector2(0f, 1f)));
+            Assert.That(
+                built.boneWeights.Select(weight => weight.boneIndex0),
+                Is.EqualTo(new[] { 0, 1, 2, 3, 2, 1 }),
+                "each copy keeps the bone weight of its vertex");
+            Assert.That(built.bindposes, Is.EqualTo(source.bindposes));
+            var deltas = new Vector3[built.vertexCount];
+            built.GetBlendShapeFrameVertices(0, 0, deltas, null, null);
+            Assert.That(
+                deltas.Select(delta => delta.z),
+                Is.EqualTo(new[] { 1f, 2f, 3f, 4f, 3f, 2f }),
+                "each copy keeps the blend shape delta of its vertex");
+
+            Assert.That(source.vertexCount, Is.EqualTo(4));
+            Assert.That(source.GetIndices(1), Is.EqualTo(new[] { 2, 3, 1 }));
+        }
+
+        /// <summary>
+        /// Catches a builder that splits a vertex two submeshes of one
+        /// ID share, which wastes memory and breaks the planner's count.
+        /// </summary>
+        [Test]
+        public void AVertexThatSubmeshesOfOneIdShareIsNotSplit()
+        {
+            var source = Track(NewSharedDiagonalQuad());
+
+            var built = Track(MergeMeshBuilder.Build(
+                source, Groups(new[] { 0 }, new[] { 1 }), new[] { 3, 3 }));
+
+            Assert.That(built.vertexCount, Is.EqualTo(4));
+            Assert.That(Uv0Of(built).Select(uv => uv.z), Has.All.EqualTo(3f));
+        }
+
+        // --- Falsifier 5: a builder that overwrites data the mesh already holds in UV0.zw. ---
+        [Test]
+        public void AnIdWriteOnAFourComponentUv0Throws()
+        {
+            var source = Track(NewThreeSubmeshMesh());
+            source.SetUVs(0, Enumerable.Range(0, source.vertexCount)
+                .Select(vertex => new Vector4(0f, 0f, 0.5f, 0.5f))
+                .ToList());
+
+            Assert.That(
+                () => MergeMeshBuilder.Build(
+                    source,
+                    Groups(new[] { 0, 1 }, new[] { 2 }),
+                    new[] { 0, 1, -1 }),
                 Throws.ArgumentException);
         }
     }

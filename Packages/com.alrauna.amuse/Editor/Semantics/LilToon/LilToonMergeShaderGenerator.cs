@@ -114,7 +114,9 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         private const string TextureArraysFile = GeneratedPrefix + "texture_arrays.hlsl";
         private const string IncludeFolderName = "Includes";
 
-        private const string TableProperty = "_AmuseMergeTable";
+        /// <summary>The texture property of the per-ID table.</summary>
+        internal const string TableProperty = "_AmuseMergeTable";
+
         private const string IdVariable = "amuseMaterialId";
         private const string IdMember = "amuseMaterialIdV2F";
         private const string LoadFunction = "amuseLoadTable";
@@ -210,6 +212,18 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
 
         private static readonly Regex FragmentSignature = new Regex(
             @"^\s*\S.*\bfrag\s*\(\s*v2f\s+input\b.*\)\s*:\s*SV_Target\s*$",
+            RegexOptions.Compiled);
+
+        /// <summary>
+        /// A uniform declaration of the input base that a table entry can
+        /// replace. <c>InputBase</c> matches the same shape per property.
+        /// </summary>
+        private static readonly Regex UniformDeclaration = new Regex(
+            @"^\s*(?<type>float4|float|int|uint|lilBool)\s+(?<name>[A-Za-z_]\w*)\s*;\s*$",
+            RegexOptions.Compiled);
+
+        private static readonly Regex Identifier = new Regex(
+            @"[A-Za-z_][A-Za-z0-9_]*",
             RegexOptions.Compiled);
 
         /// <summary>The pinned identity of one admitted row.</summary>
@@ -361,6 +375,148 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             var sources = ReadAttestedSources(shaderRowName);
             return ArrayPropertyLine(Lines(sources.RowText), property) >= 0 &&
                    IsArraySampledOnly(sources, property);
+        }
+
+        /// <summary>
+        /// The uniform facts of one admitted row, read from its attested
+        /// sources. The planner routes a property that differs across
+        /// the IDs of a group with them, so <see cref="Generate"/> never
+        /// throws on a planned layout. Spec section 6.5.
+        /// </summary>
+        internal sealed class UniformFacts
+        {
+            private readonly Dictionary<string, List<string>> declaredTypes;
+            private readonly HashSet<string> namedTokens;
+
+            internal UniformFacts(
+                Dictionary<string, List<string>> declaredTypes,
+                HashSet<string> namedTokens)
+            {
+                this.declaredTypes = declaredTypes ??
+                    throw new ArgumentNullException(nameof(declaredTypes));
+                this.namedTokens = namedTokens ??
+                    throw new ArgumentNullException(nameof(namedTokens));
+            }
+
+            /// <summary>
+            /// Whether the generated input base can read the entry from
+            /// the table: the attested base declares it as a uniform, and
+            /// every declaration takes a value of the entry's kind.
+            /// </summary>
+            internal bool HasTableRoute(MergeTableEntry entry)
+            {
+                if (!declaredTypes.TryGetValue(entry.Property, out var types))
+                {
+                    return false;
+                }
+
+                foreach (var type in types)
+                {
+                    if (!Fits(type, entry.Kind))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+
+            /// <summary>
+            /// Whether any attested text names the property outside a
+            /// Properties block: any file of the include folder, or the
+            /// row or pass shader outside its Properties block. A
+            /// property no text names has no render effect. A mention in
+            /// a comment counts, so the answer errs toward named.
+            /// </summary>
+            internal bool IsNamed(string property)
+            {
+                if (property == null)
+                {
+                    throw new ArgumentNullException(nameof(property));
+                }
+
+                return namedTokens.Contains(property);
+            }
+        }
+
+        /// <summary>The uniform facts of the attested sources of the row.</summary>
+        internal static UniformFacts UniformFactsOf(string shaderRowName)
+        {
+            var sources = ReadAttestedSources(shaderRowName);
+            var declaredTypes = new Dictionary<string, List<string>>(
+                StringComparer.Ordinal);
+            foreach (var line in Lines(IncludeText(sources, InputBaseFile)))
+            {
+                var match = UniformDeclaration.Match(line);
+                if (!match.Success)
+                {
+                    continue;
+                }
+
+                var name = match.Groups["name"].Value;
+                if (!declaredTypes.TryGetValue(name, out var types))
+                {
+                    types = new List<string>();
+                    declaredTypes.Add(name, types);
+                }
+
+                types.Add(match.Groups["type"].Value);
+            }
+
+            var tokens = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var text in sources.IncludeTexts.Values)
+            {
+                AddTokens(text, tokens);
+            }
+
+            AddTokens(
+                WithoutPropertiesBlock(sources.RowText, "the row shader"),
+                tokens);
+            AddTokens(
+                WithoutPropertiesBlock(sources.PassText, "the pass shader"),
+                tokens);
+            return new UniformFacts(declaredTypes, tokens);
+        }
+
+        private static void AddTokens(string text, HashSet<string> tokens)
+        {
+            foreach (Match match in Identifier.Matches(text))
+            {
+                tokens.Add(match.Value);
+            }
+        }
+
+        /// <summary>
+        /// The shader text without the lines from <c>Properties</c> up to
+        /// the first <c>SubShader</c>, where every property is declared.
+        /// </summary>
+        private static string WithoutPropertiesBlock(string text, string where)
+        {
+            var lines = Lines(text);
+            var properties = SingleLine(
+                lines, line => line.Trim() == "Properties", "Properties", where);
+            var subShader = Array.FindIndex(
+                lines, line => line.Trim() == "SubShader");
+            if (subShader <= properties)
+            {
+                throw MissingAnchor("SubShader", where);
+            }
+
+            return string.Join(
+                "\n",
+                lines.Take(properties).Concat(lines.Skip(subShader)));
+        }
+
+        /// <summary>
+        /// Whether a uniform of the declared HLSL type takes a captured
+        /// value of the kind: a vector fills a <c>float4</c>, and a float
+        /// or an int fills every scalar type.
+        /// </summary>
+        private static bool Fits(string type, MergeValueKind kind)
+        {
+            return type == "float4"
+                ? kind == MergeValueKind.Vector
+                : kind != MergeValueKind.Vector;
         }
 
         /// <summary>The installed sources of the row, after attestation.</summary>
@@ -1146,19 +1302,14 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         {
             var load = TableProperty + ".Load(int3(" + column + ", " +
                        IdVariable + ", 0))";
-            if (type == "float4")
-            {
-                if (entry.Kind != MergeValueKind.Vector)
-                {
-                    throw KindMismatch(entry, type);
-                }
-
-                return "(" + load + ")";
-            }
-
-            if (entry.Kind == MergeValueKind.Vector)
+            if (!Fits(type, entry.Kind))
             {
                 throw KindMismatch(entry, type);
+            }
+
+            if (type == "float4")
+            {
+                return "(" + load + ")";
             }
 
             // Unity truncates a float value toward zero for an integer

@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
@@ -23,13 +25,13 @@ using UnityEngine.TestTools;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The end to end merge path, stage 1. Every test drives one build
-    /// through <see cref="AvatarProcessor.ProcessAvatar"/> on a
-    /// dedicated platform whose plugin runs the production pass
+    /// The end to end merge path, stages 1 and 2. Every test drives
+    /// one build through <see cref="AvatarProcessor.ProcessAvatar"/> on
+    /// a dedicated platform whose plugin runs the production pass
     /// sequence in the production order. Alpha separation and
     /// atlasing are off, so the merge pass is the only moving part.
     /// Every fixture material is a real installed lilToon 2.4.1
-    /// material. Spec sections 6.3, 6.4, 6.8 and 6.11.
+    /// material. Spec sections 6.3 to 6.5, 6.8 and 6.11.
     /// </summary>
     public sealed class MergeEndToEndTests
     {
@@ -240,6 +242,45 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             material.SetFloat("_UseMain2ndTex", 0f);
             material.SetFloat("_Main2ndTexAngle", deadAngle);
             return material;
+        }
+
+        /// <summary>
+        /// A lilToon material whose VRChat fallback is hidden, so no
+        /// value is fallback-visible and its color may differ inside a
+        /// generated group.
+        /// </summary>
+        private Material NewHiddenFallbackLilToon(string name, Color color)
+        {
+            var material = NewLilToon(name, color, 0f);
+            material.SetOverrideTag("VRCFallback", "Hidden");
+            return material;
+        }
+
+        /// <summary>
+        /// The facts of a source material that a merge must not change:
+        /// the shader, the keywords, the queue, the fallback tag and the
+        /// color.
+        /// </summary>
+        private static string MaterialDigest(Material material)
+        {
+            return material.shader.name + "|" +
+                   string.Join(" ", material.shaderKeywords) + "|" +
+                   material.renderQueue + "|" +
+                   material.GetTag("VRCFallback", false, string.Empty) + "|" +
+                   material.GetColor("_Color").ToString("R") + "|" +
+                   material.GetFloat("_AsUnlit").ToString("R");
+        }
+
+        /// <summary>The vertex buffer bytes of every stream of the mesh.</summary>
+        private static long VertexBufferBytes(Mesh mesh)
+        {
+            long stride = 0;
+            for (var stream = 0; stream < mesh.vertexBufferCount; stream++)
+            {
+                stride += mesh.GetVertexBufferStride(stream);
+            }
+
+            return stride * mesh.vertexCount;
         }
 
         /// <summary>
@@ -614,8 +655,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(summaryText, Does.Not.Contain("{"));
 
                 var refused = EntriesWithKey(reports, "amuse.merge.UseRefused");
-                Assert.That(refused, Is.Empty,
-                    "slot 1 has no partner, so it is not a refusal");
+                Assert.That(refused, Has.Count.EqualTo(1),
+                    "slot 1 could join a generated group but differs in a" +
+                    " fallback-visible color");
+                Assert.That(
+                    refused[0].TheError.ToMessage(),
+                    Does.Contain(AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(
+                            MergeUseRefusal.FallbackValueDiffers) + ":short")));
             }
             finally
             {
@@ -841,6 +888,392 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                             MergeUseRefusal.PropertyBlockOnDifferingProperty) +
                         ":short")));
                 Assert.That(message, Does.Contain("Slot 1"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- stage 2 ---------------------------------------------------------
+
+        /// <summary>
+        /// Catches a write that keeps both slots, one that draws both
+        /// halves with the first color, one that loses the hidden
+        /// fallback tag, one that counts other bytes than it adds, and
+        /// one that edits a source mesh or material. The two submeshes
+        /// share the diagonal's vertices, so a shared vertex that keeps
+        /// one ID would color the other half's edge wrong.
+        /// </summary>
+        [Test]
+        public void TwoLilToonSlotsWithDifferentColorsOnOneRendererBecomeOneSlotAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge colors");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon(
+                    "merge red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, red, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var sourceBefore = MeshDigest(sourceMesh);
+                var redBefore = MaterialDigest(red);
+                var blueBefore = MaterialDigest(blue);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                var merged = renderer.sharedMaterials[0];
+                Assert.That(merged, Is.Not.SameAs(red));
+                Assert.That(merged, Is.Not.SameAs(blue));
+                StringAssert.StartsWith(
+                    MergeShaderSource.ShaderNamePrefix, merged.shader.name);
+                Assert.That(
+                    merged.GetTag("VRCFallback", false, string.Empty),
+                    Is.EqualTo("Hidden"),
+                    "the generated material keeps the override tags");
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(merged));
+                Assert.That(
+                    state.AmuseOwnedObjects,
+                    Does.Contain(merged.GetTexture(
+                        LilToonMergeShaderGenerator.TableProperty)));
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.MergedUseCount, Is.EqualTo(2));
+
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(built.subMeshCount, Is.EqualTo(1));
+                Assert.That(built.vertexCount, Is.EqualTo(6),
+                    "the two diagonal vertices split");
+                Assert.That(
+                    state.MergeAddedBytes,
+                    Is.EqualTo(VertexBufferBytes(built) - VertexBufferBytes(sourceMesh)),
+                    "the counted bytes are the bytes the clone added");
+                Assert.That(group.AddedBytes, Is.EqualTo(state.MergeAddedBytes));
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "each half renders its own color as before");
+
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
+                Assert.That(
+                    sourceMesh.GetVertexAttributeDimension(
+                        UnityEngine.Rendering.VertexAttribute.TexCoord0),
+                    Is.EqualTo(2));
+                Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+                Assert.That(MaterialDigest(blue), Is.EqualTo(blueBefore));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The unit quad facing the camera with normals and tangents,
+        /// one triangle per submesh, so lighting reads real normals.
+        /// </summary>
+        private static Mesh NewLitSplitQuadMesh()
+        {
+            var mesh = NewSplitQuadMesh();
+            mesh.normals = Enumerable.Repeat(Vector3.back, 4).ToArray();
+            mesh.tangents = Enumerable.Repeat(
+                new Vector4(1f, 0f, 0f, 1f), 4).ToArray();
+            return mesh;
+        }
+
+        /// <summary>
+        /// Catches a generated shader whose lit forward path or lighting
+        /// statics differ from lilToon's: <c>_AsUnlit</c> is 0, and a
+        /// directional light shades both halves.
+        /// </summary>
+        [Test]
+        public void TwoLitSlotsWithDifferentColorsRenderAsBeforeUnderADirectionalLight()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge lit");
+            var lightObject = new GameObject("AMUSE merge light");
+            var ambientMode = RenderSettings.ambientMode;
+            var ambientLight = RenderSettings.ambientLight;
+            var ambientProbe = RenderSettings.ambientProbe;
+            var disabledLights = new List<Light>();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var light = lightObject.AddComponent<Light>();
+                light.type = LightType.Directional;
+                light.color = new Color(1f, 0.9f, 0.8f, 1f);
+                light.intensity = 1.2f;
+
+                // A dim flat ambient keeps lilToon's light limit from
+                // clamping the lit and the unlit render to one value.
+                var dim = new UnityEngine.Rendering.SphericalHarmonicsL2();
+                dim.AddAmbientLight(new Color(0.05f, 0.05f, 0.05f, 1f));
+                RenderSettings.ambientMode =
+                    UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.05f, 0.05f, 0.05f, 1f);
+                RenderSettings.ambientProbe = dim;
+
+                // The scene's own lights would saturate the render, so
+                // the fixture light is the only one.
+                foreach (var other in UnityEngine.Object.FindObjectsByType<Light>(
+                    FindObjectsSortMode.None))
+                {
+                    if (other != light && other.enabled)
+                    {
+                        other.enabled = false;
+                        disabledLights.Add(other);
+                    }
+                }
+
+                lightObject.transform.rotation = Quaternion.Euler(30f, -30f, 0f);
+                var red = NewHiddenFallbackLilToon(
+                    "merge lit red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge lit blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                red.SetFloat("_AsUnlit", 0f);
+                blue.SetFloat("_AsUnlit", 0f);
+                var sourceMesh = Track(NewLitSplitQuadMesh());
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, red, blue);
+
+                light.enabled = false;
+                var withoutLight = AtlasEndToEndTests.RenderQuad(renderer);
+                light.enabled = true;
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                Assume.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, withoutLight),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the light changes the render");
+                var redBefore = MaterialDigest(red);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    state.MergeGroups.Single().Stage,
+                    Is.EqualTo(MergeStage.Generated));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+                Assert.That(sourceMesh.vertexCount, Is.EqualTo(4));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(lightObject);
+                RenderSettings.ambientMode = ambientMode;
+                RenderSettings.ambientLight = ambientLight;
+                RenderSettings.ambientProbe = ambientProbe;
+                foreach (var other in disabledLights)
+                {
+                    if (other != null)
+                    {
+                        other.enabled = true;
+                    }
+                }
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 5: table values stored where Unity does not
+        /// serialize them. The generated material and its table render
+        /// the same after NDMF saved them and they are loaded again
+        /// from disk. ---
+        /// </summary>
+        [Test]
+        public void TheGeneratedMaterialRendersTheSameAfterTheBuildIsSavedAndReloaded()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(
+                TempFolder + "/Saved");
+            var root = NewMergeOnlyRoot("AMUSE merge saved");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon(
+                    "merge saved red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge saved blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var sourceMesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, red, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var sourceBefore = MeshDigest(sourceMesh);
+                var redBefore = MaterialDigest(red);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                var merged = renderer.sharedMaterials.Single();
+                var table = merged.GetTexture(
+                    LilToonMergeShaderGenerator.TableProperty);
+                Assert.That(EditorUtility.IsPersistent(merged), Is.True,
+                    "fixture precondition: NDMF saved the material");
+                Assert.That(EditorUtility.IsPersistent(table), Is.True,
+                    "fixture precondition: NDMF saved the table");
+
+                // The positive control: a value Unity does not serialize.
+                merged.SetVectorArray(
+                    "_AmuseUnserializedProbe", new[] { Vector4.one });
+                Resources.UnloadAsset(merged);
+                Resources.UnloadAsset(table);
+                var reloaded = renderer.sharedMaterials.Single();
+                Assume.That(
+                    reloaded.GetVectorArray("_AmuseUnserializedProbe"),
+                    Is.Null,
+                    "fixture precondition: the material came back from disk");
+
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
+                Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The unit quad as two triangles in one submesh.
+        /// </summary>
+        private static Mesh NewQuadMesh()
+        {
+            var mesh = NewSplitQuadMesh();
+            mesh.subMeshCount = 1;
+            mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Catches a write that changes a source material in place, so
+        /// another renderer that keeps it would render the merged look.
+        /// </summary>
+        [Test]
+        public void ASourceMaterialAlsoUsedByAnUnmergedRendererStaysUnchangedThere()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared material");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var red = NewHiddenFallbackLilToon(
+                    "merge shared red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var blue = NewHiddenFallbackLilToon(
+                    "merge shared blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var merging = NewMeshRenderer(
+                    root, "merging", Track(NewSplitQuadMesh()), red, blue);
+                var keeping = NewMeshRenderer(
+                    root, "keeping", Track(NewQuadMesh()), red);
+                merging.enabled = false;
+                var keepingBefore = AtlasEndToEndTests.RenderQuad(keeping);
+                merging.enabled = true;
+                var redBefore = MaterialDigest(red);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(merging.sharedMaterials.Length, Is.EqualTo(1),
+                    "fixture precondition: the pair merges");
+                Assert.That(keeping.sharedMaterials.Single(), Is.SameAs(red));
+                Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
+                merging.enabled = false;
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        keepingBefore, AtlasEndToEndTests.RenderQuad(keeping)),
+                    Is.LessThanOrEqualTo(1));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// Catches a write that overwrites data the mesh already holds
+        /// in UV0.zw, and a planner that drops the canonical merge of
+        /// the live-equal slots when stage 2 refuses.
+        /// </summary>
+        [Test]
+        public void AMeshWithFourComponentUv0RefusesStageTwoButStillCollapsesLiveEqualSlots()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge wide uv");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var sourceMesh = Track(NewSplitQuadMesh(3));
+                var wide = new List<Vector4>
+                {
+                    new Vector4(0f, 0f, 0.25f, 0.75f),
+                    new Vector4(1f, 0f, 0.25f, 0.75f),
+                    new Vector4(0f, 1f, 0.25f, 0.75f),
+                    new Vector4(1f, 1f, 0.25f, 0.75f),
+                };
+                sourceMesh.SetUVs(0, wide);
+                var redA = NewHiddenFallbackLilToon(
+                    "wide red a", new Color(0.9f, 0.1f, 0.1f, 1f));
+                var redB = NewHiddenFallbackLilToon(
+                    "wide red b", new Color(0.9f, 0.1f, 0.1f, 1f));
+                redB.SetFloat("_Main2ndTexAngle", 1f);
+                var blue = NewHiddenFallbackLilToon(
+                    "wide blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var renderer = NewMeshRenderer(
+                    root, "body", sourceMesh, redA, redB, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var sourceBefore = MeshDigest(sourceMesh);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    renderer.sharedMaterials, Is.EqualTo(new[] { redA, blue }));
+                Assert.That(
+                    state.MergeGroups.Single().Stage,
+                    Is.EqualTo(MergeStage.Canonical));
+                Assert.That(
+                    state.MergeUseRefusals.Single().Refusal,
+                    Is.EqualTo(MergeUseRefusal.IdChannelInUse));
+                Assert.That(state.MergeUseRefusals.Single().SlotIndex, Is.EqualTo(2));
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                var builtUv = new List<Vector4>();
+                built.GetUVs(0, builtUv);
+                Assert.That(builtUv, Is.EqualTo(wide),
+                    "UV0.zw keeps the mesh's own data");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
             }
             finally
             {
