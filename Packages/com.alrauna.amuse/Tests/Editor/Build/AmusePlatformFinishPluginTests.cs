@@ -64,6 +64,89 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void TheMergePassRunsLastInPlatformFinish()
+        {
+            var names = ResolvedPlatformFinishPassNames();
+
+            Assert.That(names, Has.Count.GreaterThanOrEqualTo(2),
+                "fixture precondition: the resolver must list the" +
+                " AMUSE passes");
+            Assert.That(names[names.Count - 2],
+                Is.EqualTo(AtlasPass.PassName));
+            Assert.That(names[names.Count - 1],
+                Is.EqualTo(MergePass.PassName),
+                "the merge pass must be the last AMUSE pass, after the" +
+                " atlas pass");
+        }
+
+        /// <summary>
+        /// The display names of the AMUSE plugin's PlatformFinish
+        /// passes, in the order the NDMF resolver orders them. The
+        /// resolver is internal to NDMF, so the test reaches it by
+        /// reflection and resolves the AMUSE plugin alone on the
+        /// VRChat avatar platform.
+        /// </summary>
+        private static List<string> ResolvedPlatformFinishPassNames()
+        {
+            var ndmf = typeof(BuildContext).Assembly;
+            var resolverType = ndmf.GetType(
+                "nadena.dev.ndmf.PluginResolver", throwOnError: true);
+            var resolver = System.Activator.CreateInstance(
+                resolverType,
+                BindingFlags.Instance | BindingFlags.Public |
+                    BindingFlags.NonPublic,
+                null,
+                new object[]
+                {
+                    new[] { typeof(AmusePlatformFinishPlugin) },
+                    VrChatAvatarPlatformName.Instance,
+                    false,
+                },
+                null);
+            var phases = (System.Collections.IEnumerable)resolverType
+                .GetProperty(
+                    "Passes",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(resolver);
+
+            var names = new List<string>();
+            foreach (var entry in phases)
+            {
+                var tuple = (System.Runtime.CompilerServices.ITuple)entry;
+                if (!Equals(tuple[0], BuildPhase.PlatformFinish))
+                {
+                    continue;
+                }
+
+                foreach (var pass in (System.Collections.IEnumerable)tuple[1])
+                {
+                    var description = (string)pass.GetType()
+                        .GetProperty(
+                            "Description",
+                            BindingFlags.Instance |
+                                BindingFlags.NonPublic)
+                        .GetValue(pass);
+                    if (description.StartsWith("AMUSE "))
+                    {
+                        names.Add(description);
+                    }
+                }
+            }
+
+            return names;
+        }
+
+        private sealed class VrChatAvatarPlatformName : INDMFPlatformProvider
+        {
+            internal static readonly VrChatAvatarPlatformName Instance =
+                new VrChatAvatarPlatformName();
+
+            public string QualifiedName => WellKnownPlatforms.VRChatAvatar30;
+
+            public string DisplayName => "AMUSE pass order test VRChat";
+        }
+
+        [Test]
         public void PlatformFinishBarrierRunsAfterAnonymousOptimizingProducer()
         {
             using var armed = SyntheticPluginScope.Arm();
@@ -9514,6 +9597,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sequence.Run(
                     AtlasPass.PassName,
                     AtlasPass.Execute);
+
+                // Production pass seven: the merge pass runs last and
+                // reports the footprint.
+                sequence.Run(
+                    MergePass.PassName,
+                    MergePass.Execute);
             }
         }
 

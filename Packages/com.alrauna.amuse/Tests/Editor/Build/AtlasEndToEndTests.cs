@@ -136,10 +136,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// The production pass sequence on the dedicated platform: the
         /// structural graph check, one animator scope around the
         /// bindings capture, the production barrier, and apply, then
-        /// the extension free window close and atlas pass, each in the
-        /// production order. A probe before the atlas pass records the
-        /// alpha separation outputs the atlas path replaces. A probe
-        /// after it records the live object registry.
+        /// the extension free window close, atlas pass, and merge
+        /// pass, each in the production order. A probe before the
+        /// atlas pass records the alpha separation outputs the atlas
+        /// path replaces. A probe after it records the live object
+        /// registry. The merge pass runs last because it reports the
+        /// footprint.
         /// </summary>
         [RunsOnPlatforms(EndToEndPlatformName)]
         public sealed class AtlasEndToEndPlugin : Plugin<AtlasEndToEndPlugin>
@@ -188,6 +190,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sequence.Run("AMUSE test pre atlas probe", ProbeBeforeAtlas);
                 sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
                 sequence.Run("AMUSE test post atlas probe", ProbeAfterAtlas);
+                sequence.Run(MergePass.PassName, MergePass.Execute);
             }
 
             private static void ProbeBeforeAtlas(BuildContext context)
@@ -1993,6 +1996,53 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
             finally
             {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 12: a footprint line that only the atlas path
+        /// prints. Alpha separation alone splits one slot and atlasing
+        /// is off, so the merge pass, the last AMUSE pass, must still
+        /// print exactly one footprint line. ---
+        /// </summary>
+        [Test]
+        public void TheFootprintLineStillPrintsOnceWhenOnlyAlphaSeparationChangedTheAvatar()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE footprint alpha only");
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var (renderer, _, _, _) = NewSplitFixture(root);
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(
+                    () => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials,
+                    Has.Length.EqualTo(3),
+                    "fixture precondition: alpha separation must split" +
+                    " one submesh and append one slot");
+                Assert.That(state.ReachedAtlasAnalysis, Is.False,
+                    "fixture precondition: atlasing must not run");
+                Assert.That(
+                    EntriesWithKey(reports, "amuse.footprint.Summary"),
+                    Has.Count.EqualTo(1),
+                    "an avatar that only alpha separation changed must" +
+                    " report exactly one footprint line");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                AlphaSeparationSplitTests.DeleteSplitFolder();
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

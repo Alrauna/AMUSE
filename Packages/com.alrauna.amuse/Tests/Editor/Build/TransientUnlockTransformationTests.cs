@@ -1645,6 +1645,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sequence.Run(
                     AtlasPass.PassName,
                     AtlasPass.Execute);
+
+                // Production pass seven. The merge pass runs extension
+                // free after the atlas pass.
+                sequence.Run(
+                    MergePass.PassName,
+                    MergePass.Execute);
             }
 
             private static void BarrierPass(BuildContext context)

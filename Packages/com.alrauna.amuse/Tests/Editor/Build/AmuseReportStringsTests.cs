@@ -79,6 +79,41 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void EveryMergeAvatarRefusalCauseHasPlainEnglishStrings()
+        {
+            foreach (MergeAvatarRefusal cause in
+                Enum.GetValues(typeof(MergeAvatarRefusal)))
+            {
+                if (cause == MergeAvatarRefusal.None)
+                {
+                    continue;
+                }
+
+                var key = AmuseReportStrings.MergeKey(cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key), Is.True,
+                    "missing title for " + cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key + ":description"), Is.True,
+                    "missing description for " + cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key + ":hint"), Is.True,
+                    "missing hint for " + cause);
+            }
+        }
+
+        [Test]
+        public void MergeRefusalThrowsOnNone()
+        {
+            Assert.That(
+                () => AmuseReports.MergeRefusal(
+                    null, MergeAvatarRefusal.None),
+                Throws.InvalidOperationException,
+                "None is not a refusal, so the report helper must" +
+                " reject it");
+        }
+
+        [Test]
         public void EveryAlphaUnknownKindHasPlainEnglishSentence()
         {
             var reasons = new[]

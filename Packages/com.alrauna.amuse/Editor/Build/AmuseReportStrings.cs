@@ -829,6 +829,32 @@ namespace Alrauna.Amuse.Editor.Build
                 "renamed properties of this locked material, then run " +
                 "the build again.",
 
+            // --- Merge avatar refusals ---
+            ["amuse.merge.ExtraMemoryOutOfRange"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.ExtraMemoryOutOfRange:description"] =
+                "Extra Memory must be from 0 to 500 MB. Every " +
+                "material slot keeps its material.",
+            ["amuse.merge.ExtraMemoryOutOfRange:hint"] =
+                "Set Extra Memory to a value from 0 to 500 MB.",
+
+            ["amuse.merge.UnsupportedBuildTarget"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.UnsupportedBuildTarget:description"] =
+                "Material merging runs only for Windows builds. Every " +
+                "material slot keeps its material.",
+            ["amuse.merge.UnsupportedBuildTarget:hint"] =
+                "Build for Windows to use material merging.",
+
+            ["amuse.merge.AnimationGraphUnavailable"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.AnimationGraphUnavailable:description"] =
+                "AMUSE could not read the animation graph of the " +
+                "avatar. Every material slot keeps its material.",
+            ["amuse.merge.AnimationGraphUnavailable:hint"] =
+                "Check the console for the animation graph error, " +
+                "then build again.",
+
             // --- Atlas refusals ---
             ["amuse.atlas.UnsupportedBuildTarget"] =
                 "AMUSE did not atlas this avatar.",
@@ -1435,6 +1461,18 @@ namespace Alrauna.Amuse.Editor.Build
         {
             return Prefix + "atlas." + cause;
         }
+
+        /// <summary>
+        /// The report key for one avatar-scope merge refusal. The
+        /// refusal vocabulary maps one-to-one, and
+        /// <see cref="MergeAvatarRefusal.None"/> never names a fact
+        /// because the report helper rejects it outright.
+        /// </summary>
+        internal static string MergeKey(MergeAvatarRefusal cause)
+        {
+            return Prefix + "merge." + cause;
+        }
+
         /// <summary>
         /// The report key for one texture capture refusal family. The slot
         /// resolution carries the refusal records; a report names the exact

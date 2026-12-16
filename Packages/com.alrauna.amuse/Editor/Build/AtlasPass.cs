@@ -95,7 +95,6 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             ExecuteAtlas(context, state, optimizer);
-            ReportFootprint(context, state);
         }
 
         /// <summary>
@@ -131,34 +130,6 @@ namespace Alrauna.Amuse.Editor.Build
             state.ReachedAtlasAnalysis = true;
             Run(context, state, optimizer);
             Report(context, state);
-        }
-
-        /// <summary>
-        /// Reports the material slots and 2D texture bytes before and
-        /// after AMUSE. This pass is the last AMUSE pass, so the second
-        /// capture is the final AMUSE state. It reports for alpha
-        /// separation too, so it runs whether or not atlasing ran. An
-        /// avatar that AMUSE did not change gets no entry.
-        /// </summary>
-        private static void ReportFootprint(
-            BuildContext context,
-            AmusePlatformFinishState state)
-        {
-            var before = state.FootprintBefore;
-            if (before == null)
-            {
-                return;
-            }
-
-            var after = AvatarFootprint.Capture(context.AvatarRootObject);
-            if (after.MaterialSlotCount == before.MaterialSlotCount &&
-                after.Texture2DBytes == before.Texture2DBytes)
-            {
-                return;
-            }
-
-            AmuseReports.FootprintLine(
-                context.AvatarRootObject, before, after);
         }
 
         /// <summary>

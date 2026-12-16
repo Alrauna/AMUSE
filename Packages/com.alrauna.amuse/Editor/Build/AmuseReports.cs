@@ -704,6 +704,32 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// One Information entry per avatar-scope merge refusal, with
+        /// the avatar root as its clickable context. The entry states
+        /// what stopped and what the avatar keeps, so a refusal is a
+        /// normal outcome and never a build failure. A
+        /// <see cref="MergeAvatarRefusal.None"/> is not a refusal, so
+        /// it throws.
+        /// </summary>
+        internal static void MergeRefusal(
+            GameObject avatarRoot, MergeAvatarRefusal refusal)
+        {
+            if (refusal == MergeAvatarRefusal.None)
+            {
+                throw new InvalidOperationException(
+                    "MergeAvatarRefusal.None is not a refusal.");
+            }
+
+            using (ErrorReport.WithContextObject(avatarRoot))
+            {
+                ErrorReport.ReportError(
+                    Localizer,
+                    ErrorSeverity.Information,
+                    AmuseReportStrings.MergeKey(refusal));
+            }
+        }
+
+        /// <summary>
         /// One Information entry per refused atlas use. The title names
         /// the slot, the renderer, and the material, because the build
         /// copy is gone after Play mode ends. The description ends with
