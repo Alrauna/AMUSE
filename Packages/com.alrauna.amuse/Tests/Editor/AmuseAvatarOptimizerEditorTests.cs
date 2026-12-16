@@ -239,6 +239,50 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         /// <summary>
+        /// --- Falsifier 8a: a Material Merging switch that is missing,
+        /// draws above the Atlasing switch, or draws a constant. Stored
+        /// true, the value that differs from the default, must draw
+        /// checked, after the Atlasing switch. ---
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TheMaterialMergingSwitchDrawsBelowTheAtlasingSwitch()
+        {
+            var component = NewHiddenComponent();
+            SetSwitch(component, "_materialMergingEnabled", true);
+            var order = new List<string>();
+            var drawn = new List<bool>();
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                .OnAtlasingToggleDrawnForTest = _ => order.Add("Atlasing");
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                .OnMergingToggleDrawnForTest = value =>
+                {
+                    order.Add("Merging");
+                    drawn.Add(value);
+                };
+            try
+            {
+                yield return RepaintThroughHostWindow(component);
+            }
+            finally
+            {
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                    .OnAtlasingToggleDrawnForTest = null;
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                    .OnMergingToggleDrawnForTest = null;
+            }
+
+            Assert.That(order, Does.Contain("Merging"),
+                "the Material Merging switch must draw");
+            Assert.That(order.IndexOf("Merging"),
+                Is.EqualTo(order.IndexOf("Atlasing") + 1),
+                "the Material Merging switch draws right below Atlasing");
+            Assert.That(drawn.Last(), Is.True,
+                "a stored true must draw checked");
+            Assert.That(component.MaterialMergingEnabled, Is.True,
+                "a plain repaint must not rewrite the switch");
+        }
+
+        /// <summary>
         /// --- Falsifier 8: a page size control that clamps the stored
         /// value on a plain repaint, or that shows no warning. The
         /// build refuses a stored 9000, so the inspector must name
@@ -276,6 +320,62 @@ namespace Alrauna.Amuse.Tests.Editor
             Assert.That(helpBoxes, Contains.Item(
                 Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
                     .OutOfBandWarning("Protected Mip Levels", 20, 14)));
+        }
+
+        [UnityTest]
+        public IEnumerator MergeSettingsHeaderDrawsAfterTheAtlasSettings()
+        {
+            var component = NewHiddenComponent();
+            var headersDrawn = new List<string>();
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnFoldoutHeaderDrawnForTest =
+                header => headersDrawn.Add(header);
+            try
+            {
+                yield return RepaintThroughHostWindow(component);
+            }
+            finally
+            {
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                    .OnFoldoutHeaderDrawnForTest = null;
+            }
+
+            Assert.That(headersDrawn, Contains.Item("Merge Settings"),
+                "the merge settings header must draw under the reveal");
+            Assert.That(headersDrawn.LastIndexOf("Merge Settings"),
+                Is.GreaterThan(headersDrawn.LastIndexOf("Atlas Settings")),
+                "the merge settings draw after the atlas settings");
+        }
+
+        /// <summary>
+        /// --- Falsifier 8b: an Extra Memory control that clamps the
+        /// stored value on a plain repaint, or that shows no warning.
+        /// A stored 600 lies above the 500 MB limit, so the inspector
+        /// must name it and leave it for the user to change. ---
+        /// </summary>
+        [UnityTest]
+        public IEnumerator OutOfRangeExtraMemoryDrawsAWarningAndKeepsTheValue()
+        {
+            var component = NewHiddenComponent();
+            SetStored(component, "_extraMemoryMegabytes", 600);
+            var helpBoxes = new List<string>();
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                .OnHelpBoxDrawnForTest = (message, type) =>
+                    helpBoxes.Add(message);
+            try
+            {
+                yield return RepaintThroughHostWindow(component);
+            }
+            finally
+            {
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                    .OnHelpBoxDrawnForTest = null;
+            }
+
+            Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(600),
+                "a plain repaint rewrote the stored extra memory");
+            Assert.That(helpBoxes, Contains.Item(
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
+                    .OutOfBandWarning("Extra Memory (MB)", 600, 500)));
         }
 
         /// <summary>

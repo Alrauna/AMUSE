@@ -250,6 +250,43 @@ namespace Alrauna.Amuse.Runtime
         private int _protectedMipLevelCount = 1;
 
         /// <summary>
+        /// The material merging master switch. Off stops merging only:
+        /// nothing is analyzed, mutated, or reported for it. Merging is
+        /// experimental and off by default. A component saved before this
+        /// field existed reads false, because Unity fills a missing
+        /// serialized field from the initializer. Presets never write it.
+        /// Merging design section 6.10.
+        /// </summary>
+        [ToggleLeft]
+        [SerializeField]
+        private bool _materialMergingEnabled;
+
+        /// <summary>
+        /// The most memory, in MB per avatar, that merging may add. It
+        /// counts texture pages and arrays whose sources stay in use, plus
+        /// vertex growth. Valid values run from 0 to 500. 1 MB is
+        /// 1,048,576 bytes. Merging design section 6.10.
+        /// </summary>
+        [SerializeField]
+        private int _extraMemoryMegabytes;
+
+        /// <summary>
+        /// True when the user admits merges in which a use runs shader
+        /// code it did not run before. Merging design section 6.10.
+        /// </summary>
+        [SerializeField]
+        private bool _allowAddedShaderWork;
+
+        /// <summary>
+        /// True when the user admits merges of opaque and cutout uses that
+        /// are not next to each other in one renderer, so their draw order
+        /// can change. It mirrors Allow Depth Test Change. The default of
+        /// true matches the Normal preset. Merging design section 6.10.
+        /// </summary>
+        [SerializeField]
+        private bool _allowDrawOrderChange = true;
+
+        /// <summary>
         /// True when the user opened the advanced options. This is
         /// inspector-only state: the build never reads it. It is
         /// serialized so Reset and Undo treat it like every other
@@ -293,6 +330,10 @@ namespace Alrauna.Amuse.Runtime
             _atlasingEnabled = false;
             _maximumAtlasPageSize = 8192;
             _protectedMipLevelCount = 1;
+            _materialMergingEnabled = false;
+            _extraMemoryMegabytes = 0;
+            _allowAddedShaderWork = false;
+            _allowDrawOrderChange = true;
             _advancedSettingsRevealed = false;
         }
 
@@ -481,6 +522,38 @@ namespace Alrauna.Amuse.Runtime
         /// from 1 to 14. Design section 11.
         /// </summary>
         public int ProtectedMipLevelCount => _protectedMipLevelCount;
+
+        /// <summary>
+        /// The most extra memory merging accepts, in MB per avatar. 500 MB
+        /// is 524,288,000 bytes, the atlas avatar limit. Merging design
+        /// section 6.10.
+        /// </summary>
+        public const int MaximumExtraMemoryMegabytes = 500;
+
+        /// <summary>
+        /// True when build-time material merging runs for this component.
+        /// Merging is experimental and off by default.
+        /// </summary>
+        public bool MaterialMergingEnabled => _materialMergingEnabled;
+
+        /// <summary>
+        /// The most memory merging may add, in MB per avatar, as stored.
+        /// Valid values run from 0 to 500.
+        /// </summary>
+        public int ExtraMemoryMegabytes => _extraMemoryMegabytes;
+
+        /// <summary>
+        /// True when merging may admit a use that runs shader code it did
+        /// not run before.
+        /// </summary>
+        public bool AllowAddedShaderWork => _allowAddedShaderWork;
+
+        /// <summary>
+        /// True when merging may admit opaque and cutout uses that are not
+        /// next to each other in one renderer, so their draw order can
+        /// change.
+        /// </summary>
+        public bool AllowDrawOrderChange => _allowDrawOrderChange;
 
         /// <summary>
         /// An upgraded component must keep proofing every source with the

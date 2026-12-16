@@ -214,6 +214,50 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         [Test]
+        public void ApplyingAPresetWritesTheThreeMergeSettingsButNeverTheMergeSwitch()
+        {
+            var go = new GameObject("Root");
+            try
+            {
+                var optimizer = go.AddComponent<AmuseAvatarOptimizer>();
+
+                // Move the switch and the three merge settings away from
+                // the shipped Safe values first, so the apply must write
+                // each setting back and must leave the switch alone.
+                var serialized = new UnityEditor.SerializedObject(optimizer);
+                serialized.FindProperty("_materialMergingEnabled")
+                    .boolValue = true;
+                serialized.FindProperty("_extraMemoryMegabytes")
+                    .intValue = 12;
+                serialized.FindProperty("_allowAddedShaderWork")
+                    .boolValue = true;
+                serialized.FindProperty("_allowDrawOrderChange")
+                    .boolValue = true;
+                serialized.ApplyModifiedProperties();
+
+                Assert.That(PresetFileStore.TryLoadAll(
+                        out var presets, out var failedFile,
+                        out var refusal),
+                    Is.True, failedFile + ": " + refusal);
+                var safe = presets.Single(
+                    preset => preset.Name == "Safe");
+
+                serialized.Update();
+                PresetApplier.Apply(safe, serialized);
+
+                Assert.That(optimizer.ExtraMemoryMegabytes, Is.EqualTo(0));
+                Assert.That(optimizer.AllowAddedShaderWork, Is.False);
+                Assert.That(optimizer.AllowDrawOrderChange, Is.False);
+                Assert.That(optimizer.MaterialMergingEnabled, Is.True,
+                    "a preset never touches the merge switch");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
         public void ApplyWritesAllEighteenFields()
         {
             var go = new GameObject("Root");

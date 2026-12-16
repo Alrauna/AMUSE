@@ -138,6 +138,50 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
 
+        [Test]
+        public void ANewComponentHasMaterialMergingOffAndStrictBudgets()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                Assert.That(component.MaterialMergingEnabled, Is.False);
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(0));
+                Assert.That(component.AllowAddedShaderWork, Is.False);
+                Assert.That(component.AllowDrawOrderChange, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void AComponentSavedBeforeMergingExistedReadsMergingOff()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                // A payload saved before merging existed carries none of
+                // the four merge fields. Its atlas switch is on, so the
+                // load is observable.
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                var legacyJson =
+                    "{\"MonoBehaviour\":{\"_atlasingEnabled\":true}}";
+                EditorJsonUtility.FromJsonOverwrite(legacyJson, component);
+                Assert.That(component.AtlasingEnabled, Is.True,
+                    "the legacy payload must load");
+                Assert.That(component.MaterialMergingEnabled, Is.False);
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(0));
+                Assert.That(component.AllowAddedShaderWork, Is.False);
+                Assert.That(component.AllowDrawOrderChange, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         private static IEnumerable<TestCaseData> SwitchFieldRows()
         {
             // The reveal toggle stores on the component, so the engine

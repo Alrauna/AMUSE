@@ -12,7 +12,8 @@ namespace Alrauna.Amuse.Tests.Editor
             return new OptimizerPreset(
                 "Normal", "Shipped defaults.", true, true, true,
                 4, 3, 128, 128, 25, 25, 5, 5, 100, 100, 100,
-                true, true, true, true);
+                true, true, true, true,
+                0, false, true);
         }
 
         [Test]
@@ -55,7 +56,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void FlippingAnyOneFieldValueBreaksTheMatch()
         {
             var preset = ShippedDefaults();
-            // --- Falsifier 6: A preset press that matches only the transparent fields presses while a cutout value differs. The eighteen-row flip table fails it. ---
+            // --- Falsifier 6: A preset press that matches only the transparent fields presses while a cutout value differs. The twenty-one-row flip table fails it. ---
             var fields = new (string name, object value)[]
             {
                 ("_alphaSeparatorEnabled", false),
@@ -76,6 +77,9 @@ namespace Alrauna.Amuse.Tests.Editor
                 ("_ignoreOutOfRangeMaterialSlots", false),
                 ("_acceptDesktopAnisotropyDifferences", false),
                 ("_acceptMobileAnisotropyDifferences", false),
+                ("_extraMemoryMegabytes", 12),
+                ("_allowAddedShaderWork", true),
+                ("_allowDrawOrderChange", false),
             };
 
             foreach (var field in fields)

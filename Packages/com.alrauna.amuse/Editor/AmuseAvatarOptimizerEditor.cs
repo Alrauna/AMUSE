@@ -37,6 +37,12 @@ namespace Alrauna.Amuse.Editor
         private bool _atlasSettingsOpen = true;
 
         /// <summary>
+        /// The Merge Settings foldout state lives in the editor
+        /// session, like the states above. It starts open.
+        /// </summary>
+        private bool _mergeSettingsOpen = true;
+
+        /// <summary>
         /// The two foldout states live in the editor session, like
         /// the two states above. No serialized field stores them, so
         /// presets, Undo, and Reset stay untouched.
@@ -85,6 +91,7 @@ namespace Alrauna.Amuse.Editor
         internal static Action<bool> OnCutoutSeparatorToggleDrawnForTest;
         internal static Action<bool> OnTransparentSeparatorToggleDrawnForTest;
         internal static Action<bool> OnAtlasingToggleDrawnForTest;
+        internal static Action<bool> OnMergingToggleDrawnForTest;
         internal static Action<AtlasPageSet> OnAtlasPageSetDrawnForTest;
         internal static Action<AtlasUseRefusalRecord> OnAtlasRefusalDrawnForTest;
 
@@ -233,12 +240,19 @@ namespace Alrauna.Amuse.Editor
             OnAtlasingToggleDrawnForTest?.Invoke(atlasSwitch.boolValue);
             serializedObject.ApplyModifiedProperties();
 
+            var mergeSwitch = serializedObject.FindProperty(
+                "_materialMergingEnabled");
+            EditorGUILayout.PropertyField(mergeSwitch, MergingSwitchContent);
+            OnMergingToggleDrawnForTest?.Invoke(mergeSwitch.boolValue);
+            serializedObject.ApplyModifiedProperties();
+
             DrawMaterialTransformations();
 
             if (DrawSettings())
             {
                 DrawAlphaSeparatorSettings();
                 DrawAtlasSettings();
+                DrawMergeSettings();
             }
 
             if (AmuseBuildStatusStore.TryGet(out var status))
@@ -775,7 +789,7 @@ namespace Alrauna.Amuse.Editor
         /// <summary>
         /// The preset row. One button per shipped preset file, in the
         /// fixed order safe, normal, aggressive. A button presses only
-        /// while the component matches that preset on all eighteen
+        /// while the component matches that preset on all twenty-one
         /// fields, so the pressed state is always honest and never
         /// stored. A broken preset file turns the row off with a
         /// warning, because a row over a partial preset universe could
@@ -835,6 +849,42 @@ namespace Alrauna.Amuse.Editor
             "draw calls. Texture memory can grow. Turn this on to " +
             "atlas this avatar. While it is off, nothing is analyzed, " +
             "moved, or reported for the feature.");
+
+        /// <summary>
+        /// The Material Merging master row copy. Merging design
+        /// section 6.10.
+        /// </summary>
+        private static readonly GUIContent MergingSwitchContent = new GUIContent(
+            "Material Merging (Experimental)",
+            "Merges supported materials into fewer materials, so the " +
+            "avatar needs fewer draw calls. It is experimental and off " +
+            "by default. Materials that AMUSE cannot prove stay as they " +
+            "are and get a report line. Presets do not change this " +
+            "switch. While it is off, nothing is analyzed, merged, or " +
+            "reported for the feature.");
+
+        private static readonly GUIContent ExtraMemoryContent = new GUIContent(
+            "Extra Memory (MB)",
+            "The most memory, in MB, that merging may add to this " +
+            "avatar. Texture pages and added vertices count toward it. " +
+            "A merge that needs more memory does not happen and gets " +
+            "a report line. The value 0 allows only merges that add " +
+            "no memory. The largest value is 500.");
+
+        private static readonly GUIContent AllowAddedShaderWorkContent = new GUIContent(
+            "Allow Added Shader Work",
+            "Turn this on to allow a merge in which a material runs " +
+            "shader code it did not run before. The GPU can then do " +
+            "more work for that material. Off keeps such materials " +
+            "apart.");
+
+        private static readonly GUIContent AllowDrawOrderChangeContent = new GUIContent(
+            "Allow Draw Order Change",
+            "Turn this on to allow a merge of opaque and cutout " +
+            "materials that do not draw next to each other in one " +
+            "renderer. Their draw order can then change. Overlapping " +
+            "parts at equal depth can look different. Off keeps such " +
+            "materials apart. The Safe preset turns this off.");
 
         private static readonly GUIContent MaximumPageSizeContent = new GUIContent(
             "Maximum Page Size",
@@ -1226,6 +1276,70 @@ namespace Alrauna.Amuse.Editor
                     }
 
                     EditorGUIUtility.labelWidth = previousWidth;
+                }
+            }
+
+            serializedObject.ApplyModifiedProperties();
+        }
+
+        /// <summary>
+        /// The Merge Settings foldout. It holds the merge budget and
+        /// the two merge permissions under the Advanced Settings
+        /// reveal, after the Atlas Settings. A stored Extra Memory
+        /// value outside its range draws the out-of-band warning. The
+        /// control writes only when the user changes it.
+        /// </summary>
+        private void DrawMergeSettings()
+        {
+            using (new EditorGUI.IndentLevelScope(2))
+            {
+                _mergeSettingsOpen = EditorGUILayout.Foldout(
+                    _mergeSettingsOpen, "Merge Settings",
+                    EditorStyles.foldoutHeader);
+                OnFoldoutHeaderDrawnForTest?.Invoke("Merge Settings");
+                if (!_mergeSettingsOpen)
+                {
+                    return;
+                }
+
+                using (new EditorGUI.IndentLevelScope())
+                {
+                    var previousWidth = EditorGUIUtility.labelWidth;
+                    var rowIndent = EditorGUI.IndentedRect(
+                        new Rect(0f, 0f, 0f, 0f)).x;
+                    EditorGUIUtility.labelWidth = AlphaSeparatorLabelWidth(
+                        EditorStyles.label.CalcSize(ExtraMemoryContent).x,
+                        rowIndent,
+                        EditorGUIUtility.currentViewWidth - rowIndent);
+                    var extraMemory = serializedObject.FindProperty(
+                        "_extraMemoryMegabytes");
+                    WarnWhenOutOfBand(
+                        ExtraMemoryContent.text,
+                        extraMemory.intValue,
+                        0,
+                        AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes);
+                    EditorGUI.BeginChangeCheck();
+                    var megabytes = EditorGUILayout.DelayedIntField(
+                        ExtraMemoryContent,
+                        Mathf.Clamp(
+                            extraMemory.intValue,
+                            0,
+                            AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes));
+                    if (EditorGUI.EndChangeCheck())
+                    {
+                        extraMemory.intValue = Mathf.Clamp(
+                            megabytes,
+                            0,
+                            AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes);
+                    }
+                    EditorGUIUtility.labelWidth = previousWidth;
+
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("_allowAddedShaderWork"),
+                        AllowAddedShaderWorkContent);
+                    EditorGUILayout.PropertyField(
+                        serializedObject.FindProperty("_allowDrawOrderChange"),
+                        AllowDrawOrderChangeContent);
                 }
             }
 
