@@ -3614,10 +3614,16 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AnimatorController controller = null;
             try
             {
-                var red = NewHiddenFallbackLilToon("canonical red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var redTwin = NewHiddenFallbackLilToon("canonical red twin", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var green = NewHiddenFallbackLilToon("canonical green", new Color(0.2f, 0.75f, 0.3f, 1f));
-                var greenTwin = NewHiddenFallbackLilToon("canonical green twin", new Color(0.2f, 0.75f, 0.3f, 1f));
+                var redTexture = ImportTexture(
+                    "canonical red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var greenTexture = ImportTexture(
+                    "canonical green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
+                // Twins share one texture, so each tuple stays live-equal.
+                var red = NewPatternLilToon("canonical red", redTexture);
+                var redTwin = NewPatternLilToon("canonical red twin", redTexture);
+                var green = NewPatternLilToon("canonical green", greenTexture);
+                var greenTwin = NewPatternLilToon("canonical green twin", greenTexture);
+                var textures = new[] { redTexture, greenTexture };
                 var sourceMesh = Track(NewSplitQuadMesh());
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, redTwin);
                 var swap = Track(NewTupleClip("canonical swap", (0f, green, greenTwin), (1f, red, redTwin)));
@@ -3643,6 +3649,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var materialsBefore = materials.Select(MaterialDigest).ToArray();
                 var meshBefore = MeshDigest(sourceMesh);
                 var clipsBefore = sources.Select(SwapClipDigest).ToArray();
+                var texturesBefore = textures.Select(TextureDigest).ToArray();
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -3690,6 +3697,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(meshBefore));
                 Assert.That(materials.Select(MaterialDigest), Is.EqualTo(materialsBefore));
                 Assert.That(sources.Select(SwapClipDigest), Is.EqualTo(clipsBefore));
+                Assert.That(textures.Select(TextureDigest), Is.EqualTo(texturesBefore));
             }
             finally
             {

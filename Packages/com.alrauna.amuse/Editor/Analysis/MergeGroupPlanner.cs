@@ -2042,7 +2042,8 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <summary>
         /// The plan of one group from its parts. A within-renderer group
         /// has one part. Its own bytes are the bytes of its parts and of
-        /// its pages, arrays and tuple tables. It needs the clone of
+        /// its pages and arrays, with its own table, or the table of
+        /// each tuple in a swap group. It needs the clone of
         /// each mesh a generated part writes, and the UV0 widening of
         /// the renderers d4rk might merge when
         /// <paramref name="widening"/> is not 0.
