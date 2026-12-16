@@ -439,7 +439,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// by 128 target. The quad spans the unit square, so the camera
         /// sits at its center and maps one texel row per rendered row.
         /// </summary>
-        internal static Color32[] RenderQuad(MeshRenderer renderer)
+        internal static Color32[] RenderQuad(Renderer renderer)
         {
             var cameraObject = new GameObject(
                 "AMUSE atlas render camera");
