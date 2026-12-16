@@ -737,7 +737,8 @@ namespace Alrauna.Amuse.Editor.Host
 
             /// <summary>
             /// d4rk compares keys with != (:1651), so a NaN key never
-            /// matches. Each NaN gets a text no other key shares.
+            /// matches. Each NaN gets a text no other key shares. The
+            /// receiver fingerprint uses the same text.
             /// </summary>
             private string KeyText(float value)
             {
@@ -1134,7 +1135,7 @@ namespace Alrauna.Amuse.Editor.Host
             /// transform), and every setting field. Null when a value cannot
             /// be read.
             /// </summary>
-            private static string SettingsFingerprint(
+            private string SettingsFingerprint(
                 MonoBehaviour receiver, SerializedObject serialized)
             {
                 var rootProperty = serialized.FindProperty("rootTransform");
@@ -1163,9 +1164,12 @@ namespace Alrauna.Amuse.Editor.Host
 
             /// <summary>
             /// Appends a property and every child to the fingerprint. False
-            /// for a property type AMUSE does not read.
+            /// for a property type AMUSE does not read. A string is read
+            /// whole and its char array is not entered. A NaN component
+            /// gets a text no other value shares, so it never matches, as
+            /// with the == of Vector3 and Quaternion equality.
             /// </summary>
-            private static bool AppendValue(StringBuilder builder, SerializedProperty property)
+            private bool AppendValue(StringBuilder builder, SerializedProperty property)
             {
                 var iterator = property.Copy();
                 var end = property.GetEndProperty();
@@ -1187,7 +1191,7 @@ namespace Alrauna.Amuse.Editor.Host
                             builder.Append(iterator.boolValue ? '1' : '0');
                             break;
                         case SerializedPropertyType.Float:
-                            builder.Append(iterator.floatValue.ToString("R", CultureInfo.InvariantCulture));
+                            builder.Append(KeyText(iterator.floatValue));
                             break;
                         case SerializedPropertyType.String:
                             builder.Append(iterator.stringValue.Length.ToString(CultureInfo.InvariantCulture))
@@ -1195,22 +1199,23 @@ namespace Alrauna.Amuse.Editor.Host
                             break;
                         case SerializedPropertyType.Vector3:
                             var v = iterator.vector3Value;
-                            builder.Append(v.x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                                .Append(v.y.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                                .Append(v.z.ToString("R", CultureInfo.InvariantCulture));
+                            builder.Append(KeyText(v.x)).Append(',')
+                                .Append(KeyText(v.y)).Append(',')
+                                .Append(KeyText(v.z));
                             break;
                         case SerializedPropertyType.Quaternion:
                             var q = iterator.quaternionValue;
-                            builder.Append(q.x.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                                .Append(q.y.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                                .Append(q.z.ToString("R", CultureInfo.InvariantCulture)).Append(',')
-                                .Append(q.w.ToString("R", CultureInfo.InvariantCulture));
+                            builder.Append(KeyText(q.x)).Append(',')
+                                .Append(KeyText(q.y)).Append(',')
+                                .Append(KeyText(q.z)).Append(',')
+                                .Append(KeyText(q.w));
                             break;
                         default:
                             return false;
                     }
                 }
-                while (iterator.Next(true) && !SerializedProperty.EqualContents(iterator, end));
+                while (iterator.Next(iterator.propertyType != SerializedPropertyType.String)
+                       && !SerializedProperty.EqualContents(iterator, end));
 
                 return true;
             }

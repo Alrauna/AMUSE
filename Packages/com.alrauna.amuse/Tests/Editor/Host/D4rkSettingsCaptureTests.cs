@@ -815,7 +815,13 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         private Component AddReceiver(
-            GameObject holder, Renderer[] targets, float radius = 0.5f, bool writeToMaterials = true)
+            GameObject holder,
+            Renderer[] targets,
+            float radius = 0.5f,
+            bool writeToMaterials = true,
+            string parameter = "",
+            string[] collisionTags = null,
+            Vector3? position = null)
         {
             var receiver = holder.AddComponent(
                 VrcType("VRC.SDK3.Dynamics.Contact.Components.VRCContactReceiver"));
@@ -829,6 +835,18 @@ namespace Alrauna.Amuse.Tests.Editor.Host
 
             write.boolValue = writeToMaterials;
             serialized.FindProperty("radius").floatValue = radius;
+            serialized.FindProperty("parameter").stringValue = parameter;
+            var tags = serialized.FindProperty("collisionTags");
+            tags.arraySize = collisionTags?.Length ?? 0;
+            for (var i = 0; i < tags.arraySize; i++)
+            {
+                tags.GetArrayElementAtIndex(i).stringValue = collisionTags[i];
+            }
+
+            if (position.HasValue)
+            {
+                serialized.FindProperty("position").vector3Value = position.Value;
+            }
             property.arraySize = targets.Length;
             for (var i = 0; i < targets.Length; i++)
             {
@@ -857,6 +875,64 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(
                 FactsOf(capture, "A").MaterialContactReceivers,
                 Is.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+        }
+
+        // Catches a fingerprint walk that enters strings: a string is an
+        // array of chars in SerializedObject, which the walk cannot read,
+        // so tagged receivers fell back to one key each. Real material
+        // contact receivers nearly always carry tags and a parameter.
+        [Test]
+        public void TaggedReceiversWithTheSameSettingsOnOneGameObjectShareAKey()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            var holder = Child(avatar, "Receivers");
+            var tags = new[] { "Hand", "Finger" };
+            AddReceiver(holder, new Renderer[] { a, b }, parameter: "Touch", collisionTags: tags);
+            AddReceiver(holder, new Renderer[] { a }, parameter: "Touch", collisionTags: tags);
+            var capture = Capture(avatar);
+            Assert.That(FactsOf(capture, "A").MaterialContactReceivers, Is.Not.Empty);
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
+                Is.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+        }
+
+        // Catches a tag difference lost in the fingerprint.
+        [Test]
+        public void ReceiversWithDifferentTagsOnOneGameObjectSplit()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            var holder = Child(avatar, "Receivers");
+            AddReceiver(holder, new Renderer[] { a, b }, collisionTags: new[] { "Hand" });
+            AddReceiver(holder, new Renderer[] { a }, collisionTags: new[] { "Foot" });
+            var capture = Capture(avatar);
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
+                Is.Not.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
+        }
+
+        // G11.2: catches a fingerprint that writes NaN as equal text. d4rk
+        // compares vectors with ==, so NaN components never match.
+        [Test]
+        public void ReceiversWithNaNSettingsNeverShareAKey()
+        {
+            var avatar = NewAvatar();
+            AddD4rk(avatar);
+            var a = AddSkinned(avatar, "A");
+            var b = AddSkinned(avatar, "B");
+            var holder = Child(avatar, "Receivers");
+            var nan = new Vector3(float.NaN, 0, 0);
+            AddReceiver(holder, new Renderer[] { a, b }, position: nan);
+            AddReceiver(holder, new Renderer[] { a }, position: nan);
+            var capture = Capture(avatar);
+            Assert.That(
+                FactsOf(capture, "A").MaterialContactReceivers,
+                Is.Not.EqualTo(FactsOf(capture, "B").MaterialContactReceivers));
         }
 
         // Catches receivers keyed by transform path only: receivers whose
