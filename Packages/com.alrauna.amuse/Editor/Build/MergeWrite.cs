@@ -1590,56 +1590,23 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>
         /// Records one group record per kept group and the merge totals
-        /// of the avatar. When a withdrawn group held a fixed cost that
-        /// kept groups still need, the first of them holds it instead,
-        /// so the totals state the bytes the build adds. Every use of a
-        /// shared group saves its draw call only when d4rk merges the
-        /// meshes, so it counts as d4rk-dependent.
+        /// of the avatar. <see cref="MergeGroupRecord.RecordsOf"/>
+        /// builds the records, so the inspector view shows the same
+        /// records.
         /// </summary>
         private static void Record(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,
             IReadOnlyList<MergeGroupPlan> kept)
         {
-            var paid = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var group in kept)
+            foreach (var record in MergeGroupRecord.RecordsOf(analysis, kept))
             {
-                paid.UnionWith(group.ChargedCosts);
-            }
-
-            foreach (var group in kept)
-            {
-                var uses =
-                    new List<(Renderer Renderer, int Slot, Material Material)>();
-                foreach (var index in group.UseIndices)
+                state.MergeGroups.Add(record);
+                state.MergedUseCount += record.Uses.Count;
+                state.MergeAddedBytes += record.AddedBytes;
+                if (record.D4rkDependent)
                 {
-                    var outcome = analysis.AdmittedOutcomes[index];
-                    uses.Add((outcome.Renderer, outcome.SlotIndex, outcome.Material));
-                }
-
-                var addedBytes = group.AddedBytes;
-                foreach (var cost in group.FixedCosts)
-                {
-                    if (paid.Add(cost.Key))
-                    {
-                        addedBytes += cost.Bytes;
-                    }
-                }
-
-                var d4rkDependent = group.Mode == MergeGroupMode.SharedForD4rk;
-                state.MergeGroups.Add(new MergeGroupRecord(
-                    group.Mode,
-                    group.Stage,
-                    group.ShaderRowName,
-                    uses,
-                    group.TextureRoutes,
-                    addedBytes,
-                    d4rkDependent));
-                state.MergedUseCount += group.UseIndices.Count;
-                state.MergeAddedBytes += addedBytes;
-                if (d4rkDependent)
-                {
-                    state.D4rkDependentUseCount += group.UseIndices.Count;
+                    state.D4rkDependentUseCount += record.Uses.Count;
                 }
             }
         }

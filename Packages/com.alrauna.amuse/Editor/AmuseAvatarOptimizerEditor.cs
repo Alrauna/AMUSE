@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -66,6 +67,17 @@ namespace Alrauna.Amuse.Editor
         private string _atlasPreviewKey;
 
         /// <summary>
+        /// The Material Merging view states live in the editor session,
+        /// like the Atlasing view states. The view starts open, and its
+        /// Not merged list starts closed. A changed key or Refresh
+        /// computes the merge view again.
+        /// </summary>
+        private bool _mergeTransformationsOpen = true;
+        private bool _mergeRefusalsOpen;
+        private MergePreviewResult _mergePreview;
+        private string _mergePreviewKey;
+
+        /// <summary>
         /// The current dry run instance. It owns its own renderer
         /// index, so replacing it restarts the pass sequence, and
         /// keeping it across passes lets one renderer compute per
@@ -110,6 +122,7 @@ namespace Alrauna.Amuse.Editor
             _dryRun?.Cancel(timeoutMs: 200);
             _dryRun = null;
             _atlasPreview = null;
+            _mergePreview = null;
         }
 
         internal void OnBeforeAssemblyReload()
@@ -117,6 +130,7 @@ namespace Alrauna.Amuse.Editor
             _dryRun?.Cancel(timeoutMs: 200);
             _dryRun = null;
             _atlasPreview = null;
+            _mergePreview = null;
         }
 
         internal void OnPlayModeStateChanged(PlayModeStateChange stateChange)
@@ -126,6 +140,7 @@ namespace Alrauna.Amuse.Editor
                 _dryRun?.Cancel(timeoutMs: 100);
                 _dryRun = null;
                 _atlasPreview = null;
+                _mergePreview = null;
             }
         }
 
@@ -304,11 +319,13 @@ namespace Alrauna.Amuse.Editor
                     _dryRun = null;
                     _dryRunCompletedLatched = false;
                     _atlasPreview = null;
+                    _mergePreview = null;
                 }
 
                 DrawAlphaSeparatorTransformations(
                     optimizer, avatarRoot, avatarKey);
                 DrawAtlasTransformations(optimizer);
+                DrawMergeTransformations(optimizer);
             }
         }
 
@@ -565,6 +582,171 @@ namespace Alrauna.Amuse.Editor
             {
                 EditorGUILayout.LabelField(RowText.NoRenderersSentence());
             }
+        }
+
+        /// <summary>
+        /// The nested Material Merging view. It shows which slots merge
+        /// together and which slots do not, each with its cause. It
+        /// computes on the layout pass when it opens, when an input
+        /// changes, and after Refresh, like the Atlasing view.
+        /// </summary>
+        private void DrawMergeTransformations(AmuseAvatarOptimizer optimizer)
+        {
+            _mergeTransformationsOpen = EditorGUILayout.Foldout(
+                _mergeTransformationsOpen,
+                "Material Merging",
+                EditorStyles.foldoutHeader);
+            OnFoldoutHeaderDrawnForTest?.Invoke("Material Merging");
+            if (!_mergeTransformationsOpen || optimizer == null)
+            {
+                return;
+            }
+
+            EditorGUILayout.LabelField(
+                RowText.MergeDisclosureSentence(),
+                EditorStyles.wordWrappedLabel);
+
+            if (Event.current.type == EventType.Layout)
+            {
+                var activeTarget = EditorUserBuildSettings.activeBuildTarget;
+                var key = MergePreview.InputKey(optimizer, activeTarget);
+                if (_mergePreview == null || key != _mergePreviewKey)
+                {
+                    try
+                    {
+                        _mergePreview = MergePreview.Compute(
+                            optimizer, activeTarget);
+                    }
+                    catch (Exception e)
+                    {
+                        // The same handling as the Atlasing view: the
+                        // console keeps the stack, and the view offers
+                        // Refresh.
+                        Debug.LogException(e);
+                        _mergePreview = MergePreviewResult.Error();
+                    }
+
+                    _mergePreviewKey = key;
+                }
+            }
+
+            var preview = _mergePreview;
+            if (preview == null)
+            {
+                return;
+            }
+
+            if (preview.Errored)
+            {
+                EditorGUILayout.HelpBox(
+                    RowText.MergeErroredSentence(), MessageType.Warning);
+                return;
+            }
+
+            if (preview.BannerSentence != null)
+            {
+                EditorGUILayout.HelpBox(
+                    preview.BannerSentence, MessageType.Info);
+                return;
+            }
+
+            long addedBytes = 0;
+            foreach (var group in preview.Groups)
+            {
+                addedBytes += group.AddedBytes;
+            }
+
+            EditorGUILayout.LabelField(
+                RowText.MergeSummarySentence(
+                    preview.MergedSlotCount,
+                    preview.SlotCount,
+                    preview.Groups.Count,
+                    addedBytes),
+                EditorStyles.wordWrappedLabel);
+
+            for (var index = 0; index < preview.Groups.Count; index++)
+            {
+                DrawMergeGroup(index, preview.Groups[index]);
+            }
+
+            if (preview.Refusals.Count > 0)
+            {
+                _mergeRefusalsOpen = EditorGUILayout.Foldout(
+                    _mergeRefusalsOpen,
+                    RowText.MergeNotMergedHeader(preview.Refusals.Count),
+                    true,
+                    EditorStyles.foldout);
+                if (_mergeRefusalsOpen)
+                {
+                    foreach (var record in preview.Refusals)
+                    {
+                        DrawMergeRefusal(record);
+                    }
+                }
+            }
+
+            if (preview.Groups.Count == 0 && preview.Refusals.Count == 0)
+            {
+                EditorGUILayout.LabelField(RowText.NoRenderersSentence());
+            }
+        }
+
+        /// <summary>
+        /// One merge group as a box: the title, the mode and stage, the
+        /// texture routes, the added memory, then the slot rows.
+        /// </summary>
+        private static void DrawMergeGroup(int index, MergeGroupRecord group)
+        {
+            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            {
+                EditorGUILayout.LabelField(
+                    "Group " + index + ": " + group.ShaderRowName,
+                    EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(
+                    AmuseReportStrings.Get("amuse.merge.Mode." + group.Mode) +
+                    " " +
+                    AmuseReportStrings.Get("amuse.merge.Stage." + group.Stage),
+                    EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(
+                    AmuseReports.TextureRoutesSentence(group.TextureRoutes),
+                    EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(
+                    "Adds " + AmuseReports.ByteSizePhrase(group.AddedBytes));
+                if (group.D4rkDependent)
+                {
+                    EditorGUILayout.LabelField(
+                        RowText.MergeD4rkDependentSentence(),
+                        EditorStyles.wordWrappedMiniLabel);
+                }
+
+                for (var id = 0; id < group.Uses.Count; id++)
+                {
+                    var use = group.Uses[id];
+                    DrawAtlasSlotFields(use.Renderer, use.Material, id > 0);
+                }
+            }
+
+            EditorGUILayout.Space(8);
+        }
+
+        /// <summary>
+        /// One slot that did not merge: the renderer and material
+        /// fields, then the slot, the cause and its detail.
+        /// </summary>
+        private static void DrawMergeRefusal(MergeUseRefusalRecord record)
+        {
+            DrawAtlasSlotFields(record.Renderer, record.Material, false);
+
+            var cause = AmuseReportStrings.Get(
+                AmuseReportStrings.MergeUseKey(record.Refusal) + ":short");
+            var text = "Slot " +
+                record.SlotIndex.ToString(CultureInfo.InvariantCulture) +
+                ": " + cause + "." +
+                (record.Detail.Length == 0 ? "" : " " + record.Detail);
+
+            EditorGUI.indentLevel++;
+            EditorGUILayout.LabelField(text, EditorStyles.wordWrappedLabel);
+            EditorGUI.indentLevel--;
         }
 
         /// <summary>

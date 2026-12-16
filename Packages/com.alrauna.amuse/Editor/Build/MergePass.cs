@@ -126,12 +126,7 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
-            var settings = new MergePlanSettings(
-                optimizer.ExtraMemoryMegabytes * 1_048_576L,
-                optimizer.AllowDrawOrderChange,
-                optimizer.AllowAddedShaderWork,
-                optimizer.MaximumAtlasPageSize,
-                optimizer.ProtectedMipLevelCount);
+            var settings = SettingsOf(optimizer);
             var d4rk = CaptureD4rk(avatarRoot, bindings, state.Lifecycle.BuildPath);
             state.D4rkSharingLimit = SharingLimitOf(d4rk.Presence);
             var analysis = MergeAnalysis.Analyze(
@@ -204,6 +199,22 @@ namespace Alrauna.Amuse.Editor.Build
 
             AmuseReports.FootprintLine(
                 context.AvatarRootObject, before, after);
+        }
+
+        /// <summary>
+        /// The merge plan settings of the component. Extra Memory is in
+        /// MB of 1,048,576 bytes. The build and the inspector view read
+        /// the same settings.
+        /// </summary>
+        internal static MergePlanSettings SettingsOf(
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
+        {
+            return new MergePlanSettings(
+                optimizer.ExtraMemoryMegabytes * 1_048_576L,
+                optimizer.AllowDrawOrderChange,
+                optimizer.AllowAddedShaderWork,
+                optimizer.MaximumAtlasPageSize,
+                optimizer.ProtectedMipLevelCount);
         }
 
         /// <summary>

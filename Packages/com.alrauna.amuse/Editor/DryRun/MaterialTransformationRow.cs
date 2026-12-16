@@ -358,6 +358,53 @@ namespace Alrauna.Amuse.Editor.DryRun
                 + count.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
+        internal static string MergeDisclosureSentence()
+        {
+            return "This view runs the merge analysis of a build on the "
+                + "avatar in the scene. A build can differ, because other "
+                + "tools change the avatar first. The d4rkAvatarOptimizer "
+                + "settings of a build can also differ. The build console "
+                + "lists the final merge results.";
+        }
+
+        internal static string MergeOffSentence()
+        {
+            return "Material Merging is off. Turn it on to see results.";
+        }
+
+        internal static string MergePlayModeSentence()
+        {
+            return "The merge view does not run in Play mode.";
+        }
+
+        internal static string MergeErroredSentence()
+        {
+            return "The merge view could not be computed. Press Refresh to "
+                + "try again.";
+        }
+
+        internal static string MergeSummarySentence(
+            int merged, int total, int groups, long addedBytes)
+        {
+            return merged.ToString(CultureInfo.InvariantCulture)
+                + " out of " + total.ToString(CultureInfo.InvariantCulture)
+                + " material slots merge into "
+                + CountPhrase(groups, "group", "groups") + ". The groups add "
+                + AmuseReports.ByteSizePhrase(addedBytes) + " of memory.";
+        }
+
+        internal static string MergeD4rkDependentSentence()
+        {
+            return "This group saves draw calls only when "
+                + "d4rkAvatarOptimizer merges the meshes.";
+        }
+
+        internal static string MergeNotMergedHeader(int count)
+        {
+            return "Not merged ("
+                + count.ToString(CultureInfo.InvariantCulture) + ")";
+        }
+
         private static string CountPhrase(
             int count, string singular, string plural)
         {

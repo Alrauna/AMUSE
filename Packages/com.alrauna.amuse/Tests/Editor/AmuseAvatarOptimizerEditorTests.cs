@@ -158,6 +158,38 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
 
+        [Test]
+        public void TheMergingFoldoutDrawsAfterTheAtlasingView()
+        {
+            var component = NewHiddenComponent();
+            var editor = (Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor)
+                UnityEditor.Editor.CreateEditor(component);
+            var editorType = typeof(Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor);
+            editorType.GetField("_materialTransformationsOpen", BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.SetValue(editor, true);
+
+            var headersDrawn = new List<string>();
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnFoldoutHeaderDrawnForTest =
+                header => headersDrawn.Add(header);
+
+            try
+            {
+                RenderInHostWindow(() => editor.OnInspectorGUI());
+
+                Assert.That(headersDrawn, Contains.Item("Atlasing"));
+                Assert.That(headersDrawn, Contains.Item("Material Merging"));
+                Assert.That(
+                    headersDrawn.LastIndexOf("Material Merging"),
+                    Is.GreaterThan(headersDrawn.LastIndexOf("Atlasing")),
+                    "the Material Merging view draws after the Atlasing view");
+            }
+            finally
+            {
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnFoldoutHeaderDrawnForTest = null;
+                UnityEngine.Object.DestroyImmediate(editor);
+            }
+        }
+
         [UnityTest]
         public IEnumerator SubmenuHeadersDrawUnderTheReveal()
         {

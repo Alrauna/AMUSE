@@ -1045,7 +1045,7 @@ namespace Alrauna.Amuse.Editor.Build
                 record.Renderer);
         }
 
-        private static string TextureRoutesSentence(
+        internal static string TextureRoutesSentence(
             IReadOnlyList<(string Property, MergeTextureRoute Route)> routes)
         {
             if (routes.Count == 0)
