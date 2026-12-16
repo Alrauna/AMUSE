@@ -1688,6 +1688,126 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 verdict.Refusal, Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
         }
 
+        private const string OtherCull = "_Cull:00000001";
+
+        private static MergeGroupPlan SharedGroupOf(MergePlan plan, int useIndex)
+        {
+            return plan.Groups.Single(group =>
+                group.Mode == MergeGroupMode.SharedForD4rk && group.UseIndices.Contains(useIndex));
+        }
+
+        // --- Falsifier 44 (C12.1): a shared part that d4rk moves ahead of a slot of its own renderer. d4rk joins equal slots by first match and draws the joined slot where the first part sits, so on renderer B = [Z, X'] the slot X' would draw before Z. All slots use queue 2000. With Allow Draw Order Change on, the part stays. ---
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ASharedPartAfterASlotOfItsQueueOnItsRendererRefusesWithoutAllowDrawOrderChange(
+            bool allowDrawOrderChange)
+        {
+            var list = new UseList()
+                .Add(0, 0, "x", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "y", state: OtherCull)
+                .Add(1, 0, "z", state: "_Cull:00000000")
+                .Add(1, 1, "x'", values: Color(0f, 0f, 1f));
+
+            var plan = Plan(
+                list,
+                allowDrawOrderChange ? AllowDrawOrder : Strict,
+                Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+
+            if (allowDrawOrderChange)
+            {
+                Assert.That(SharedGroupOf(plan, 0).UseIndices, Is.EqualTo(new[] { 0, 3 }));
+                Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.None));
+                return;
+            }
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(DetailOf(plan, 3), Does.Contain("'Body0'").And.Contain("Submesh 0"));
+        }
+
+        // --- Falsifier 45 (C12.1): crossed classes. A = [P, Q] and B = [Q', P']. Sharing both would draw [P+P', Q+Q'] after d4rk, so P' would move ahead of Q' on B. The planner shares the class whose order d4rk keeps (Q) and refuses the other part. ---
+        [Test]
+        public void CrossedClassesShareOnlyTheClassWhoseOrderD4rkKeeps()
+        {
+            var list = new UseList()
+                .Add(0, 0, "p", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "q", state: OtherCull)
+                .Add(1, 0, "q", state: OtherCull)
+                .Add(1, 1, "p'", values: Color(0f, 0f, 1f));
+
+            var plan = Plan(
+                list, Strict, Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+
+            var group = plan.Groups.Single();
+            Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 1, 2 }));
+            Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+        }
+
+        // --- Falsifier 46 (C12.1): a draw-order rule that refuses every later class on a renderer with several shared slots. A = [P, P, Q] and B = [P', Q']: d4rk draws [P+P'+P', Q+Q'], which keeps the order of both renderers, so both classes share, and the generated group numbers its four IDs renderer by renderer. ---
+        [Test]
+        public void SharedGroupsWithSeveralSlotsPerRendererKeepTheirOrderAndShare()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f))
+                .Add(0, 1, "green", values: Color(0f, 1f, 0f))
+                .Add(0, 2, "q", state: OtherCull)
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f))
+                .Add(1, 1, "q", state: OtherCull);
+
+            var plan = Plan(
+                list, Strict, Standard(new[] { new[] { 0, 1 } }, MayMerge(0), MayMerge(1)));
+
+            Assert.That(plan.Refusals, Is.Empty);
+            var generated = SharedGroupOf(plan, 0);
+            Assert.That(generated.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(generated.UseIndices, Is.EqualTo(new[] { 0, 1, 3 }));
+            Assert.That(
+                new[] { generated.IdOfUse[0], generated.IdOfUse[1], generated.IdOfUse[3] },
+                Is.EqualTo(new[] { 0, 1, 2 }));
+            var canonical = SharedGroupOf(plan, 2);
+            Assert.That(canonical.Stage, Is.EqualTo(MergeStage.Canonical));
+            Assert.That(canonical.UseIndices, Is.EqualTo(new[] { 2, 4 }));
+        }
+
+        // --- Falsifier 47 (I12.1, R19): per-ID uniforms while a renderer that d4rk might merge outside the predicted group animates the property. AMUSE reads a superset of d4rk's clips, so d4rk may merge that renderer with the group, and the per-ID curves AMUSE writes only on the predicted renderers would then stop that merge. A curve of another property there does not refuse. ---
+        [TestCase("material._Color.r", true)]
+        [TestCase("material._Cutoff", false)]
+        public void PerIdUniformsRefuseWhenARendererD4rkMightAlsoMergeAnimatesTheProperty(
+            string otherBinding, bool refuses)
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", values: Color(1f, 0f, 0f), animated: AnimatedColor,
+                    slotZero: Color(1f, 0f, 0f), curves: Curves("same"),
+                    readingSlots: Reading(0))
+                .Add(1, 0, "blue", values: Color(0f, 0f, 1f), animated: AnimatedColor,
+                    slotZero: Color(0f, 0f, 1f), curves: Curves("same"),
+                    readingSlots: Reading(0));
+            var d4rk = new MergeD4rkSharing(
+                new[] { new D4rkPredictedGroup(new[] { 0, 1 }) },
+                MergeUseRefusal.None,
+                string.Empty,
+                new[] { MayMerge(0), MayMerge(1), MayMerge(2) },
+                new Dictionary<int, string>
+                {
+                    [0] = string.Empty,
+                    [1] = string.Empty,
+                    [2] = "clip 1\nUnityEngine.SkinnedMeshRenderer|" + otherBinding + "|0,1\n",
+                });
+
+            var plan = Plan(list, Strict, d4rk);
+
+            if (!refuses)
+            {
+                Assert.That(plan.Groups.Single().Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                return;
+            }
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.AnimatedPropertyNotAdmitted));
+            Assert.That(DetailOf(plan, 0), Does.Contain("'Body2'").And.Contain("'_Color'"));
+        }
+
         /// <summary>
         /// Catches a planner that puts a value no lilToon code reads into
         /// the table, which the generator rejects with a throw, and one

@@ -28,12 +28,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// </summary>
     public sealed class MergeDaoIntegrationTests
     {
-        private const string TempFolder = "Assets/AmuseTests_MergeDao";
-
         private const string D4rkHookTypeName =
             "d4rkpl4y3r.AvatarOptimizer.AvatarBuildHook, d4rkpl4y3r.d4rkavataroptimizer.Editor";
 
-        private readonly TestTransientScope _scope = new TestTransientScope(TempFolder);
+        private readonly GatedObjects _scope = new GatedObjects();
 
         private Func<BuildTarget> _originalTarget;
 
@@ -47,7 +45,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 () => BuildTarget.StandaloneWindows64;
             AmusePlatformFinishPass.PresenterForTests = subjects => false;
             _savedD4rkPrefs = D4rkTestFixture.SaveAndClearPrefs();
-            _scope.EnsureTempFolder();
         }
 
         [TearDown]
@@ -57,11 +54,55 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishPass.PresenterForTests = null;
             D4rkTestFixture.RestorePrefs(_savedD4rkPrefs);
             _savedD4rkPrefs = null;
-            _scope.TearDown();
+            _scope.Release();
             DeleteD4rkOutput();
-            if (AssetDatabase.IsValidFolder(TempFolder))
+        }
+
+        /// <summary>
+        /// The objects a gated test creates. A build may save them into
+        /// an asset, so release destroys only the objects that are no
+        /// asset, and deletes each asset that holds one through the
+        /// asset database.
+        /// </summary>
+        internal sealed class GatedObjects
+        {
+            private readonly List<UnityEngine.Object> _objects = new List<UnityEngine.Object>();
+
+            internal T Track<T>(T obj) where T : UnityEngine.Object
             {
-                AssetDatabase.DeleteAsset(TempFolder);
+                _objects.Add(obj);
+                return obj;
+            }
+
+            internal void Release()
+            {
+                var assetPaths = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var obj in _objects)
+                {
+                    if (obj == null)
+                    {
+                        continue;
+                    }
+
+                    if (EditorUtility.IsPersistent(obj))
+                    {
+                        var path = AssetDatabase.GetAssetPath(obj);
+                        if (!string.IsNullOrEmpty(path))
+                        {
+                            assetPaths.Add(path);
+                        }
+
+                        continue;
+                    }
+
+                    UnityEngine.Object.DestroyImmediate(obj);
+                }
+
+                _objects.Clear();
+                foreach (var path in assetPaths)
+                {
+                    AssetDatabase.DeleteAsset(path);
+                }
             }
         }
 
@@ -133,6 +174,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var root = NewAvatar(_scope, "AMUSE d4rk first");
             try
             {
+                SetEmptyAnimationLayers(root);
                 var sources = AddRedBluePair(_scope, root, "d4rk first");
                 var before = AtlasEndToEndTests.RenderQuad(sources.A);
                 var digests = sources.Digests();
@@ -153,8 +195,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 var renderers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
                 Assert.That(renderers, Has.Length.EqualTo(1));
+                var state = context.GetState<AmusePlatformFinishState>();
                 Assert.That(renderers[0].sharedMaterials, Has.Length.EqualTo(1),
-                    "AMUSE merges the two slots of d4rk's mesh into one");
+                    "AMUSE merges the two slots of d4rk's mesh into one. UV0 dimension " +
+                    renderers[0].sharedMesh.GetVertexAttributeDimension(
+                        UnityEngine.Rendering.VertexAttribute.TexCoord0) + ", refusals: " +
+                    string.Join("; ", state.MergeUseRefusals.Select(
+                        record => record.Refusal + " " + record.Detail)));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderers[0])),
@@ -201,11 +248,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// Gives the descriptor empty animation layer arrays, as the SDK
+        /// inspector or its build chain sets them. d4rk reads both
+        /// arrays (<c>GetAvDescriptorControllers</c>,
+        /// <c>d4rkAvatarOptimizer.cs:735-741</c>), so its hook throws on
+        /// a fresh descriptor when it runs without the SDK chain.
+        /// </summary>
+        private static void SetEmptyAnimationLayers(GameObject root)
+        {
+#if AMUSE_VRCSDK3_AVATARS
+            var descriptor = root.GetComponent<
+                VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+            descriptor.baseAnimationLayers =
+                new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+            descriptor.specialAnimationLayers =
+                new VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.CustomAnimLayer[0];
+#endif
+        }
+
+        /// <summary>
         /// An avatar with the VRChat descriptor, AMUSE with merging on
         /// and 1 MB of Extra Memory, and the d4rk component with the
         /// settings of the Standard presence and auto settings off.
         /// </summary>
-        internal static GameObject NewAvatar(TestTransientScope scope, string name)
+        internal static GameObject NewAvatar(GatedObjects scope, string name)
         {
             var root = new GameObject(name);
             try
@@ -252,7 +318,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// with a blue one.
         /// </summary>
         internal static Sources AddRedBluePair(
-            TestTransientScope scope, GameObject root, string name)
+            GatedObjects scope, GameObject root, string name)
         {
             var sources = new Sources();
             var red = NewHiddenFallbackLilToon(scope, name + " red", new Color(0.9f, 0.1f, 0.1f, 1f));
@@ -271,7 +337,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// hidden, so its color may differ inside a generated group.
         /// </summary>
         internal static Material NewHiddenFallbackLilToon(
-            TestTransientScope scope, string name, Color color)
+            GatedObjects scope, string name, Color color)
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(
                 AssetDatabase.GUIDToAssetPath(LilToonSourceAttestation.SupportedShaderGuid));
@@ -287,7 +353,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// each holds one triangle of the quad.
         /// </summary>
         internal static SkinnedMeshRenderer AddSkinnedHalf(
-            TestTransientScope scope,
+            GatedObjects scope,
             GameObject root,
             string name,
             bool right,

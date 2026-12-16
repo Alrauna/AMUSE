@@ -34,10 +34,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private readonly TestTransientScope _scope = new TestTransientScope();
 
+        private readonly MergeDaoIntegrationTests.GatedObjects _built =
+            new MergeDaoIntegrationTests.GatedObjects();
+
         [TearDown]
         public void TearDown()
         {
             _scope.TearDown();
+            _built.Release();
             const string daoOutputFolder = "Assets/d4rkAvatarOptimizer";
             if (AssetDatabase.IsValidFolder(daoOutputFolder))
             {
@@ -157,14 +161,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             GameObject root = null;
             try
             {
-                root = MergeDaoIntegrationTests.NewAvatar(_scope, "AMUSE d4rk widened pair");
+                root = MergeDaoIntegrationTests.NewAvatar(_built, "AMUSE d4rk widened pair");
                 var red = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
-                    _scope, "widened red", new Color(0.9f, 0.1f, 0.1f, 1f));
+                    _built, "widened red", new Color(0.9f, 0.1f, 0.1f, 1f));
                 var blue = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
-                    _scope, "widened blue", new Color(0.1f, 0.2f, 0.9f, 1f));
-                var unlit = _scope.Track(new Material(Shader.Find("Unlit/Color")));
-                var a = MergeDaoIntegrationTests.AddSkinnedHalf(_scope, root, "A", false, 2, red, blue);
-                var b = MergeDaoIntegrationTests.AddSkinnedHalf(_scope, root, "B", true, 1, unlit);
+                    _built, "widened blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var unlit = _built.Track(new Material(Shader.Find("Unlit/Color")));
+                var a = MergeDaoIntegrationTests.AddSkinnedHalf(_built, root, "A", false, 2, red, blue);
+                var b = MergeDaoIntegrationTests.AddSkinnedHalf(_built, root, "B", true, 1, unlit);
+                var sources = new MergeDaoIntegrationTests.Sources { A = a, B = b };
+                sources.Meshes.Add(a.sharedMesh);
+                sources.Meshes.Add(b.sharedMesh);
+                sources.Materials.Add(red);
+                sources.Materials.Add(blue);
+                sources.Materials.Add(unlit);
+                var digests = sources.Digests();
 
                 var context = AvatarProcessor.ProcessAvatar(root, AmbientPlatform.DefaultPlatform);
 
@@ -199,6 +210,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(
                     vendorGroups.Any(group => group.Contains(a) && group.Contains(b)), Is.True,
                     "d4rk still merges A and B");
+                Assert.That(sources.Digests(), Is.EqualTo(digests),
+                    "every source mesh and material stays unchanged");
             }
             finally
             {

@@ -132,6 +132,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             var mayMerge =
                 new List<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>();
+            var curveSignatures = new Dictionary<int, string>();
             foreach (var facts in d4rk.Renderers)
             {
                 if (!D4rkMergeRule.MayMerge(d4rk, facts))
@@ -159,6 +160,7 @@ namespace Alrauna.Amuse.Editor.Build
                     mesh.vertexCount,
                     hasUv0 ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) : 0,
                     hasUv0 ? MergeUseCapture.Uv0BytesOf(mesh) : 0));
+                curveSignatures.Add(index, facts.AnimationCurveSignature);
             }
 
             var groups = new List<D4rkPredictedGroup>();
@@ -173,7 +175,8 @@ namespace Alrauna.Amuse.Editor.Build
                 groups.Add(new D4rkPredictedGroup(members));
             }
 
-            return new MergeD4rkSharing(groups, MergeUseRefusal.None, string.Empty, mayMerge);
+            return new MergeD4rkSharing(
+                groups, MergeUseRefusal.None, string.Empty, mayMerge, curveSignatures);
         }
 
         /// <summary>

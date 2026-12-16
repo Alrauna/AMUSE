@@ -2507,7 +2507,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "shared second", new Color(0.8f, 0.3f, 0.2f, 1f), 1f);
                 var a = NewSkinnedQuad(root, "A", firstMaterial);
                 var b = NewSkinnedQuad(root, "B", secondMaterial);
-                var digests = new[] { MaterialDigest(firstMaterial), MaterialDigest(secondMaterial) };
+                var meshA = a.sharedMesh;
+                var meshB = b.sharedMesh;
+                var digests = new[]
+                {
+                    MeshDigest(meshA), MeshDigest(meshB),
+                    MaterialDigest(firstMaterial), MaterialDigest(secondMaterial),
+                };
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -2538,8 +2544,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 Assert.That(
-                    new[] { MaterialDigest(firstMaterial), MaterialDigest(secondMaterial) },
-                    Is.EqualTo(digests));
+                    new[]
+                    {
+                        MeshDigest(meshA), MeshDigest(meshB),
+                        MaterialDigest(firstMaterial), MaterialDigest(secondMaterial),
+                    },
+                    Is.EqualTo(digests),
+                    "every source mesh and material stays unchanged");
             }
             finally
             {
@@ -3154,6 +3165,79 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             finally
             {
                 AlphaSeparationTestLifecycle.DestroyCommittedClone(root, fixture.Controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 23 (C12.1): a shared group with several slots
+        /// per renderer whose parts lose their own IDs, or that leaves a
+        /// slot of a part behind. A = [red, green] and B = [blue,
+        /// white], one class: one generated material on both, IDs 0 and
+        /// 1 on A and 2 and 3 on B, and each renderer renders alone as
+        /// before. ---
+        /// </summary>
+        [Test]
+        public void ASharedGroupWithSeveralSlotsPerRendererRendersEachRendererAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared slots", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                D4rkTestFixture.AddStandard(root);
+                var materials = new[]
+                {
+                    NewHiddenFallbackLilToon("shared slots red", PairRed),
+                    NewHiddenFallbackLilToon("shared slots green", PairGreen),
+                    NewHiddenFallbackLilToon("shared slots blue", PairBlue),
+                    NewHiddenFallbackLilToon("shared slots white", new Color(0.9f, 0.9f, 0.85f, 1f)),
+                };
+                var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
+                var meshB = Track(Skinned(InHalf(NewSplitQuadMesh(), right: true)));
+                var a = NewSkinned(root, "A", meshA, materials[0], materials[1]);
+                var b = NewSkinned(root, "B", meshB, materials[2], materials[3]);
+                var beforeA = RenderAlone(a);
+                var beforeB = RenderAlone(b);
+                var digests = new[] { MeshDigest(meshA), MeshDigest(meshB) }
+                    .Concat(materials.Select(MaterialDigest)).ToArray();
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail),
+                    Is.Empty);
+                var group = state.MergeGroups.Single();
+                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
+                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.MergedUseCount, Is.EqualTo(4));
+                Assert.That(a.sharedMaterials, Has.Length.EqualTo(1));
+                Assert.That(b.sharedMaterials, Is.EqualTo(a.sharedMaterials));
+                Assert.That(
+                    Uv0Of(a.sharedMesh).Select(uv => uv.z).Distinct().OrderBy(id => id),
+                    Is.EqualTo(new[] { 0f, 1f }));
+                Assert.That(
+                    Uv0Of(b.sharedMesh).Select(uv => uv.z).Distinct().OrderBy(id => id),
+                    Is.EqualTo(new[] { 2f, 3f }));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(a)),
+                    Is.LessThanOrEqualTo(1),
+                    "renderer A alone renders as before");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(beforeB, RenderAlone(b)),
+                    Is.LessThanOrEqualTo(1),
+                    "renderer B alone renders as before");
+                Assert.That(
+                    new[] { MeshDigest(meshA), MeshDigest(meshB) }
+                        .Concat(materials.Select(MaterialDigest)).ToArray(),
+                    Is.EqualTo(digests),
+                    "every source mesh and material stays unchanged");
+            }
+            finally
+            {
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

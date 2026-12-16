@@ -901,6 +901,17 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             foreach (var predicted in context.D4rk.Groups)
             {
+                // The place of each renderer in d4rk merge order, and the
+                // place where d4rk draws the slot of each use that an
+                // earlier shared group of this predicted group holds.
+                var rankOf = new Dictionary<int, int>();
+                for (var rank = 0; rank < predicted.RendererIndices.Count; rank++)
+                {
+                    rankOf[predicted.RendererIndices[rank]] = rank;
+                }
+
+                var placed = new Dictionary<int, (int Rank, int Submesh)>();
+
                 // Each header class holds, renderer by renderer in d4rk
                 // merge order, the uses of that renderer in submesh order.
                 var classes = new List<List<List<int>>>();
@@ -965,7 +976,13 @@ namespace Alrauna.Amuse.Editor.Analysis
                             onRenderer, context.Settings));
                     }
 
-                    FormShared(context, predicted, rendererOf, members, result, cross);
+                    members = KeepD4rkDrawOrder(context, rendererOf, rankOf, placed, members, cross);
+                    if (RendererCountOf(uses, members) < 2)
+                    {
+                        continue;
+                    }
+
+                    FormShared(context, predicted, rendererOf, rankOf, placed, members, result, cross);
                 }
             }
 
@@ -1041,12 +1058,16 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// lie on two or more renderers of <paramref name="predicted"/>,
         /// renderer by renderer. On a refusal it keeps the live-equal
         /// uses on two or more renderers together as canonical shared
-        /// groups and records the cause for every member.
+        /// groups where d4rk keeps the draw order, and records the cause
+        /// for every member. Each group it forms enters
+        /// <paramref name="placed"/>.
         /// </summary>
         private static void FormShared(
             Context context,
             D4rkPredictedGroup predicted,
             Dictionary<int, List<int>> rendererOf,
+            Dictionary<int, int> rankOf,
+            Dictionary<int, (int Rank, int Submesh)> placed,
             List<int> members,
             List<SharedGroup> result,
             Dictionary<int, (MergeUseRefusal, string)> cross)
@@ -1054,7 +1075,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             var uses = context.Uses;
             if (AllLiveEqual(uses, members))
             {
-                result.Add(SharedOf(uses, members, null, null));
+                AddShared(uses, rankOf, placed, result, SharedOf(uses, members, null, null));
                 return;
             }
 
@@ -1068,12 +1089,12 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 refusal = IdChannelRefusal(context, members) ??
                           SharedTableRefusal(members, verdict) ??
-                          PerIdRendererRefusal(uses, predicted, members, verdict);
+                          PerIdRendererRefusal(context, predicted, members, verdict);
             }
 
             if (refusal == null)
             {
-                result.Add(verdict.NeedsGeneration
+                AddShared(uses, rankOf, placed, result, verdict.NeedsGeneration
                     ? SharedOf(uses, members, LayoutOf(members, verdict), verdict)
                     : SharedOf(uses, members, null, null));
                 return;
@@ -1101,7 +1122,6 @@ namespace Alrauna.Amuse.Editor.Analysis
             foreach (var liveClass in liveClasses)
             {
                 var canonical = new List<int>();
-                var renderers = 0;
                 var start = 0;
                 while (start < liveClass.Count)
                 {
@@ -1116,15 +1136,177 @@ namespace Alrauna.Amuse.Editor.Analysis
                     canonical.AddRange(FirstRun(
                         uses, rendererOf[rendererIndex],
                         liveClass.GetRange(start, end - start), context.Settings));
-                    renderers++;
                     start = end;
                 }
 
-                if (renderers >= 2)
+                if (RendererCountOf(uses, canonical) < 2)
                 {
-                    result.Add(SharedOf(uses, canonical, null, null));
+                    continue;
+                }
+
+                canonical = KeepD4rkDrawOrder(context, rendererOf, rankOf, placed, canonical, cross);
+                if (RendererCountOf(uses, canonical) >= 2)
+                {
+                    AddShared(uses, rankOf, placed, result, SharedOf(uses, canonical, null, null));
                 }
             }
+        }
+
+        /// <summary>
+        /// Adds the group, and places each of its uses where d4rk draws
+        /// the joined slot: at the first use of the group in d4rk merge
+        /// order.
+        /// </summary>
+        private static void AddShared(
+            IReadOnlyList<CapturedMergeUse> uses,
+            Dictionary<int, int> rankOf,
+            Dictionary<int, (int Rank, int Submesh)> placed,
+            List<SharedGroup> result,
+            SharedGroup group)
+        {
+            var first = uses[group.Members[0]];
+            var place = (rankOf[first.RendererIndex], first.SubmeshIndex);
+            foreach (var index in group.Members)
+            {
+                placed.Add(index, place);
+            }
+
+            result.Add(group);
+        }
+
+        private static int RendererCountOf(IReadOnlyList<CapturedMergeUse> uses, List<int> members)
+        {
+            var count = 0;
+            for (var m = 0; m < members.Count; m++)
+            {
+                if (m == 0 || uses[members[m]].RendererIndex != uses[members[m - 1]].RendererIndex)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
+
+        /// <summary>
+        /// The members whose draw order d4rk keeps once it merges the
+        /// renderers, renderer by renderer. d4rk joins equal slots by
+        /// first match and draws each joined slot where its first slot
+        /// sits in the merged mesh. The skinned merge appends the
+        /// submeshes of each renderer in merge order
+        /// (<c>d4rkAvatarOptimizer.cs:6468-6480</c>). Then
+        /// <c>CombineAndOptimizeMaterials</c> (<c>:5656</c>) matches the
+        /// slots by first match (<c>FindAllMergeAbleMaterials</c>,
+        /// <c>:5526-5555</c>) and builds one submesh per match group in
+        /// first-seen order (<c>:5721</c>). So the
+        /// part on every later renderer moves to the place of the first
+        /// member, ahead of every slot before it on its own renderer.
+        /// That keeps the draw order only when each such slot is a
+        /// captured, unswapped use of another queue, or one that an
+        /// earlier shared group already moves ahead of that place. The
+        /// order between renderers already changes with the camera.
+        /// A part that fails refuses with
+        /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/> in
+        /// <paramref name="cross"/>. With Allow Draw Order Change on,
+        /// every member stays, because shared groups hold opaque and
+        /// cutout uses only.
+        /// </summary>
+        private static List<int> KeepD4rkDrawOrder(
+            Context context,
+            Dictionary<int, List<int>> rendererOf,
+            Dictionary<int, int> rankOf,
+            Dictionary<int, (int Rank, int Submesh)> placed,
+            List<int> members,
+            Dictionary<int, (MergeUseRefusal, string)> cross)
+        {
+            if (context.Settings.AllowDrawOrderChange)
+            {
+                return members;
+            }
+
+            var uses = context.Uses;
+            var head = uses[members[0]];
+            var target = (Rank: rankOf[head.RendererIndex], Submesh: head.SubmeshIndex);
+            var kept = new List<int>(members.Count);
+            var start = 0;
+            while (start < members.Count)
+            {
+                var rendererIndex = uses[members[start]].RendererIndex;
+                var end = start;
+                while (end < members.Count && uses[members[end]].RendererIndex == rendererIndex)
+                {
+                    end++;
+                }
+
+                var breaking = start == 0
+                    ? -1
+                    : SubmeshDrawnAfterAMovedPart(
+                        uses, rendererOf[rendererIndex], placed, target, members[start]);
+                for (var m = start; m < end; m++)
+                {
+                    if (breaking < 0)
+                    {
+                        kept.Add(members[m]);
+                        continue;
+                    }
+
+                    AddFirst(
+                        cross,
+                        members[m],
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                        "d4rk merges this renderer with renderer '" + head.RendererPath +
+                        "' and would draw the shared slot where slot " + Text(head.SlotIndex) +
+                        " of that renderer draws. Submesh " + Text(breaking) + " of this" +
+                        " renderer would then draw after it, not before. Allow Draw Order" +
+                        " Change is off.");
+                }
+
+                start = end;
+            }
+
+            return kept;
+        }
+
+        /// <summary>
+        /// The first submesh before <paramref name="first"/> on its
+        /// renderer whose draw d4rk would move after the part that
+        /// moves to <paramref name="target"/>, or -1 when none would.
+        /// </summary>
+        private static int SubmeshDrawnAfterAMovedPart(
+            IReadOnlyList<CapturedMergeUse> uses,
+            List<int> rendererUses,
+            Dictionary<int, (int Rank, int Submesh)> placed,
+            (int Rank, int Submesh) target,
+            int first)
+        {
+            var useOfSubmesh = new Dictionary<int, int>();
+            foreach (var index in rendererUses)
+            {
+                useOfSubmesh[uses[index].SubmeshIndex] = index;
+            }
+
+            var queue = uses[first].RenderQueue;
+            for (var submesh = 0; submesh < uses[first].SubmeshIndex; submesh++)
+            {
+                if (!useOfSubmesh.TryGetValue(submesh, out var before))
+                {
+                    return submesh;
+                }
+
+                if (placed.TryGetValue(before, out var place) &&
+                    (place.Rank < target.Rank ||
+                     (place.Rank == target.Rank && place.Submesh < target.Submesh)))
+                {
+                    continue;
+                }
+
+                if (uses[before].Swapped || uses[before].RenderQueue == queue)
+                {
+                    return submesh;
+                }
+            }
+
+            return -1;
         }
 
         /// <summary>
@@ -1185,15 +1367,23 @@ namespace Alrauna.Amuse.Editor.Analysis
         }
 
         /// <summary>
-        /// Null unless the group has per-ID animated uniforms and a
-        /// renderer of the predicted group holds none of its uses. The
-        /// write copies the curves of those uniforms onto every renderer
-        /// d4rk merges, so that d4rk still finds the same curves on each
-        /// (spec section 6.7). AMUSE proves the curves equal only on
-        /// renderers that hold a use of the group.
+        /// Null unless the group has per-ID animated uniforms and either
+        /// a renderer of the predicted group holds none of its uses, or
+        /// a renderer that d4rk might merge outside the predicted group
+        /// animates one of those properties. The write copies the curves
+        /// of those uniforms onto every renderer of the predicted group,
+        /// so that d4rk still finds the same curves on each (spec section
+        /// 6.7). AMUSE proves the curves equal only on renderers that
+        /// hold a use of the group. The prediction reads the clips of
+        /// every controller, a superset of d4rk's clips, so d4rk may
+        /// merge another renderer with the group. If that renderer
+        /// animates the property, the new curves would differ there, and
+        /// d4rk would stop merging it
+        /// (<c>RenderersHaveSameAnimationCurves</c>,
+        /// <c>d4rkAvatarOptimizer.cs:1804-1820</c>).
         /// </summary>
         private static (MergeUseRefusal Refusal, string Detail)? PerIdRendererRefusal(
-            IReadOnlyList<CapturedMergeUse> uses,
+            Context context,
             D4rkPredictedGroup predicted,
             List<int> members,
             MergeStageTwoRules.Stage2Verdict verdict)
@@ -1206,7 +1396,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             var holding = new HashSet<int>();
             foreach (var index in members)
             {
-                holding.Add(uses[index].RendererIndex);
+                holding.Add(context.Uses[index].RendererIndex);
             }
 
             foreach (var rendererIndex in predicted.RendererIndices)
@@ -1218,6 +1408,28 @@ namespace Alrauna.Amuse.Editor.Analysis
                         " differs between the slots. d4rk merges another renderer" +
                         " with these, which holds none of the slots, so AMUSE cannot" +
                         " prove that its curves match.");
+                }
+            }
+
+            var d4rk = context.D4rk;
+            foreach (var pair in d4rk.IdChannelRenderers)
+            {
+                if (Contains(predicted.RendererIndices, pair.Key))
+                {
+                    continue;
+                }
+
+                foreach (var property in verdict.PerIdAnimated)
+                {
+                    if (d4rk.Animates(pair.Key, property))
+                    {
+                        return (MergeUseRefusal.AnimatedPropertyNotAdmitted,
+                            "An animation drives '" + property + "', and it differs" +
+                            " between the slots. d4rk might also merge renderer '" +
+                            pair.Value.Path + "', which animates it too. Its curves" +
+                            " would then differ from the curves AMUSE writes, so d4rk" +
+                            " would stop merging it.");
+                    }
                 }
             }
 

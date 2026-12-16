@@ -47,7 +47,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             MergeUseRefusal generatedRefusal,
             string generatedDetail,
             IEnumerable<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>
-                idChannelRenderers)
+                idChannelRenderers,
+            IReadOnlyDictionary<int, string> curveSignatures = null)
         {
             Groups = new ReadOnlyCollection<D4rkPredictedGroup>(
                 new List<D4rkPredictedGroup>(
@@ -100,6 +101,24 @@ namespace Alrauna.Amuse.Editor.Analysis
             IdChannelRenderers = new ReadOnlyDictionary<int, (string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>(
                 new Dictionary<int, (string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>(
                     renderers));
+
+            var signatures = new Dictionary<int, string>();
+            if (curveSignatures != null)
+            {
+                foreach (var pair in curveSignatures)
+                {
+                    if (!renderers.ContainsKey(pair.Key) || pair.Value == null)
+                    {
+                        throw new ArgumentException(
+                            "Each curve signature belongs to a renderer d4rk might merge.",
+                            nameof(curveSignatures));
+                    }
+
+                    signatures.Add(pair.Key, pair.Value);
+                }
+            }
+
+            _curveSignatures = signatures;
 
             var meshes = new HashSet<int>();
             foreach (var pair in renderers)
@@ -158,6 +177,48 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// of every renderer d4rk might merge, each mesh once.
         /// </summary>
         internal long WideningBytes { get; }
+
+        /// <summary>
+        /// The curve signature of each renderer d4rk might merge, as
+        /// <see cref="D4rkRendererFacts.AnimationCurveSignature"/> holds
+        /// it: one line per relevant binding, the type and the property
+        /// name first.
+        /// </summary>
+        private readonly Dictionary<int, string> _curveSignatures;
+
+        /// <summary>
+        /// Whether a clip animates the material property
+        /// <paramref name="property"/> on the renderer d4rk might merge
+        /// at <paramref name="rendererIndex"/>, read from its d4rk curve
+        /// signature. A renderer without a signature animates nothing.
+        /// </summary>
+        internal bool Animates(int rendererIndex, string property)
+        {
+            if (!_curveSignatures.TryGetValue(rendererIndex, out var signature))
+            {
+                return false;
+            }
+
+            var binding = "material." + property;
+            foreach (var line in signature.Split('\n'))
+            {
+                var fields = line.Split('|');
+                if (fields.Length < 2)
+                {
+                    continue;
+                }
+
+                var name = fields[1];
+                if (name == binding ||
+                    (name.StartsWith(binding, StringComparison.Ordinal) &&
+                     name[binding.Length] == '.'))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         /// <summary>
         /// The refusal of every generated group for a d4rk presence,
