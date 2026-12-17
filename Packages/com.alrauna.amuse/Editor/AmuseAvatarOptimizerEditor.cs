@@ -703,9 +703,8 @@ namespace Alrauna.Amuse.Editor
                     "Group " + index + ": " + group.ShaderRowName,
                     EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(
-                    AmuseReportStrings.Get("amuse.merge.Mode." + group.Mode) +
-                    " " +
-                    AmuseReportStrings.Get("amuse.merge.Stage." + group.Stage),
+                    RowText.MergeModeSentence(group.Mode) + " " +
+                    RowText.MergeStageSentence(group.Stage),
                     EditorStyles.wordWrappedMiniLabel);
                 EditorGUILayout.LabelField(
                     AmuseReports.TextureRoutesSentence(group.TextureRoutes),

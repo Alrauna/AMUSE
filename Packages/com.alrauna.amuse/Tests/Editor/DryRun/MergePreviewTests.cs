@@ -22,7 +22,10 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
     /// </summary>
     public sealed class MergePreviewTests
     {
-        private readonly TestTransientScope _scope = new TestTransientScope();
+        private const string TempFolder = "Assets/AmuseTests_MergePreview";
+
+        private readonly TestTransientScope _scope =
+            new TestTransientScope(TempFolder);
 
         private System.Func<BuildTarget> _originalTarget;
 
@@ -59,7 +62,8 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         public void ThePreviewShowsTheSameGroupsAsABuildOfTheSameAvatar()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewThreeSlotRoot("AMUSE merge preview build");
+            var root = NewThreeSlotRoot(
+                new GameObject("AMUSE merge preview build"));
             AmusePlatformFinishState state = null;
             try
             {
@@ -120,12 +124,14 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         /// step that builds a mesh, a material, a shader, a texture, a
         /// texture array or a clip, or that edits the scene avatar.
         /// The view must leave every count, every slot, the mesh and
-        /// the dirty state of the scene as they were. ---
+        /// the saved scene clean. ---
         /// </summary>
         [Test]
         public void ThePreviewCreatesNoMaterialMeshOrShader()
         {
-            var root = NewThreeSlotRoot("AMUSE merge preview pure");
+            var root = NewThreeSlotRoot(
+                _scope.CreateSavedSceneRoot("AMUSE merge preview pure"));
+            _scope.SaveOwnedScene();
             try
             {
                 var component = root.GetComponent<
@@ -134,7 +140,8 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
                 var slots = renderer.sharedMaterials;
                 var dirtyCounts = DirtyCounts(component, renderer, mesh, slots);
-                var sceneDirty = SceneManager.GetActiveScene().isDirty;
+                Assert.That(SceneManager.GetActiveScene().isDirty, Is.False,
+                    "fixture precondition: the scene starts clean");
                 var before = ObjectCounts();
 
                 var preview = MergePreview.Compute(
@@ -153,12 +160,14 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                     Is.EqualTo(dirtyCounts),
                     "the preview must mark no object dirty");
                 Assert.That(SceneManager.GetActiveScene().isDirty,
-                    Is.EqualTo(sceneDirty),
+                    Is.False,
                     "the preview must not mark the scene dirty");
             }
             finally
             {
-                Object.DestroyImmediate(root);
+                // The scope closes the owned scene without saving it,
+                // which destroys the root. Destroying the root here
+                // would only mark that scene dirty.
             }
         }
 
@@ -195,13 +204,13 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         }
 
         /// <summary>
-        /// An opted in root with merging on and one renderer of three
-        /// lilToon 2.4.1 slots. Slots 0 and 2 are live-equal. Slot 1
-        /// has another fallback-visible color.
+        /// Makes <paramref name="root"/> an opted in root with merging
+        /// on and one renderer of three lilToon 2.4.1 slots. Slots 0
+        /// and 2 are live-equal. Slot 1 has another fallback-visible
+        /// color.
         /// </summary>
-        private GameObject NewThreeSlotRoot(string name)
+        private GameObject NewThreeSlotRoot(GameObject root)
         {
-            var root = new GameObject(name);
             var component =
                 root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
             FixtureProofScope.PinAllSizes(root);
