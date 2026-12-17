@@ -98,7 +98,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             Assert.That(second.Includes, Is.EqualTo(first.Includes));
             Assert.That(
                 first.ShaderName,
-                Is.EqualTo("Hidden/AMUSE/Merged/" + first.Digest));
+                Is.EqualTo("Hidden/AMUSE/Merged/" + first.Digest + "/Toon"));
             StringAssert.StartsWith(
                 "Shader \"" + first.ShaderName + "\"", first.ShaderText);
         }
@@ -117,6 +117,45 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 Layout(2, ColorEntry()));
 
             Assert.That(oneEntry.Digest, Is.Not.EqualTo(twoEntries.Digest));
+        }
+
+        /// <summary>
+        /// --- Falsifier 6: a generated name that drops the words of
+        /// the source name, such as <c>Hidden/AMUSE/Merged/</c> and a
+        /// digest alone. lilToon shaders carry no <c>VRCFallback</c>
+        /// tag, so VRChat derives the fallback of an untagged material
+        /// from these words. A cutout or transparent slot would fall
+        /// back opaque. ---
+        /// </summary>
+        [TestCaseSource(nameof(AdmittedRowCases))]
+        public void TheGeneratedNameHoldsTheFallbackWordsOfTheSourceName(
+            string row)
+        {
+            var generated = LilToonMergeShaderGenerator.Generate(
+                row, TwoIdLayout());
+
+            Assert.That(
+                FallbackWordsIn(generated.ShaderName),
+                Is.EqualTo(FallbackWordsIn(row)),
+                "the fallback words of " + generated.ShaderName);
+            Assert.That(
+                generated.ShaderName, Does.Not.Contain("lilToon"),
+                "lilToon's own build step scans shaders with this word");
+            StringAssert.StartsWith(
+                "Shader \"" + generated.ShaderName + "\"",
+                generated.ShaderText);
+        }
+
+        /// <summary>
+        /// The fallback words of <paramref name="shaderName"/>, without
+        /// case, in the pinned list order.
+        /// </summary>
+        private static string[] FallbackWordsIn(string shaderName)
+        {
+            return MergeShaderSource.FallbackNameWords
+                .Where(word => shaderName.IndexOf(
+                    word, StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToArray();
         }
 
         /// <summary>

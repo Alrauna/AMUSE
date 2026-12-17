@@ -703,7 +703,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
 
             var shaderText = ShaderText(
                 sources, row, layout, includeFolder);
-            return new MergeShaderSource(shaderText, includes);
+            return new MergeShaderSource(
+                shaderText, includes, sources.ShaderRowName);
         }
 
         // --- reading and attestation -----------------------------------

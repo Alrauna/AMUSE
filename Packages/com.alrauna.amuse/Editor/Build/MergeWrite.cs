@@ -1335,6 +1335,16 @@ namespace Alrauna.Amuse.Editor.Build
             Shader shader,
             GroupTextures built)
         {
+            // The generated name keeps the fallback words of the group's
+            // row, so every material that takes it uses that row.
+            if (!string.Equals(
+                    source.shader.name, group.ShaderRowName, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException(
+                    "A source material of a generated merge group uses" +
+                    " another shader than the group's row.");
+            }
+
             var cleared = new Material(source);
             Material material;
             try

@@ -178,7 +178,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     ["amuse_probe.hlsl"] =
                         "float4 AmuseProbe() { return 1; }\n",
-                });
+                },
+                LilToonSourceAttestation.SupportedShaderName);
             var previousIgnore = LogAssert.ignoreFailingMessages;
             LogAssert.ignoreFailingMessages = true;
             try
