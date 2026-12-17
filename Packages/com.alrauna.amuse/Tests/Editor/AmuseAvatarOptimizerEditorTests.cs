@@ -158,6 +158,38 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
 
+        /// <summary>
+        /// Catches merge tooltips that promise more than the planner
+        /// does: Allow Added Shader Work changes no lilToon merge, and
+        /// Allow Draw Order Change never admits a material that blends
+        /// or writes no depth. Both stay simple English.
+        /// </summary>
+        [Test]
+        public void TheMergeSettingTooltipsStateWhatTheSettingsAdmit()
+        {
+            var shaderWork = TooltipOf("AllowAddedShaderWorkContent");
+            var drawOrder = TooltipOf("AllowDrawOrderChangeContent");
+
+            Assert.That(shaderWork, Does.Contain("changes no lilToon merge"));
+            Assert.That(drawOrder, Does.Contain("that write depth"));
+            Assert.That(
+                drawOrder,
+                Does.Contain("Materials that blend or write no depth never merge"));
+            foreach (var tooltip in new[] { shaderWork, drawOrder })
+            {
+                Assert.That(tooltip, Does.Not.Contain(";"));
+                Assert.That(tooltip, Does.Not.Contain("n't"));
+            }
+        }
+
+        private static string TooltipOf(string fieldName)
+        {
+            var field = typeof(Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor)
+                .GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.That(field, Is.Not.Null, fieldName + " field pin");
+            return ((GUIContent)field.GetValue(null)).tooltip;
+        }
+
         [Test]
         public void TheMergingFoldoutDrawsAfterTheAtlasingView()
         {

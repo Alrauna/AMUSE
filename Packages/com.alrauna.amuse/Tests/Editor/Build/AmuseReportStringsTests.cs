@@ -216,6 +216,55 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 " (8388608 bytes)."));
         }
 
+        /// <summary>
+        /// Catches a shared path refusal that prints an empty or raw
+        /// cause, so the owner cannot tell why both renderers kept
+        /// their slots.
+        /// </summary>
+        [Test]
+        public void ASharedPathLineNamesTheOtherRendererAsTheCause()
+        {
+            const string detail = "Another renderer of the avatar has the path 'body'.";
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 1, null, MergeUseRefusal.RendererPathShared, detail)));
+
+            Assert.That(message, Does.EndWith(
+                "The cause: another renderer of the avatar has the same" +
+                " path. The slot keeps its material. " + detail));
+        }
+
+        /// <summary>
+        /// Catches a group hint that promises unchanged pixels under
+        /// Allow Draw Order Change, and a footprint line that hides the
+        /// texture arrays a merge adds. The changed texts stay simple
+        /// English.
+        /// </summary>
+        [Test]
+        public void TheGroupHintAndTheFootprintLineNameWhatTheyCover()
+        {
+            var hint = AmuseReportStrings.Get("amuse.merge.Group:hint");
+            var footprint = AmuseReportStrings.Get("amuse.footprint.Summary:description");
+
+            Assert.That(hint, Does.Not.Contain("renders as it did before"));
+            Assert.That(hint, Does.Contain("With Allow Draw Order Change on"));
+            Assert.That(hint, Does.Contain("equal depth can then look different"));
+            Assert.That(footprint, Does.Contain("2D textures and texture arrays"));
+            foreach (var text in new[]
+                     {
+                         hint,
+                         footprint,
+                         AmuseReportStrings.Get("amuse.footprint.Summary:hint"),
+                         AmuseReportStrings.Get(
+                             AmuseReportStrings.MergeUseKey(
+                                 MergeUseRefusal.RendererPathShared) + ":short"),
+                     })
+            {
+                Assert.That(text, Does.Not.Contain(";"));
+                Assert.That(text, Does.Not.Contain("n't"));
+            }
+        }
+
         private static string OnlyMessage(Action report)
         {
             var entries = ErrorReport.CaptureErrors(report);

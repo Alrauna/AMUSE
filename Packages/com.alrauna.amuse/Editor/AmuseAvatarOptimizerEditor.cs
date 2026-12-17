@@ -1057,15 +1057,18 @@ namespace Alrauna.Amuse.Editor
             "Turn this on to allow a merge in which a material runs " +
             "shader code it did not run before. The GPU can then do " +
             "more work for that material. Off keeps such materials " +
-            "apart.");
+            "apart. No lilToon merge adds shader work, so this " +
+            "setting changes no lilToon merge.");
 
         private static readonly GUIContent AllowDrawOrderChangeContent = new GUIContent(
             "Allow Draw Order Change",
             "Turn this on to allow a merge of opaque and cutout " +
-            "materials that do not draw next to each other in one " +
-            "renderer. Their draw order can then change. Overlapping " +
-            "parts at equal depth can look different. Off keeps such " +
-            "materials apart. The Safe preset turns this off.");
+            "materials that write depth and do not draw next to each " +
+            "other in one renderer. Their draw order can then change. " +
+            "Overlapping parts at equal depth can look different. " +
+            "Materials that blend or write no depth never merge this " +
+            "way. Off keeps such materials apart. The Safe preset " +
+            "turns this off.");
 
         private static readonly GUIContent MaximumPageSizeContent = new GUIContent(
             "Maximum Page Size",

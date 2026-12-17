@@ -180,7 +180,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal bool SharedGatesPassed { get; set; }
 
         /// <summary>
-        /// The material slots and 2D texture bytes of the avatar as
+        /// The material slots and texture bytes of the avatar as
         /// AMUSE found it. The barrier captures it once when the shared
         /// gates pass, before any AMUSE mutation. It stays null when
         /// the shared gates did not pass. The merge pass, the last

@@ -13,10 +13,13 @@ All notable changes to AMUSE are documented in this file.
 - 2026-12-17. The component has three merge settings under **Merge Settings**: **Extra Memory (MB)**, **Allow Draw Order Change**, and **Allow Added Shader Work**. Extra Memory runs from 0 to 500 MB. Safe sets 0 MB, Normal sets 8 MB, and Aggressive sets 64 MB. A new component uses the Normal values. When the budget drops a generated group, its slots still merge with equal materials where they can.
 - 2026-12-17. The merge pass reports in the build console. One summary entry per avatar counts the merged slots, the groups, the memory they add, and the merged slots whose saving needs d4rk. Each group gets one entry. Each slot that did not merge gets one entry. Its description ends with the exact value that stopped it. A budget refusal states the value and the limit in megabytes and in bytes.
 - 2026-12-17. The Show Material Transformations view has a Material Merging view. It runs the merge analysis on the avatar in the scene.
+- 2026-12-17. A generated merge shader keeps the VRChat fallback of its source. Its name keeps the fallback words of the source shader name, such as Toon, Cutout, and Transparent.
+- 2026-12-17. A transparent slot, or a slot that writes no depth, merges only above render queue 2500 on the one pass transparent row. lilToon's default transparent queue 2460 never merges. A merge would change how overlapping slots blend.
+- 2026-12-17. Slots on a renderer whose path another renderer of the avatar shares do not merge.
 
 ### Changed
 - 2026-12-17. Preset files use schema version 6. They carry `extraMemoryMegabytes`, `allowAddedShaderWork`, and `allowDrawOrderChange`. A schema 5 file refuses. The README states how to migrate it.
-- 2026-12-17. The footprint line moved to the merge pass, so it also counts the slots that merging removes.
+- 2026-12-17. The footprint line moved to the merge pass, so it also counts the slots that merging removes. It also counts texture arrays.
 
 ## [0.2.0] - 2026-12-11
 

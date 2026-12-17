@@ -423,22 +423,25 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             }), 0, 1);
         }
 
-        // Catches a rule that compares a candidate with the last member
-        // instead of the group head (:1445).
+        // Catches a rule that offers a candidate only to the newest
+        // group, instead of the first group in order that takes it
+        // (:2026-2038). Each fact the rule compares with the group head
+        // (:1445) is an equality, so the head and any other member give
+        // one answer. The order of the groups is what can go wrong.
         [Test]
-        public void TheCandidateIsComparedWithTheGroupHead()
+        public void ACandidateJoinsTheFirstGroupWhoseHeadItMatches()
         {
             var capture = Standard(new[]
             {
                 Skinned(0, "A", animationCurveSignature: "x"),
-                Skinned(1, "B", animationCurveSignature: "x"),
-                Skinned(2, "C", animationCurveSignature: "y"),
+                Skinned(1, "B", animationCurveSignature: "y"),
+                Skinned(2, "C", animationCurveSignature: "x"),
                 Skinned(3, "D", animationCurveSignature: "y"),
             });
             var groups = Groups(capture);
             Assert.That(groups, Is.EquivalentTo(new[]
             {
-                new List<int> { 0, 1 }, new List<int> { 2, 3 },
+                new List<int> { 0, 2 }, new List<int> { 1, 3 },
             }));
         }
 

@@ -128,6 +128,10 @@ Merging has two stages. The cheaper stage goes first.
 1. Equal materials. Uses whose materials render alike share one of those materials. AMUSE generates no shader, so the GPU work stays the same. The values are compared like the atlas key: by name, with dead feature values left out and fallback-visible values always counted. This stage runs under every preset, Safe included.
 2. Generated shaders. Uses whose materials differ in their values share one generated lilToon shader. Each use gets a material ID. The shader reads the values of each ID from a small table texture. Values that are equal for every ID stay plain material values. One group holds at most 32 IDs and at most 65,536 bytes of table data.
 
+A generated shader keeps the VRChat fallback of its source. lilToon materials usually carry no fallback tag, so VRChat picks the fallback by words in the shader name, such as Toon, Cutout, Transparent, and Outline. The generated shader name keeps those words. A material with its own fallback tag keeps that tag.
+
+Transparent uses and uses that write no depth merge only in one case. Their render queue must be above 2500, and their shader must draw one color pass on every light path. On the admitted rows, only the one pass transparent shader without outline does that. Other rows draw a second pass under a pixel light, for the outline, or for the back faces. A merge would change the order of those passes where the slots overlap. In queue 2500 and below, Unity can draw the parts of one renderer out of their order. So a merge could change the overlap there too. lilToon's default transparent queue is 2460, so those materials never merge. The merge test fixtures measured both causes on Unity 6000.0.67f1.
+
 Two modes form groups:
 
 - Within one renderer. AMUSE joins the uses of one renderer into one part of a cloned mesh. This mode always runs. It also covers renderers that AAO merged before AMUSE runs.
@@ -145,7 +149,7 @@ A texture that is equal on every use of a group stays shared. A texture that dif
 The merge settings sit in **Merge Settings**. Open **Settings**, turn on **Advanced Settings**, and open **Merge Settings**.
 
 - **Extra Memory (MB)** is the most memory that merging may add to the avatar. It counts texture arrays and atlas pages whose sources stay in use, table textures, and added vertex data. The range is 0 to 500. 1 MB is 1,048,576 bytes. A value of 0 allows only merges that add no memory. A stored value outside the range shows a warning, and the build refuses it. Groups take the budget in a fixed order: the most slots saved per byte first, then the earliest use. When the budget drops a generated group, its uses still merge with equal materials where they can.
-- **Allow Draw Order Change** allows a merge of opaque and cutout uses that do not draw next to each other in one renderer. Their draw order can then change. Transparent uses merge only when they draw next to each other in one renderer.
+- **Allow Draw Order Change** allows a merge of opaque and cutout uses that write depth and do not draw next to each other in one renderer. Their draw order can then change. Overlapping parts at equal depth can then look different. Uses that blend or write no depth never merge this way.
 - **Allow Added Shader Work** allows a merge in which a use runs shader code it did not run before. lilToon turns its features on and off with material values, so a lilToon merge adds no shader work. As of 2026-12-17, this setting changes no merge.
 
 The presets set these values:
@@ -172,7 +176,8 @@ The other causes keep one use apart. The use keeps its material, and the console
 - A value that the VRChat fallback can show differs. For example, two lilToon materials that differ only in `_Color` merge only when their VRChat fallback is Hidden.
 - An animation changes the mesh, the slot count, or a value that AMUSE cannot merge. An animation changes a renderer value that AMUSE does not know. A clip swaps some slots of a group but not the others.
 - A property block sets a value that differs between the uses. A particle system emits from the renderer.
-- Merging would change the draw order, or the use blends with a use on another renderer.
+- Merging would change the draw order, or the use blends with a use on another renderer. A transparent use or a use that writes no depth needs a queue above 2500 and a one pass shader.
+- Another renderer of the avatar has the same path. An animation on that path could then reach the wrong renderer.
 - The mesh already holds data in UV0.zw, or a material reads it.
 - Another renderer uses the same mesh and merges it differently.
 - A texture cannot reach every use of the group, or AMUSE could not read a source texture.
@@ -278,7 +283,7 @@ Each merge group prints one line. The line names the shader row, the mode, and t
 
 A slot that did not merge prints one line. The line names the material slot, the renderer, and the material. Its description names the cause and ends with the exact value that stopped the merge. A budget refusal states the memory that the merge would add and the Extra Memory limit, each in megabytes and in bytes.
 
-When AMUSE changed the material slots or the 2D texture bytes of an avatar, the build prints one footprint line. The line states the material slots of the mesh renderers before and after AMUSE. It also states the bytes of the 2D textures that their materials hold, before and after AMUSE. Each alpha separation split adds one material slot, and atlas pages add texture memory. A merge within one renderer removes material slots. Compare these numbers with the performance rank that the VRChat SDK shows.
+When AMUSE changed the material slots or the texture bytes of an avatar, the build prints one footprint line. The line states the material slots of the mesh renderers before and after AMUSE. It also states the bytes of the 2D textures and texture arrays that their materials hold, before and after AMUSE. Each alpha separation split adds one material slot. Atlas pages and texture arrays add texture memory. A merge within one renderer removes material slots. Compare these numbers with the performance rank that the VRChat SDK shows.
 
 A refused atlas use prints one line. The line names the material slot and the renderer. A budget refusal states its value and its limit in bytes.
 

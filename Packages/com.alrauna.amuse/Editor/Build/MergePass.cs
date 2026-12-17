@@ -192,7 +192,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             var after = AvatarFootprint.Capture(context.AvatarRootObject);
             if (after.MaterialSlotCount == before.MaterialSlotCount &&
-                after.Texture2DBytes == before.Texture2DBytes)
+                after.TextureBytes == before.TextureBytes)
             {
                 return;
             }

@@ -1105,10 +1105,11 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// One Information entry per avatar whose material slots or 2D
-        /// texture bytes changed through AMUSE. It states both numbers
-        /// before and after, so the owner can weigh a split slot or an
-        /// atlas page against the performance rank.
+        /// One Information entry per avatar whose material slots or
+        /// texture bytes changed through AMUSE. The bytes cover 2D
+        /// textures and texture arrays. It states both numbers before
+        /// and after, so the owner can weigh a split slot, an atlas page
+        /// or a texture array against the performance rank.
         /// </summary>
         internal static void FootprintLine(
             GameObject avatarRoot,
@@ -1123,8 +1124,8 @@ namespace Alrauna.Amuse.Editor.Build
                         CultureInfo.InvariantCulture),
                     after.MaterialSlotCount.ToString(
                         CultureInfo.InvariantCulture),
-                    ByteSizePhrase(before.Texture2DBytes),
-                    ByteSizePhrase(after.Texture2DBytes),
+                    ByteSizePhrase(before.TextureBytes),
+                    ByteSizePhrase(after.TextureBytes),
                 },
                 avatarRoot);
         }

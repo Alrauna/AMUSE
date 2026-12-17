@@ -22,34 +22,32 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// <para>
         /// <paramref name="baseValuesById"/> holds, for each ID, the
         /// value its use shows whenever no curve writes the property.
-        /// That value depends on whether some curve of the property
-        /// binds the use's renderer. On a bound renderer it is not the
-        /// material's own value: it is the value of the material in
-        /// slot 0 of that renderer, or zero when that material lacks
-        /// the property (<see cref="PinnedSemantics.DefaultComesFromSlotZero"/>,
+        /// The only caller,
+        /// <c>MergeStageTwoRules</c>, passes each use's own material
+        /// value (the second 2026-12-16 entry of the "Merging" section
+        /// of <c>docs/decisions.md</c>). Two views must stay as
+        /// they were. While the animator runs, every slot of a renderer
+        /// that a curve of the property binds shows the default of slot
+        /// 0 (<see cref="PinnedSemantics.DefaultComesFromSlotZero"/>,
         /// <see cref="PinnedSemantics.SlotZeroWithoutThePropertyGivesZero"/>).
-        /// So the slots of one bound renderer always show one default.
-        /// On a renderer that no curve of the property binds, it is the
-        /// use's own material value
-        /// (<see cref="PinnedSemantics.RendererWithoutACurveShowsOwnValues"/>),
-        /// so the slots of such a renderer can show different values.
+        /// While it does not run, every slot shows its own value
+        /// (<see cref="PinnedSemantics.RendererWithoutACurveShowsOwnValues"/>).
+        /// So the caller refuses a use on a bound renderer whose own
+        /// value differs from that slot 0 default, and the own value is
+        /// then the value in both views.
         /// </para>
         /// <para>
-        /// Both forms keep their captured default only while the
-        /// writer keeps the slot 0 value of every bound renderer. A
-        /// shared uniform must hold the shown default wherever the
-        /// generated material takes slot 0. Per-ID uniforms take their
-        /// captured defaults from slot 0 too, so that form is exact
-        /// only where the generated material sits in slot 0. The
-        /// caller checks that and refuses otherwise.
+        /// Per-ID uniforms take their captured defaults from slot 0,
+        /// so that form is exact only where the generated material sits
+        /// in slot 0 of every bound renderer. The caller checks that and
+        /// refuses otherwise.
         /// </para>
         /// </summary>
         /// <param name="animationAlwaysApplies">
         /// True when a curve writes the property in every admitted
         /// state on every renderer of the group's uses, so no default
-        /// ever shows. A group with a renderer that no curve binds is
-        /// never in this case, because that renderer always shows its
-        /// own values.
+        /// ever shows. The caller passes false, because the view
+        /// without the animator is an admitted state.
         /// </param>
         internal static MergeAnimatedForm? Decide(
             string property,

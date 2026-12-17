@@ -872,8 +872,12 @@ namespace Alrauna.Amuse.Editor.Build
                 "The group draws {2} with one material. {3} {4} {5} " +
                 "The group adds {6} of memory.\n\nSlots:\n{7}",
             ["amuse.merge.Group:hint"] =
-                "Nothing is wrong. Each merged slot renders as it did " +
-                "before.",
+                "Nothing is wrong. Each merged slot keeps its values and " +
+                "its fallback. With Allow Draw Order Change on, opaque " +
+                "slots that did not draw next to each other can now " +
+                "draw in another order. Overlapping parts at equal " +
+                "depth can then look different. Turn the setting off " +
+                "if you see that.",
 
             ["amuse.merge.Mode.WithinRenderer"] =
                 "AMUSE joined the slots into one part of their mesh.",
@@ -968,6 +972,8 @@ namespace Alrauna.Amuse.Editor.Build
                 "d4rk rewrites every shader, the merge shaders too",
             ["amuse.mergeUse.IdChannelWouldChangeD4rkMerge:short"] =
                 "the material ID could stop d4rk from merging a mesh",
+            ["amuse.mergeUse.RendererPathShared:short"] =
+                "another renderer of the avatar has the same path",
 
             // --- Atlas refusals ---
             ["amuse.atlas.UnsupportedBuildTarget"] =
@@ -1475,14 +1481,16 @@ namespace Alrauna.Amuse.Editor.Build
                 "AMUSE changed the avatar from {0} to {1} material slots.",
             ["amuse.footprint.Summary:description"] =
                 "The mesh renderers of the avatar held {0} material " +
-                "slots before AMUSE and {1} after. The 2D textures of " +
-                "their assigned materials used {2} before AMUSE and " +
-                "{3} after. AMUSE counts each texture once. A texture " +
-                "that only an animation assigns does not count.",
+                "slots before AMUSE and {1} after. The 2D textures and " +
+                "texture arrays of their assigned materials used {2} " +
+                "before AMUSE and {3} after. AMUSE counts each texture " +
+                "once. A texture that only an animation assigns does " +
+                "not count.",
             ["amuse.footprint.Summary:hint"] =
                 "Each alpha separation split adds one material slot. " +
-                "Atlas pages add texture memory. VRChat ranks the " +
-                "avatar by its own rules. Compare these numbers with " +
+                "Atlas pages and texture arrays add texture memory. " +
+                "VRChat ranks the avatar by its own rules. Compare " +
+                "these numbers with " +
                 "the performance rank that the VRChat SDK shows.",
 
             // --- Atlas page sets ---
