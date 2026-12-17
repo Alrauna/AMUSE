@@ -23,7 +23,7 @@
     "ignoreOutOfRangeMaterialSlots": true,
     "acceptDesktopAnisotropyDifferences": true,
     "acceptMobileAnisotropyDifferences": true,
-    "extraMemoryMegabytes": 0,
+    "extraMemoryMegabytes": 8,
     "allowAddedShaderWork": false,
     "allowDrawOrderChange": true
   }

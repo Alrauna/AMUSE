@@ -181,7 +181,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// An opted in avatar root with merging on. Alpha separation is
         /// off unless the test asks for it. Atlasing is off by default.
-        /// Extra Memory is 0 MB, the default, unless the test needs a
+        /// Extra Memory is 0 MB, the Safe value, unless the test needs a
         /// merge that adds bytes.
         /// </summary>
         private GameObject NewMergeOnlyRoot(
@@ -2115,7 +2115,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// --- Falsifier 10: a budget the pass never applies (P6). At
-        /// the default 0 MB, a pair that needs a generated group keeps
+        /// 0 MB, a pair that needs a generated group keeps
         /// both slots, each refuses with ExtraMemoryBudget, and the
         /// detail states the value and the limit in MB and in bytes. ---
         /// </summary>

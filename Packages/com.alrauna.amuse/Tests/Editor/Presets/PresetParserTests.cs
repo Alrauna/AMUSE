@@ -217,6 +217,20 @@ namespace Alrauna.Amuse.Tests.Editor
             Assert.That(safe.AllowDrawOrderChange, Is.False);
         }
 
+        [Test]
+        public void TheShippedNormalAndAggressivePresetsCarryTheMeasuredBudgets()
+        {
+            Assert.That(PresetFileStore.TryLoadAll(
+                    out var presets, out var failedFile, out var refusal),
+                Is.True, failedFile + ": " + refusal);
+            var normal = System.Linq.Enumerable.Single(
+                presets, p => p.Name == "Normal");
+            var aggressive = System.Linq.Enumerable.Single(
+                presets, p => p.Name == "Aggressive");
+            Assert.That(normal.ExtraMemoryMegabytes, Is.EqualTo(8));
+            Assert.That(aggressive.ExtraMemoryMegabytes, Is.EqualTo(64));
+        }
+
         private static string WithExtraMemory(int value)
         {
             return ValidJson.Replace(

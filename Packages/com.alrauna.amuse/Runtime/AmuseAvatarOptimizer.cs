@@ -265,10 +265,11 @@ namespace Alrauna.Amuse.Runtime
         /// The most memory, in MB per avatar, that merging may add. It
         /// counts texture pages and arrays whose sources stay in use, plus
         /// vertex growth. Valid values run from 0 to 500. 1 MB is
-        /// 1,048,576 bytes. Merging design section 6.10.
+        /// 1,048,576 bytes. The default is the Normal preset value.
+        /// Merging design section 6.10, calibrated in docs/decisions.md.
         /// </summary>
         [SerializeField]
-        private int _extraMemoryMegabytes;
+        private int _extraMemoryMegabytes = 8;
 
         /// <summary>
         /// True when the user admits merges in which a use runs shader
@@ -331,7 +332,7 @@ namespace Alrauna.Amuse.Runtime
             _maximumAtlasPageSize = 8192;
             _protectedMipLevelCount = 1;
             _materialMergingEnabled = false;
-            _extraMemoryMegabytes = 0;
+            _extraMemoryMegabytes = 8;
             _allowAddedShaderWork = false;
             _allowDrawOrderChange = true;
             _advancedSettingsRevealed = false;
