@@ -177,7 +177,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             // The folder deletion owns the saved texture, so the scope never
             // destroys an asset.
             var array = MergeTextureArrayBuilder.Build(new[] { first, second }, 1);
-            Assume.That(array.isReadable, Is.False,
+            Assert.That(array.isReadable, Is.False,
                 "fixture precondition: the builder keeps no CPU copy");
             var path = TempFolder + "/MergeArray.asset";
             AssetDatabase.CreateAsset(array, path);
@@ -190,7 +190,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var reloadedArray = AssetDatabase.LoadAssetAtPath<Texture2DArray>(path);
 
             Assert.That(reloadedArray, Is.Not.Null);
-            Assume.That(reloadedArray.anisoLevel, Is.EqualTo(0),
+            Assert.That(reloadedArray.anisoLevel, Is.EqualTo(0),
                 "fixture precondition: the reload came from disk");
             Assert.That(reloadedArray.isReadable, Is.False,
                 "the array keeps no CPU copy");

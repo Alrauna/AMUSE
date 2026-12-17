@@ -1084,7 +1084,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var withoutLight = AtlasEndToEndTests.RenderQuad(renderer);
                 light.enabled = true;
                 var before = AtlasEndToEndTests.RenderQuad(renderer);
-                Assume.That(
+                Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, withoutLight),
                     Is.GreaterThan(20),
@@ -1173,7 +1173,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Resources.UnloadAsset(merged);
                 Resources.UnloadAsset(table);
                 var reloaded = renderer.sharedMaterials.Single();
-                Assume.That(
+                Assert.That(
                     reloaded.GetVectorArray("_AmuseUnserializedProbe"),
                     Is.Null,
                     "fixture precondition: the material came back from disk");

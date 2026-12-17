@@ -151,7 +151,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var sources = LilToonMergeShaderGenerator.ReadAttestedSources(row);
             var features =
                 LilToonSourceAttestation.ScanCompiledFeatures(sources.PassText);
-            Assume.That(features, Is.Not.Empty);
+            Assert.That(features, Is.Not.Empty,
+                "fixture precondition: the attested pass text has features");
 
             var generated = LilToonMergeShaderGenerator.Generate(
                 row, TwoIdLayout());
@@ -184,7 +185,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var green = NewSource(row, Green);
             var expectedRed = RenderWith(red, 0f);
             var expectedGreen = RenderWith(green, 0f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     expectedRed, expectedGreen),
                 Is.GreaterThan(20),
@@ -219,7 +220,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var invisible = NewSource(row, Red);
             invisible.SetFloat("_Invisible", 1f);
             var expectedInvisible = RenderWith(invisible, 0f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     RenderWith(visible, 0f), expectedInvisible),
                 Is.GreaterThan(20),
@@ -250,7 +251,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var green = NewSource(row, Green);
             var generated = NewGenerated(shader, red, layout, red, green);
             var before = RenderWith(generated, 1f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     before, RenderWith(red, 0f)),
                 Is.GreaterThan(20),
@@ -265,7 +266,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             // The positive control: a value Unity does not serialize.
             saved.SetVectorArray(
                 "_AmuseUnserializedProbe", new[] { Vector4.one });
-            Assume.That(
+            Assert.That(
                 saved.GetVectorArray("_AmuseUnserializedProbe"), Is.Not.Null,
                 "fixture precondition: the control holds before the save");
             var tablePath = TempFolder + "/MergeTable.asset";
@@ -278,7 +279,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
             var reloaded = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
 
-            Assume.That(
+            Assert.That(
                 reloaded.GetVectorArray("_AmuseUnserializedProbe"), Is.Null,
                 "fixture precondition: the reload came from disk");
             Assert.That(
@@ -308,7 +309,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var expected = RenderWith(source, 0f);
             var decoy = NewSource(row, Green);
             decoy.SetFloat("_Invisible", 1f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     expected, RenderWith(decoy, 0f)),
                 Is.GreaterThan(20),
@@ -346,7 +347,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var second = NewSource(row, Color.white);
             second.SetTexture("_MainTex", greenTexture);
             var expectedSecond = RenderWith(second, 0f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     RenderWith(first, 0f), expectedSecond),
                 Is.GreaterThan(20),
@@ -501,7 +502,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var green = NewSource(row, Green);
             var expectedRed = RenderWith(red, 0f);
             var expectedGreen = RenderWith(green, 0f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     expectedRed, expectedGreen),
                 Is.GreaterThan(20),
@@ -537,7 +538,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var green = NewSource(row, Green);
             var generated = NewPerIdGenerated(shader, layout, red, green);
             var before = RenderWith(generated, 1f);
-            Assume.That(
+            Assert.That(
                 AtlasEndToEndTests.LargestChannelDifference(
                     before, RenderWith(red, 0f)),
                 Is.GreaterThan(20),
@@ -841,7 +842,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             string anchor)
         {
             var original = TextOf(sources, text);
-            Assume.That(
+            Assert.That(
                 original, Does.Contain(anchor),
                 "fixture precondition: the attested text holds the anchor");
             return WithText(

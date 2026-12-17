@@ -398,7 +398,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             source.subMeshCount = 2;
             source.SetTriangles(new[] { 0, 1, 2 }, 0);
             source.SetTriangles(new[] { 2, 3, 4 }, 1);
-            Assume.That(
+            Assert.That(
                 source.indexFormat, Is.EqualTo(IndexFormat.UInt16),
                 "fixture precondition: the source has 16-bit indices");
 

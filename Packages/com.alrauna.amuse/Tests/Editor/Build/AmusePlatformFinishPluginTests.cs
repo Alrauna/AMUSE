@@ -83,11 +83,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// The display names of the AMUSE plugin's PlatformFinish
         /// passes, in the order the NDMF resolver orders them. The
         /// resolver is internal to NDMF, so the test reaches it by
-        /// reflection and resolves the AMUSE plugin alone on the
-        /// VRChat avatar platform.
+        /// reflection and resolves the production AMUSE plugin alone.
+        /// The resolver needs a platform. The test gives it a dedicated
+        /// platform, because a test platform must never claim the
+        /// VRChat avatar name (<see cref="PlatformProviderAuditTests"/>),
+        /// and the real VRChat platform needs the VRChat SDK. The
+        /// production plugin runs on the VRChat avatar platform only,
+        /// so on the dedicated platform the resolver keeps each AMUSE
+        /// pass in its resolved slot as a stub whose display name is
+        /// the original one behind an "Incompatible: " prefix. NDMF
+        /// orders the passes before it replaces the incompatible ones,
+        /// so the stub order is the production order.
         /// </summary>
         private static List<string> ResolvedPlatformFinishPassNames()
         {
+            const string incompatiblePrefix = "Incompatible: ";
             var ndmf = typeof(BuildContext).Assembly;
             var resolverType = ndmf.GetType(
                 "nadena.dev.ndmf.PluginResolver", throwOnError: true);
@@ -99,7 +109,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 new object[]
                 {
                     new[] { typeof(AmusePlatformFinishPlugin) },
-                    VrChatAvatarPlatformName.Instance,
+                    PassOrderTestPlatform.Instance,
                     false,
                 },
                 null);
@@ -126,6 +136,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                             BindingFlags.Instance |
                                 BindingFlags.NonPublic)
                         .GetValue(pass);
+                    if (description.StartsWith(incompatiblePrefix))
+                    {
+                        description = description.Substring(
+                            incompatiblePrefix.Length);
+                    }
+
                     if (description.StartsWith("AMUSE "))
                     {
                         names.Add(description);
@@ -136,14 +152,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return names;
         }
 
-        private sealed class VrChatAvatarPlatformName : INDMFPlatformProvider
+        private sealed class PassOrderTestPlatform : INDMFPlatformProvider
         {
-            internal static readonly VrChatAvatarPlatformName Instance =
-                new VrChatAvatarPlatformName();
+            internal static readonly PassOrderTestPlatform Instance =
+                new PassOrderTestPlatform();
 
-            public string QualifiedName => WellKnownPlatforms.VRChatAvatar30;
+            public string QualifiedName =>
+                "com.alrauna.amuse.tests.pass-order";
 
-            public string DisplayName => "AMUSE pass order test VRChat";
+            public string DisplayName => "AMUSE pass order test";
         }
 
         [Test]

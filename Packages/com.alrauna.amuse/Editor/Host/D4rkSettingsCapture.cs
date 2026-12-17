@@ -101,7 +101,8 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             // AvatarBuildHook.cs:37-44 d4rk adds a component with the
-            // global default settings, which live in EditorPrefs.
+            // global default settings, which d4rk keeps in its
+            // EditorPrefs keys.
             if (components.Count == 0)
             {
                 return D4rkCapture.OfPresence(

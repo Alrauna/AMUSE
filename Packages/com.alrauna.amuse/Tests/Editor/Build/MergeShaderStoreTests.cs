@@ -78,7 +78,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void AContainerWithoutAnAssetPathGivesAnInMemoryShaderThatCompiles()
         {
             var context = NewContext(persisted: false);
-            Assume.That(
+            Assert.That(
                 AssetDatabase.GetAssetPath(context.AssetContainer),
                 Is.Empty,
                 "fixture precondition: the context has no saved container");
@@ -128,7 +128,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var firstPath = AssetDatabase.GetAssetPath(first);
             var secondContext = NewContext(
                 persisted: true, "AMUSE merge store second");
-            Assume.That(
+            Assert.That(
                 first != null && firstPath.Length > 0, Is.True,
                 "fixture precondition: the first build's shader survives" +
                 " the second build's start");

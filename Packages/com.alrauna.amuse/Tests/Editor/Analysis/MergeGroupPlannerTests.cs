@@ -852,7 +852,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
             var group = Plan(shared, Strict, d4rk).Groups.Single();
 
-            Assume.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk),
+            Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk),
                 "fixture precondition: the two renderers share one group");
             Assert.That(group.TextureBytes, Is.EqualTo(2 * 16));
             Assert.That(group.OwnBytes, Is.EqualTo(2 * 16));

@@ -94,7 +94,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [Test]
         public void EachValueIsStoredAsTheShaderWouldHaveReadIt()
         {
-            Assume.That(
+            Assert.That(
                 QualitySettings.activeColorSpace, Is.EqualTo(ColorSpace.Linear),
                 "fixture precondition: the project renders in linear space");
             var layout = Layout(
@@ -238,7 +238,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             // destroys an asset.
             var table = MergeTableTexture.Build(RowShader(), layout, values);
             var expected = ReadTable(table);
-            Assume.That(expected, Has.Some.EqualTo(-2.5f),
+            Assert.That(expected, Has.Some.EqualTo(-2.5f),
                 "fixture precondition: the GPU holds the table before the save");
             var path = TempFolder + "/MergeTable.asset";
             _scope.EnsureTempFolder();
@@ -252,7 +252,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var reloadedTable = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
 
             Assert.That(reloadedTable, Is.Not.Null);
-            Assume.That(reloadedTable.anisoLevel, Is.EqualTo(0),
+            Assert.That(reloadedTable.anisoLevel, Is.EqualTo(0),
                 "fixture precondition: the reload came from disk");
             Assert.That(reloadedTable.isReadable, Is.False,
                 "the table keeps no CPU copy");
