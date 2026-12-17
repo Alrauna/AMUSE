@@ -90,6 +90,7 @@ Some fixtures write project-level vendor state. Each of them sits behind a named
 - `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated end-to-end unlock-window tests on the two bundled Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
 - `AMUSE_PRODUCTION_ORDER_DISPATCH`: the production-order fixtures that build through the SDK callback dispatcher. The dispatcher runs VRCFury, and VRCFury writes generated controllers under `Packages/com.vrcfury.temp` during the build.
 - `AMUSE_REAL_LAC_PASS`: the ground check that runs the real Avatar Compressor pass. The pass writes generated build assets and reads the LAC editor preferences. The fixture freezes both preferences for its build and restores them.
+- `AMUSE_MERGE_MEASUREMENT`: the merge measurement that sets the Extra Memory values of the presets. It writes fixture assets under `Assets/AmuseMergeMeasurement`, builds AssetBundles under `Build/AmuseMergeMeasurement`, and keeps the bundles. lilToon's build processor may rewrite its project settings during the bundle builds.
 
 ### Duration
 
