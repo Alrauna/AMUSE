@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEngine;
 using Alrauna.Amuse.Editor.Analysis;
@@ -135,6 +137,87 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.Not.Empty,
                     "missing short cause phrase for " + cause);
             }
+        }
+
+        /// <summary>
+        /// Catches a summary that drops the merged count, the slot
+        /// count, or the count of merged slots whose saving needs d4rk,
+        /// or that leaves a placeholder unfilled.
+        /// </summary>
+        [Test]
+        public void TheSummaryLineNamesMergedUsesAndUsesThatDependOnD4rk()
+        {
+            var message = OnlyMessage(() => AmuseReports.MergeSummaryLine(
+                null,
+                7,
+                5,
+                new List<MergeGroupRecord>(),
+                0,
+                3,
+                new[]
+                {
+                    new MergeUseRefusalRecord(
+                        null, 2, null, MergeUseRefusal.TableLimit, ""),
+                }));
+
+            Assert.That(message, Does.Contain(
+                "AMUSE merged 5 out of 7 material slots."));
+            Assert.That(message, Does.Contain(
+                "Merged slots that save a draw call only when d4rk " +
+                "merges their meshes: 3."));
+            Assert.That(message, Does.Contain(
+                "- 1: " + AmuseReportStrings.Get(
+                    AmuseReportStrings.MergeUseKey(
+                        MergeUseRefusal.TableLimit) + ":short")));
+            Assert.That(message, Does.Not.Contain("{"));
+        }
+
+        /// <summary>
+        /// Catches a refused use line that drops the detail or puts
+        /// text after it, so the reader no longer finds the exact value
+        /// at the end.
+        /// </summary>
+        [Test]
+        public void AUseLineEndsWithTheExactValueThatStoppedIt()
+        {
+            const string detail = "The property '_Color' is (1, 0, 0, 1).";
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 4, null,
+                    MergeUseRefusal.FallbackValueDiffers, detail)));
+
+            Assert.That(message, Does.Contain(
+                "AMUSE did not merge material slot 4"));
+            Assert.That(message, Does.Contain(
+                "The cause: " + AmuseReportStrings.Get(
+                    AmuseReportStrings.MergeUseKey(
+                        MergeUseRefusal.FallbackValueDiffers) + ":short") +
+                ". The slot keeps its material. " + detail));
+        }
+
+        /// <summary>
+        /// Catches a budget refusal that states only one unit, or
+        /// swaps the value and the limit.
+        /// </summary>
+        [Test]
+        public void ABudgetRefusalStatesValueAndLimitInMegabytesAndBytes()
+        {
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 0, null, MergeUseRefusal.ExtraMemoryBudget,
+                    MergeBudget.RefusalDetail(9_437_184, 8_388_608))));
+
+            Assert.That(message, Does.Contain(
+                "With this merge the merged slots would add 9.0 MB" +
+                " (9437184 bytes). Extra Memory allows 8.0 MB" +
+                " (8388608 bytes)."));
+        }
+
+        private static string OnlyMessage(Action report)
+        {
+            var entries = ErrorReport.CaptureErrors(report);
+            Assert.That(entries, Has.Count.EqualTo(1));
+            return entries[0].TheError.ToMessage();
         }
 
         [Test]
