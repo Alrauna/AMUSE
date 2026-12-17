@@ -73,7 +73,10 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// in property order, and fills the routes and the
         /// bytes of <paramref name="verdict"/>. Returns false with the
         /// refusal in <paramref name="verdict"/> when a texture has no
-        /// route. Spec section 6.6.
+        /// route. A texture the VRChat fallback sees may only take the
+        /// atlas route. Any other texture takes an array when one can
+        /// hold it, because an array is exact at every mip level, and
+        /// the atlas route otherwise. Spec section 6.6.
         /// </summary>
         internal static bool RouteTextures(
             MergeGroupPlanner.Context context, List<int> members, MergeStageTwoRules.Stage2Verdict verdict)
@@ -113,16 +116,17 @@ namespace Alrauna.Amuse.Editor.Analysis
                 : new HashSet<string>(StringComparer.Ordinal);
             var fallbackHidden = MergeStageTwoRules.IsHiddenFallback(first);
             var atlas = false;
+            var arrayCandidates = new List<string>();
             foreach (var property in differing)
             {
-                if (placed.Contains(property))
-                {
-                    atlas = true;
-                    continue;
-                }
-
                 if (!fallbackHidden && MergeStageTwoRules.FallbackNames.Contains(property))
                 {
+                    if (placed.Contains(property))
+                    {
+                        atlas = true;
+                        continue;
+                    }
+
                     return Refuse(
                         verdict,
                         "The VRChat fallback shader reads the texture '" +
@@ -143,12 +147,30 @@ namespace Alrauna.Amuse.Editor.Analysis
                     return false;
                 }
 
-                if (arrayRefusal != null)
+                if (arrayRefusal == null)
                 {
-                    return Refuse(verdict, arrayRefusal);
+                    arrayCandidates.Add(property);
+                    continue;
                 }
 
-                verdict.ArrayTextures.Add(property);
+                if (placed.Contains(property))
+                {
+                    atlas = true;
+                    continue;
+                }
+
+                return Refuse(verdict, arrayRefusal);
+            }
+
+            // The atlas route rewrites UV0 to page coordinates, so every
+            // texture the page carries must move onto it. Only a texture
+            // no page carries stays in an array then.
+            foreach (var property in arrayCandidates)
+            {
+                if (!atlas || !placed.Contains(property))
+                {
+                    verdict.ArrayTextures.Add(property);
+                }
             }
 
             if (atlas)

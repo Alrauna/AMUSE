@@ -437,9 +437,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Renders one quad through an orthographic camera into a 128
         /// by 128 target. The quad spans the unit square, so the camera
-        /// sits at its center and maps one texel row per rendered row.
+        /// sits at its center. At the default
+        /// <paramref name="orthographicSize"/> of 0.5 the quad fills
+        /// the target. A larger size draws it smaller, as a far view.
         /// </summary>
-        internal static Color32[] RenderQuad(Renderer renderer)
+        internal static Color32[] RenderQuad(Renderer renderer, float orthographicSize = 0.5f)
         {
             var cameraObject = new GameObject(
                 "AMUSE atlas render camera");
@@ -449,7 +451,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 var camera = cameraObject.AddComponent<Camera>();
                 camera.orthographic = true;
-                camera.orthographicSize = 0.5f;
+                camera.orthographicSize = orthographicSize;
                 camera.transform.position = new Vector3(0.5f, 0.5f, -5f);
                 camera.nearClipPlane = 0.1f;
                 camera.farClipPlane = 10f;

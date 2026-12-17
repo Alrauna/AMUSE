@@ -1132,13 +1132,14 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         /// --- Falsifier 25 (C9.1): a route texture that differs but that
         /// the atlas evidence leaves off the page, for example a
         /// companion whose switch is off or one read through another UV.
-        /// The main textures take the atlas route, so a planner that
-        /// treats every route property as placed would merge, and the
-        /// merged material would show ID 0's texture for every ID. Each
-        /// such texture must take the other rules: a fallback texture
-        /// refuses, and a texture lilToon cannot read from an array
-        /// refuses. A companion that only one use places is not placed
-        /// either. ---
+        /// The main textures take the atlas route: the fallback sees
+        /// them, or their sizes differ so no array can hold them. A
+        /// planner that treats every route property as placed would
+        /// merge, and the merged material would show ID 0's texture for
+        /// every ID. Each such texture must take the other rules: a
+        /// fallback texture refuses, and a texture lilToon cannot read
+        /// from an array refuses. A companion that only one use places
+        /// is not placed either. ---
         /// </summary>
         [Test]
         public void ADifferingRouteTextureTheAtlasDoesNotPlaceTakesTheOtherRules()
@@ -1160,7 +1161,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                             ("_MainTex", Binding(41)), (property, Binding(61, size: 64))))
                     .Add(0, 1, "blue", fallback: fallback, vertices: new[] { 1, 2, 3 },
                         textures: Textures(
-                            ("_MainTex", Binding(42)), (property, Binding(62, size: 64))));
+                            ("_MainTex", Binding(42, size: 8)), (property, Binding(62, size: 64))));
                 var atlas = new[]
                 {
                     onePlaces
@@ -1201,6 +1202,172 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 RefusalOf(plan, 0),
                 Is.EqualTo(MergeUseRefusal.PropertyBlockOnDifferingProperty));
             Assert.That(DetailOf(plan, 0), Does.Contain("'_MatCapTex'"));
+        }
+
+        /// <summary>
+        /// Plans two uses whose main textures differ, both admitted by
+        /// the atlas capture. The second main texture has
+        /// <paramref name="secondSize"/> texels. When
+        /// <paramref name="companion"/> is set, each use also binds its
+        /// own texture there, and the atlas evidence of both uses places
+        /// it on the page.
+        /// </summary>
+        private static MergePlan PlanMainTexturePair(
+            string fallback, int secondSize = 4, string companion = null)
+        {
+            var first = new List<(string, CapturedTextureBinding)> { ("_MainTex", Binding(41)) };
+            var second = new List<(string, CapturedTextureBinding)>
+            {
+                ("_MainTex", Binding(42, size: secondSize)),
+            };
+            if (companion != null)
+            {
+                first.Add((companion, Binding(61)));
+                second.Add((companion, Binding(62)));
+            }
+
+            var list = new UseList()
+                .Add(0, 0, "red", fallback: fallback, vertices: new[] { 0, 1, 2 },
+                    textures: Textures(first.ToArray()))
+                .Add(0, 1, "blue", fallback: fallback, vertices: new[] { 1, 2, 3 },
+                    textures: Textures(second.ToArray()));
+            var atlas = companion == null
+                ? new[] { AtlasUseOf(list.Uses[0], 41), AtlasUseOf(list.Uses[1], 42) }
+                : new[]
+                {
+                    AtlasUseOf(list.Uses[0], 41, PlacedCompanion(companion, 61)),
+                    AtlasUseOf(list.Uses[1], 42, PlacedCompanion(companion, 62)),
+                };
+            return MergeGroupPlanner.Plan(list.Uses, atlas, NoD4rk, Strict);
+        }
+
+        private static CapturedAtlasCompanion PlacedCompanion(string property, int sourceId)
+        {
+            return new CapturedAtlasCompanion(
+                property, sourceId, GraphicsFormat.R8G8B8A8_SRGB, 64, 64, 7, default, 0);
+        }
+
+        /// <summary>
+        /// --- Falsifier 53 (O3): today's order, which sends a differing
+        /// texture to an atlas page whenever the atlas capture places
+        /// it. A page keeps only the protected mip levels exact, so far
+        /// views change. Under a hidden fallback, main textures of one
+        /// shape become array layers, which are exact at every mip
+        /// level, and no page is planned. No-op guard: under a visible
+        /// fallback the same uses take the page, so the atlas capture
+        /// admits them and the array is a choice, not the last route. ---
+        /// </summary>
+        [Test]
+        public void UnderAHiddenFallbackDifferentMainTexturesOfOneShapeBecomeArrayLayers()
+        {
+            var guard = PlanMainTexturePair("None").Groups.Single();
+            Assert.That(guard.TextureRoutes,
+                Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.AtlasPage) }),
+                "no-op guard: the atlas capture admits both uses");
+
+            var group = PlanMainTexturePair("Hidden").Groups.Single();
+
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.AtlasPlan, Is.Null);
+            Assert.That(group.Layout.ArrayTextures, Is.EqualTo(new[] { "_MainTex" }));
+            Assert.That(group.TextureRoutes,
+                Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.ArrayLayer) }));
+            var layer = AtlasBudget.TextureBytes(4, 4, GraphicsFormat.R8G8B8A8_SRGB, 1);
+            Assert.That(group.TextureBytes, Is.EqualTo(2 * layer));
+        }
+
+        /// <summary>
+        /// --- Falsifier 54 (O3): a planner that sends every texture
+        /// that arrays can hold to an array. The VRChat fallback cannot
+        /// sample an array, so a fallback-visible main texture keeps the
+        /// atlas route. No-op guard: under a hidden fallback the same
+        /// textures become array layers, so the array route admits
+        /// them. ---
+        /// </summary>
+        [Test]
+        public void UnderAVisibleFallbackDifferentMainTexturesStayOnTheAtlasRoute()
+        {
+            var guard = PlanMainTexturePair("Hidden").Groups.Single();
+            Assert.That(guard.TextureRoutes,
+                Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.ArrayLayer) }),
+                "no-op guard: the array route admits both textures");
+
+            var group = PlanMainTexturePair("None").Groups.Single();
+
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.AtlasPlan?.Pages, Has.Count.EqualTo(1));
+            Assert.That(group.Layout.ArrayTextures, Is.Empty);
+            Assert.That(group.TextureRoutes,
+                Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.AtlasPage) }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 55 (O3): a planner that refuses once the array
+        /// route fails. Main textures of different sizes cannot share
+        /// an array, and the atlas capture admits them, so under a
+        /// hidden fallback they still share a page. No-op guard:
+        /// without atlas evidence the same uses refuse with the array
+        /// route's size detail. ---
+        /// </summary>
+        [Test]
+        public void UnderAHiddenFallbackMainTexturesNoArrayCanHoldTakeTheAtlasRoute()
+        {
+            var list = new UseList()
+                .Add(0, 0, "red", textures: Textures(("_MainTex", Binding(41))))
+                .Add(0, 1, "blue", textures: Textures(("_MainTex", Binding(42, size: 8))));
+            var guard = Plan(list, Strict);
+            Assert.That(guard.Groups, Is.Empty);
+            Assert.That(DetailOf(guard, 0), Does.Contain("size, mip count, format or sampler"),
+                "no-op guard: no array can hold the two main textures");
+
+            var group = PlanMainTexturePair("Hidden", secondSize: 8).Groups.Single();
+
+            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+            Assert.That(group.AtlasPlan?.Pages, Has.Count.EqualTo(1));
+            Assert.That(group.Layout.ArrayTextures, Is.Empty);
+            Assert.That(group.TextureRoutes,
+                Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.AtlasPage) }));
+        }
+
+        /// <summary>
+        /// --- Falsifier 56 (O3): a route decided per property. Once
+        /// one differing texture needs the atlas route, UV0 is
+        /// rewritten to page coordinates, so a texture the page carries
+        /// that stayed in an array would be sampled at page
+        /// coordinates. The rim color texture differs, arrays can hold
+        /// it, and the page places it. It goes onto the page when the
+        /// main texture needs the atlas route: because the fallback
+        /// sees it, or because no array can hold it. No-op guard: under
+        /// a hidden fallback with main textures of one shape, both
+        /// textures become array layers. ---
+        /// </summary>
+        [Test]
+        public void WhenOneTextureNeedsAPageEveryTextureThePageCarriesGoesOnIt()
+        {
+            var guard = PlanMainTexturePair("Hidden", companion: "_RimColorTex").Groups.Single();
+            Assert.That(guard.TextureRoutes,
+                Is.EqualTo(new[]
+                {
+                    ("_MainTex", MergeTextureRoute.ArrayLayer),
+                    ("_RimColorTex", MergeTextureRoute.ArrayLayer),
+                }),
+                "no-op guard: the array route admits both textures");
+
+            foreach (var (fallback, secondSize) in new[] { ("None", 4), ("Hidden", 8) })
+            {
+                var group = PlanMainTexturePair(
+                    fallback, secondSize, companion: "_RimColorTex").Groups.Single();
+
+                Assert.That(group.AtlasPlan?.Pages, Has.Count.EqualTo(1), fallback);
+                Assert.That(group.Layout.ArrayTextures, Is.Empty, fallback);
+                Assert.That(group.TextureRoutes,
+                    Is.EqualTo(new[]
+                    {
+                        ("_MainTex", MergeTextureRoute.AtlasPage),
+                        ("_RimColorTex", MergeTextureRoute.AtlasPage),
+                    }),
+                    fallback);
+            }
         }
 
         /// <summary>

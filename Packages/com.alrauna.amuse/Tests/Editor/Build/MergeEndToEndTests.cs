@@ -1753,6 +1753,170 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// The orthographic size of the far view. The unit quad then
+        /// spans 8 of the 128 rendered pixels, so a 64 texel texture
+        /// puts 8 texels under each pixel, and the view samples mip 3.
+        /// </summary>
+        private const float FarViewSize = 8f;
+
+        /// <summary>
+        /// The mip level the far view samples on <paramref name="mesh"/>.
+        /// An unlit 64 texel texture holds one color per level, with
+        /// bilinear filtering, which samples one level, as the imported
+        /// fixture textures do. Every drawn pixel must name one level.
+        /// </summary>
+        private static int FarViewMipLevel(Mesh mesh)
+        {
+            var levels = new[]
+            {
+                new Color32(255, 0, 0, 255), new Color32(0, 255, 0, 255),
+                new Color32(0, 0, 255, 255), new Color32(255, 255, 0, 255),
+                new Color32(255, 0, 255, 255), new Color32(0, 255, 255, 255),
+                new Color32(255, 255, 255, 255),
+            };
+            var texture = new Texture2D(64, 64, TextureFormat.RGBA32, true)
+            {
+                filterMode = FilterMode.Bilinear,
+                anisoLevel = 0,
+            };
+            Assert.That(texture.mipmapCount, Is.EqualTo(levels.Length));
+            var material = new Material(Shader.Find("Unlit/Texture")) { mainTexture = texture };
+            var probe = new GameObject("AMUSE far view probe");
+            try
+            {
+                for (var level = 0; level < levels.Length; level++)
+                {
+                    var size = 64 >> level;
+                    texture.SetPixels32(
+                        Enumerable.Repeat(levels[level], size * size).ToArray(), level);
+                }
+
+                texture.Apply(false);
+                probe.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = probe.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = new[] { material, material };
+                var drawn = AtlasEndToEndTests.RenderQuad(renderer, FarViewSize)
+                    .Where(pixel => pixel.a > 0)
+                    .Select(pixel => Array.FindIndex(levels, color =>
+                        Math.Abs(color.r - pixel.r) <= 1 &&
+                        Math.Abs(color.g - pixel.g) <= 1 &&
+                        Math.Abs(color.b - pixel.b) <= 1))
+                    .Distinct()
+                    .ToList();
+                Assert.That(drawn, Has.Count.EqualTo(1),
+                    "every drawn pixel of the far view samples one level");
+                return drawn[0];
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(probe);
+                UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 27 (O3): today's order, which moves different
+        /// main textures that the VRChat fallback cannot see onto an
+        /// atlas page. At the default Protected Mip Levels of 1 only
+        /// mip 0 of a page is an exact copy. The far view samples mip 3
+        /// (8 texels per rendered pixel), and the probe confirms that
+        /// level on the same mesh, view and filtering before the build.
+        /// Arrays are exact at every level, so the near and the far
+        /// view render as before with anisotropic filtering off and
+        /// with Forced On, the project setting. The animator clip only
+        /// gives the source clip check a clip. ---
+        /// </summary>
+        [TestCase(AnisotropicFiltering.Disable)]
+        [TestCase(AnisotropicFiltering.ForceEnable)]
+        public void HiddenFallbackMainTexturesBecomeArrayLayersAndRenderAsBeforeInAFarView(
+            AnisotropicFiltering filtering)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            using var filteringPin = new AnisotropicFilteringPin(filtering);
+            var root = NewMergeOnlyRoot("AMUSE merge far view", extraMemoryMegabytes: 4);
+            AmusePlatformFinishState state = null;
+            AnimatorController controller = null;
+            try
+            {
+                // Alpha below 255 keeps the import four-channel. An
+                // opaque three-channel source cannot become an array
+                // layer, so it would take the atlas route.
+                var redTexture = ImportTexture(
+                    "merge far red", new Color32(220, 40, 40, 250), new Color32(40, 40, 220, 250));
+                var greenTexture = ImportTexture(
+                    "merge far green", new Color32(40, 200, 60, 250), new Color32(220, 200, 40, 250));
+                Assert.That(
+                    redTexture.graphicsFormat,
+                    Is.EqualTo(UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB),
+                    "fixture precondition: the sources import as four-channel textures");
+                var red = NewHiddenFallbackLilToon("merge far red", Color.white);
+                var green = NewHiddenFallbackLilToon("merge far green", Color.white);
+                red.SetTexture("_MainTex", redTexture);
+                green.SetTexture("_MainTex", greenTexture);
+                var sourceMesh = Track(NewSplitQuadMesh());
+                Assert.That(FarViewMipLevel(sourceMesh), Is.EqualTo(3),
+                    "fixture precondition: the far view samples mip 3");
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var clip = Track(new AnimationClip { name = "merge far toggle" });
+                clip.SetCurve("body", typeof(GameObject), "m_IsActive", AnimationCurve.Constant(0f, 1f, 1f));
+                controller = AlphaSeparationTestLifecycle.NewController(
+                    root, "AMUSE merge far view graph", clip);
+                var near = AtlasEndToEndTests.RenderQuad(renderer);
+                var far = AtlasEndToEndTests.RenderQuad(renderer, FarViewSize);
+                var digests = new[]
+                {
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                    TextureDigest(redTexture), TextureDigest(greenTexture), ClipDigest(clip),
+                };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        near, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the near view renders as before");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        far, AtlasEndToEndTests.RenderQuad(renderer, FarViewSize)),
+                    Is.LessThanOrEqualTo(1),
+                    "the far view renders as before at mip 3");
+                var array = renderer.sharedMaterials[0].GetTexture("_MainTex") as Texture2DArray;
+                Assert.That(array, Is.Not.Null);
+                Assert.That(array.depth, Is.EqualTo(2));
+                Assert.That(array.mipmapCount, Is.EqualTo(redTexture.mipmapCount));
+                var group = state.MergeGroups.Single();
+                Assert.That(group.TextureRoutes,
+                    Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.ArrayLayer) }));
+
+                Assert.That(
+                    new[]
+                    {
+                        MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
+                        TextureDigest(redTexture), TextureDigest(greenTexture), ClipDigest(clip),
+                    },
+                    Is.EqualTo(digests),
+                    "every source mesh, material, texture and clip stays unchanged");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+                if (controller != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(controller);
+                }
+            }
+        }
+
+        /// <summary>
         /// --- Falsifier 9: tiling held where the shader cannot read it
         /// per ID (H7). Two slots share one main texture with different
         /// tiling. Each ID reads its own tiling from the table, and each
