@@ -163,6 +163,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(message, Does.Contain(
                 "AMUSE merged 5 out of 7 material slots."));
             Assert.That(message, Does.Contain(
+                "AMUSE built 0 merge groups. The groups add 0.0 MB" +
+                " (0 bytes) of memory."));
+            Assert.That(message, Does.Contain(
                 "Merged slots that save a draw call only when d4rk " +
                 "merges their meshes: 3."));
             Assert.That(message, Does.Contain(
@@ -188,7 +191,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(message, Does.Contain(
                 "AMUSE did not merge material slot 4"));
-            Assert.That(message, Does.Contain(
+            Assert.That(message, Does.EndWith(
                 "The cause: " + AmuseReportStrings.Get(
                     AmuseReportStrings.MergeUseKey(
                         MergeUseRefusal.FallbackValueDiffers) + ":short") +

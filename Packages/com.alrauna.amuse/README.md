@@ -42,6 +42,7 @@ Add the **AMUSE Avatar Optimizer** component to the avatar root and build as usu
 - **Alpha Separator** is on by default. Turn it off to skip alpha separation for that avatar.
 - **Atlasing** is experimental and off by default. It moves the main color textures of supported materials onto shared atlas pages. Turn it on to atlas that avatar. See **Atlasing (experimental)** below.
 - **Material Merging** is experimental and off by default. It draws supported material slots with fewer materials, so the avatar needs fewer draw calls. Turn it on to merge that avatar. See **Material merging (experimental)** below.
+- Alpha separation and atlasing together with d4rkAvatarOptimizer are not validated, as of 2026-12-17. Opt-in gated tests of this repository observe the combined sequence in a disposable project. They are observation, not validation.
 - As of 2026-12-17, AMUSE merging passes the automated tests of this repository with d4rkAvatarOptimizer 4.7.5 and with AAO 1.9.22. The d4rk tests are opt-in. A manual upload with each of them is still pending. See **Material merging (experimental)** below.
 
 ## Requirements
@@ -139,7 +140,7 @@ A merge keeps every animation. Every use shows the value it showed before, in ev
 A texture that is equal on every use of a group stays shared. A texture that differs takes one of two routes:
 
 - Texture arrays come first. A texture that the VRChat fallback cannot see goes into a texture array. Each layer is an exact copy at every mip level. The textures must match in size, format, mip count, color space, and sampler settings.
-- Atlas pages come second. A texture that the VRChat fallback can see goes onto atlas pages, because the fallback cannot read an array. A texture that an array cannot hold also goes onto pages when the atlas route of the row admits it. Pages keep the atlas mip rule: only the protected mip levels are exact copies. Merging uses the atlas route even when the Atlasing switch is off.
+- Atlas pages come second. A texture that the VRChat fallback can see goes onto atlas pages, because the fallback cannot read an array. A texture that an array cannot hold also goes onto pages when the atlas route of the row admits it. When a group uses atlas pages, every other differing texture that the pages carry also moves onto the pages. Pages keep the atlas mip rule: only the protected mip levels are exact copies. Merging uses the atlas route even when the Atlasing switch is off.
 
 The merge settings sit in **Merge Settings**. Open **Settings**, turn on **Advanced Settings**, and open **Merge Settings**.
 
@@ -168,7 +169,7 @@ The other causes keep one use apart. The use keeps its material, and the console
 - The renderer is not a mesh or skinned mesh renderer, has no mesh, or the slot has no material. The mesh part is not triangles, or another slot draws it too.
 - The shader is not an exact supported row, or AMUSE cannot merge that kind of shader.
 - The render state, the keywords, or the enabled passes differ.
-- A value that the VRChat fallback can show differs. For example, two lilToon materials that differ only in `_Color` merge only when their VRChat fallback is Hidden, or when the atlas route carries the difference.
+- A value that the VRChat fallback can show differs. For example, two lilToon materials that differ only in `_Color` merge only when their VRChat fallback is Hidden.
 - An animation changes the mesh, the slot count, or a value that AMUSE cannot merge. An animation changes a renderer value that AMUSE does not know. A clip swaps some slots of a group but not the others.
 - A property block sets a value that differs between the uses. A particle system emits from the renderer.
 - Merging would change the draw order, or the use blends with a use on another renderer.
