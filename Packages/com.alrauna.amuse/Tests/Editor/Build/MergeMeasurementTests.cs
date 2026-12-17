@@ -27,12 +27,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// <summary>
     /// The merge measurement harness that sets the Extra Memory values
     /// of the Normal and Aggressive presets. Spec sections 6.10, 8.4
-    /// and 10. Each fixture of <see cref="Matrix"/> is built four
+    /// and 10. Each fixture of <see cref="Matrix"/> is built three
     /// times: without AMUSE, with merging under the shipped Safe
-    /// preset, with merging under the Safe preset with the largest
-    /// Extra Memory budget of 500 MB, and that build again with every
-    /// mip level of the atlas pages protected. One variable changes
-    /// between Safe and the 500 MB build, the budget. The fixtures put
+    /// preset, and with merging under the Safe preset with the
+    /// largest Extra Memory budget of 500 MB. One variable changes
+    /// between the two merge builds, the budget. The fixtures put
     /// equal materials next to each other, so the draw order setting
     /// cannot change a result.
     /// <para>
@@ -102,18 +101,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             (8, 16, 16, false),
         };
 
-        /// <summary>
-        /// The builds of each fixture. The last one repeats the 500 MB
-        /// build with every mip level of the atlas pages protected, so
-        /// the table separates the atlas mip rule (README, Atlasing)
-        /// from any other pixel difference.
-        /// </summary>
         private enum Configuration
         {
             WithoutAmuse,
             Safe,
             Budget500,
-            Budget500FullMipProtection,
         }
 
         private sealed class Row
@@ -333,10 +325,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// Removes AMUSE for the baseline. For the merge builds, applies
-        /// the shipped Safe preset and turns merging on. The budget
-        /// builds raise Extra Memory to the largest value, and the last
-        /// one protects every mip level of the sources on atlas pages.
-        /// Returns the protected mip level count of the build, or 0
+        /// the shipped Safe preset and turns merging on, and for the
+        /// budget build raises Extra Memory to the largest value.
+        /// Returns the atlas Protected Mip Levels of the build, or 0
         /// without AMUSE.
         /// </summary>
         private static int Configure(
@@ -359,12 +350,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 serialized.FindProperty("_extraMemoryMegabytes").intValue =
                     AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes;
-            }
-
-            if (configuration == Configuration.Budget500FullMipProtection)
-            {
-                serialized.FindProperty("_protectedMipLevelCount").intValue =
-                    MergeMeasurementFixture.TextureMipCount;
             }
 
             serialized.ApplyModifiedPropertiesWithoutUndo();
@@ -635,9 +620,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                             " largest channel difference of the normal view against without AMUSE," +
                             " with the configured anisotropic filtering " +
                             QualitySettings.anisotropicFiltering + " / with it off. Protected mips:" +
-                            " the atlas Protected Mip Levels of the build, 0 without AMUSE. An" +
-                            " atlas page copies only the protected levels exactly (README," +
-                            " Atlasing), and the merge atlas route inherits that rule.");
+                            " the atlas Protected Mip Levels of the build, 0 without AMUSE.");
             text.AppendLine("| Fixture | Config | Protected mips | Slots | Draws | 2D bytes | Array bytes |" +
                             " Bundle bytes | GPU normal ms (change) | GPU fill ms (change) | Recorder ns |" +
                             " Build ms (change) | Shader import+compile ms | Extra Memory used (groups) |" +

@@ -53,9 +53,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         internal const int TextureSize = 512;
 
-        /// <summary>The mip levels of a 512 px texture with a full chain.</summary>
-        internal const int TextureMipCount = 10;
-
         private const int CellQuads = 8;
 
         private const int CheckerTexels = 32;
