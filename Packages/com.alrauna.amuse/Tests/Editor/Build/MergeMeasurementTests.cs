@@ -87,6 +87,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static readonly (int Renderers, int Slots, int Distinct, bool Shared)[] Matrix =
         {
             (1, 4, 2, true),
+            (4, 8, 1, true),
             (1, 4, 4, false),
             (4, 8, 2, true),
             (4, 8, 8, true),
@@ -338,10 +339,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// The slot count each configuration must produce. Safe admits
-        /// only groups that add no bytes, so only equal materials merge,
-        /// and each renderer keeps one slot per distinct material. The
-        /// 500 MB budget merges every slot of a renderer into one.
+        /// The slot count each configuration must produce. Every
+        /// renderer forms one generated group of all its slots when its
+        /// materials differ. Safe admits no bytes, so it refuses that
+        /// group with <see cref="MergeUseRefusal.ExtraMemoryBudget"/>
+        /// for every use. The merge does not fall back to the
+        /// zero-byte canonical groups of the equal materials inside
+        /// it, so the renderer keeps every slot. Only a renderer whose
+        /// slots are all equal merges under Safe. The 500 MB budget
+        /// merges every slot of a renderer into one.
         /// </summary>
         private static void AssertMergeProduced(
             Row row,
@@ -367,8 +373,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 record => record.Refusal + " " + record.Detail));
             if (row.Configuration == Configuration.Safe)
             {
-                Assert.That(row.Slots, Is.EqualTo(fixture.Renderers * fixture.Distinct),
-                    label + "Safe merges only equal materials. Refusals: " + refusals);
+                var allEqual = fixture.Distinct == 1;
+                Assert.That(row.Slots,
+                    Is.EqualTo(allEqual ? fixture.Renderers : fixture.Renderers * fixture.Slots),
+                    label + "Safe merges only renderers whose slots are all equal. Refusals: " +
+                    refusals);
+                Assert.That(
+                    state.MergeUseRefusals.Where(
+                        record => record.Refusal == MergeUseRefusal.ExtraMemoryBudget),
+                    Has.Count.EqualTo(allEqual ? 0 : fixture.Renderers * fixture.Slots),
+                    label + "the 0 MB budget refuses every use of a group that adds bytes." +
+                    " Refusals: " + refusals);
                 Assert.That(row.GroupAddedBytes, Is.LessThanOrEqualTo(0),
                     label + "Safe adds no bytes");
             }
