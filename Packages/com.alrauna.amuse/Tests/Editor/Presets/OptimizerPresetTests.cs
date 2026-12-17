@@ -13,7 +13,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 "Normal", "Shipped defaults.", true, true, true,
                 4, 3, 128, 128, 25, 25, 5, 5, 100, 100, 100,
                 true, true, true, true,
-                0, false, true);
+                8, false, true);
         }
 
         [Test]

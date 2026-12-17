@@ -195,6 +195,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 var component = go.AddComponent<AmuseAvatarOptimizer>();
+                var defaultExtraMemory = component.ExtraMemoryMegabytes;
                 var baseline = PlayModeBuildStore.ComputePolicyFingerprint(
                     component, BuildTarget.StandaloneWindows64);
 
@@ -212,7 +213,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         component, BuildTarget.StandaloneWindows64),
                     Is.Not.EqualTo(baseline),
                     "Extra Memory must change the fingerprint");
-                SetStoredInt(component, "_extraMemoryMegabytes", 0);
+                SetStoredInt(component, "_extraMemoryMegabytes", defaultExtraMemory);
 
                 SetStoredBool(component, "_allowAddedShaderWork", true);
                 Assert.That(

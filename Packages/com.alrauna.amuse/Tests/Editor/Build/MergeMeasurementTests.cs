@@ -380,6 +380,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(state.HasMergeExecuted, Is.True, label + "the merge must run");
             Assert.That(state.MergeAvatarRefusal, Is.EqualTo(MergeAvatarRefusal.None),
                 label + "the merge must not refuse the avatar");
+            Assert.That(row.StateAddedBytes, Is.EqualTo(row.GroupAddedBytes),
+                label + "the merge state holds the sum of the group bytes");
             Assert.That(state.MergeGroups.Select(group => group.Mode).Distinct(),
                 Is.All.EqualTo(MergeGroupMode.WithinRenderer),
                 label + "without d4rk every group merges within its renderer");
