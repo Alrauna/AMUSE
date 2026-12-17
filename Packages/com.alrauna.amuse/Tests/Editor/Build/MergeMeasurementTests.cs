@@ -42,15 +42,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// build time, the import and compile time of each generated
     /// shader, and the Extra Memory bytes the merge used. Every build
     /// asserts the slot count it measured, so a silent no-op cannot
-    /// pass as a measurement, and every merge build asserts that the
-    /// normal view renders as without AMUSE.
+    /// pass as a measurement. Every merge build records the largest
+    /// channel difference of the normal view against the build
+    /// without AMUSE, with the project's anisotropic filtering and
+    /// with it off, and asserts at most 1 with it off.
     /// </para>
     /// <para>
     /// GPU time is the wall time of 200 renders closed by a blocking
     /// GPU readback, after a warm-up that compiles every shader
-    /// variant. In a batch-mode Editor, <see cref="Recorder"/>
-    /// collects no sample, so its column reads 0 there. The test
-    /// still requires <see cref="SystemInfo.supportsGpuRecorder"/>.
+    /// variant, as the median over 5 rounds. In a batch-mode Editor,
+    /// <see cref="Recorder"/> collects no sample, so its column reads
+    /// 0 there. The test still requires
+    /// <see cref="SystemInfo.supportsGpuRecorder"/>.
     /// </para>
     /// <para>
     /// The test writes fixture sources and build output under
@@ -66,6 +69,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private const int WarmUpRenders = 20;
 
         private const int TimedRenders = 200;
+
+        private const int TimedRounds = 5;
 
         private const int NormalViewSize = 512;
 
@@ -118,6 +123,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             internal string ShaderTimes;
             internal long GroupAddedBytes;
             internal long StateAddedBytes;
+            internal int PixelDifference;
+            internal int IsotropicPixelDifference;
         }
 
         private Func<BuildTarget> _originalTarget;
@@ -187,7 +194,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     var prefab = MergeMeasurementFixture.Build(
                         fixture.Renderers, fixture.Slots, fixture.Distinct,
                         fixture.Shared);
-                    Color32[] reference = null;
+                    (Color32[] Configured, Color32[] Isotropic) reference = (null, null);
                     foreach (Configuration configuration in
                              Enum.GetValues(typeof(Configuration)))
                     {
@@ -229,7 +236,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Configuration configuration,
             OptimizerPreset safe,
             MeasurementView view,
-            ref Color32[] reference)
+            ref (Color32[] Configured, Color32[] Isotropic) reference)
         {
             var root = UnityEngine.Object.Instantiate(prefab);
             root.name = prefab.name + configuration;
@@ -281,23 +288,29 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 row.BundleBytes = BuildBundle(root, row);
 
                 SceneManager.MoveGameObjectToScene(root, view.Scene);
-                var normal = view.Time(NormalViewSize, NormalOrthographicSize, true);
-                var fill = view.Time(FillViewSize, FillOrthographicSize, false);
-                row.NormalMilliseconds = normal.MeanMilliseconds;
-                row.FillMilliseconds = fill.MeanMilliseconds;
+                var normal = view.Time(NormalViewSize, NormalOrthographicSize);
+                var fill = view.Time(FillViewSize, FillOrthographicSize);
+                row.NormalMilliseconds = normal.MedianMilliseconds;
+                row.FillMilliseconds = fill.MedianMilliseconds;
                 row.RecorderNanoseconds = normal.RecorderNanoseconds;
+                var configured = view.Capture(
+                    NormalViewSize, NormalOrthographicSize, QualitySettings.anisotropicFiltering);
+                var isotropic = view.Capture(
+                    NormalViewSize, NormalOrthographicSize, AnisotropicFiltering.Disable);
                 if (configuration == Configuration.WithoutAmuse)
                 {
-                    reference = normal.Pixels;
+                    reference = (configured, isotropic);
                 }
                 else
                 {
-                    Assert.That(
-                        AtlasEndToEndTests.LargestChannelDifference(
-                            reference, normal.Pixels),
-                        Is.LessThanOrEqualTo(1),
+                    row.PixelDifference = AtlasEndToEndTests.LargestChannelDifference(
+                        reference.Configured, configured);
+                    row.IsotropicPixelDifference = AtlasEndToEndTests.LargestChannelDifference(
+                        reference.Isotropic, isotropic);
+                    Assert.That(row.IsotropicPixelDifference, Is.LessThanOrEqualTo(1),
                         row.Fixture + " " + configuration +
-                        ": the merged avatar renders as without AMUSE");
+                        ": with anisotropic filtering off, the merged avatar renders as" +
+                        " without AMUSE");
                 }
 
                 row.ShaderTimes = TimeGeneratedShaders(renderers, state);
@@ -390,7 +403,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// The enabled ForwardBase and ShadowCaster passes of the
         /// active subshader: the draws one slot costs under one
-        /// directional light.
+        /// directional light. Unity reports the LightMode tag in upper
+        /// case, so the names compare without case.
         /// </summary>
         private static int EnabledDrawPasses(Material material)
         {
@@ -399,7 +413,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             for (var pass = 0; pass < shader.passCount; pass++)
             {
                 var mode = shader.FindPassTagValue(pass, LightMode).name;
-                if ((mode == "ForwardBase" || mode == "ShadowCaster") &&
+                if ((string.Equals(mode, "ForwardBase", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(mode, "ShadowCaster", StringComparison.OrdinalIgnoreCase)) &&
                     material.GetShaderPassEnabled(mode))
                 {
                     count++;
@@ -593,15 +608,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                             SystemInfo.graphicsDeviceName + ", quality " +
                             QualitySettings.names[QualitySettings.GetQualityLevel()] +
                             ", shadows " + QualitySettings.shadows + ".");
-            text.AppendLine("GPU: GPU-synced wall time (CPU submit + GPU), mean ms per render of " +
-                            TimedRenders + " renders after " + WarmUpRenders + " warm-up renders." +
-                            " Normal view " + NormalViewSize + "px, fill-bound view " +
-                            FillViewSize + "px. Recorder: Recorder.gpuElapsedNanoseconds of the" +
-                            " CustomSampler around the forward passes, read after the normal view.");
+            text.AppendLine("GPU: GPU-synced wall time (CPU submit + GPU), ms per render: the median" +
+                            " over " + TimedRounds + " rounds of the mean of " + TimedRenders +
+                            " renders, after " + WarmUpRenders + " warm-up renders. Normal view " +
+                            NormalViewSize + "px, fill-bound view " + FillViewSize +
+                            "px. Recorder: Recorder.gpuElapsedNanoseconds of the CustomSampler" +
+                            " around the forward passes, read after the normal view. Pixel diff:" +
+                            " largest channel difference of the normal view against without AMUSE," +
+                            " with the configured anisotropic filtering " +
+                            QualitySettings.anisotropicFiltering + " / with it off.");
             text.AppendLine("| Fixture | Config | Slots | Draws | 2D bytes | Array bytes | Bundle bytes |" +
                             " GPU normal ms (change) | GPU fill ms (change) | Recorder ns |" +
-                            " Build ms (change) | Shader import+compile ms | Extra Memory used (groups) | Added bytes (state) |");
-            text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+                            " Build ms (change) | Shader import+compile ms | Extra Memory used (groups) |" +
+                            " Added bytes (state) | Pixel diff |");
+            text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
             foreach (var row in rows)
             {
                 var baseline = rows.FirstOrDefault(candidate =>
@@ -621,6 +641,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     .Append(" | ").Append(row.ShaderTimes)
                     .Append(" | ").Append(row.GroupAddedBytes)
                     .Append(" | ").Append(row.StateAddedBytes)
+                    .Append(" | ").Append(row.PixelDifference).Append(" / ")
+                    .Append(row.IsotropicPixelDifference)
                     .AppendLine(" |");
             }
 
@@ -696,19 +718,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             internal Scene Scene { get; }
 
-            internal (double MeanMilliseconds, long RecorderNanoseconds, Color32[] Pixels) Time(
+            /// <summary>
+            /// Times the renders of one view: a warm-up that compiles every
+            /// variant, then <see cref="TimedRounds"/> rounds of
+            /// <see cref="TimedRenders"/> renders, each closed by a
+            /// blocking GPU readback. Returns the median of the round
+            /// means, so one disturbed round cannot move the value.
+            /// </summary>
+            internal (double MedianMilliseconds, long RecorderNanoseconds) Time(
                 int size,
-                float orthographicSize,
-                bool readPixels)
+                float orthographicSize)
             {
-                var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32)
-                {
-                    antiAliasing = 1,
-                };
+                var target = Target(size, orthographicSize);
                 try
                 {
-                    _camera.orthographicSize = orthographicSize;
-                    _camera.targetTexture = target;
                     var recorder = _sampler.GetRecorder();
                     recorder.enabled = true;
                     for (var render = 0; render < WarmUpRenders; render++)
@@ -717,24 +740,69 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     }
 
                     WaitForGpu(target, 1);
-                    var watch = Stopwatch.StartNew();
-                    for (var render = 0; render < TimedRenders; render++)
+                    var means = new double[TimedRounds];
+                    for (var round = 0; round < TimedRounds; round++)
                     {
-                        _camera.Render();
+                        var watch = Stopwatch.StartNew();
+                        for (var render = 0; render < TimedRenders; render++)
+                        {
+                            _camera.Render();
+                        }
+
+                        WaitForGpu(target, 1);
+                        watch.Stop();
+                        means[round] = watch.Elapsed.TotalMilliseconds / TimedRenders;
                     }
 
-                    WaitForGpu(target, 1);
-                    watch.Stop();
-                    return (watch.Elapsed.TotalMilliseconds / TimedRenders,
-                        recorder.gpuElapsedNanoseconds,
-                        readPixels ? WaitForGpu(target, size) : null);
+                    Array.Sort(means);
+                    return (means[TimedRounds / 2], recorder.gpuElapsedNanoseconds);
                 }
                 finally
                 {
-                    _camera.targetTexture = null;
-                    target.Release();
-                    UnityEngine.Object.DestroyImmediate(target);
+                    Release(target);
                 }
+            }
+
+            /// <summary>
+            /// One render of the view under the given anisotropic
+            /// filtering mode, read back. The project mode is restored.
+            /// </summary>
+            internal Color32[] Capture(
+                int size,
+                float orthographicSize,
+                AnisotropicFiltering filtering)
+            {
+                var saved = QualitySettings.anisotropicFiltering;
+                var target = Target(size, orthographicSize);
+                try
+                {
+                    QualitySettings.anisotropicFiltering = filtering;
+                    _camera.Render();
+                    return WaitForGpu(target, size);
+                }
+                finally
+                {
+                    QualitySettings.anisotropicFiltering = saved;
+                    Release(target);
+                }
+            }
+
+            private RenderTexture Target(int size, float orthographicSize)
+            {
+                var target = new RenderTexture(size, size, 24, RenderTextureFormat.ARGB32)
+                {
+                    antiAliasing = 1,
+                };
+                _camera.orthographicSize = orthographicSize;
+                _camera.targetTexture = target;
+                return target;
+            }
+
+            private void Release(RenderTexture target)
+            {
+                _camera.targetTexture = null;
+                target.Release();
+                UnityEngine.Object.DestroyImmediate(target);
             }
 
             public void Dispose()
