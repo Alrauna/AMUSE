@@ -66,11 +66,7 @@ namespace Alrauna.Amuse.Editor.Build
             var sharing = SharingOf(avatarRoot, d4rk, renderers);
             var atlasUses = AtlasEvidenceOf(
                 avatarRoot, graph, bindings, settings, admittedOutcomes);
-            var plan = KeepMeshesOfUncapturedRenderers(
-                avatarRoot,
-                uses,
-                MergeGroupPlanner.Plan(uses, atlasUses, sharing, settings));
-            plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes);
+            var plan = PlanWithinExtraMemory(avatarRoot, uses, atlasUses, sharing, settings);
             foreach (var refusal in plan.Refusals)
             {
                 var outcome = admittedOutcomes[refusal.UseIndex];
@@ -188,6 +184,40 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// Plans the groups and admits them against Extra Memory. Each
+        /// use of a generated group that the budget drops may then join
+        /// only canonical groups, so the plan runs again with every
+        /// planner rule in force, until the budget drops no generated
+        /// group of a use that could still join one. Stage 1 adds no
+        /// bytes and needs no ID, so a dropped group still merges its
+        /// equal uses where draw order and d4rk allow. The set of such
+        /// uses only grows, so the loop ends after at most one round
+        /// per use. Spec section 6.3.
+        /// </summary>
+        private static MergePlan PlanWithinExtraMemory(
+            GameObject avatarRoot,
+            IReadOnlyList<CapturedMergeUse> uses,
+            IReadOnlyList<CapturedAtlasUse> atlasUses,
+            MergeD4rkSharing sharing,
+            MergePlanSettings settings)
+        {
+            var canonicalOnly = new Dictionary<int, (MergeUseRefusal Refusal, string Detail)>();
+            while (true)
+            {
+                var plan = KeepMeshesOfUncapturedRenderers(
+                    avatarRoot,
+                    uses,
+                    MergeGroupPlanner.Plan(uses, atlasUses, sharing, settings, canonicalOnly));
+                var count = canonicalOnly.Count;
+                plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes, canonicalOnly);
+                if (canonicalOnly.Count == count)
+                {
+                    return plan;
+                }
+            }
+        }
+
+        /// <summary>
         /// The atlas evidence of each admitted merge use: the captured
         /// atlas use of the same slot when the atlas capture admits it,
         /// or null. Settings outside the atlas range leave every entry
@@ -241,12 +271,16 @@ namespace Alrauna.Amuse.Editor.Build
         /// holds the bytes the budget charged it. The sources of pages
         /// and arrays are never subtracted: as in the atlas budget, they
         /// count as retained, because proof that a source has no other
-        /// reference is not available. Spec sections 6.4, 6.6 and 6.10.
+        /// reference is not available. Each use of a dropped generated
+        /// group enters <paramref name="canonicalOnly"/> with its
+        /// refusal, unless it is there already. Spec sections 6.4, 6.6
+        /// and 6.10.
         /// </summary>
         private static MergePlan AdmitAgainstExtraMemory(
             IReadOnlyList<CapturedMergeUse> uses,
             MergePlan plan,
-            long limitBytes)
+            long limitBytes,
+            Dictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly)
         {
             if (plan.Groups.Count == 0)
             {
@@ -321,23 +355,40 @@ namespace Alrauna.Amuse.Editor.Build
                     plan.Refusals);
             foreach (var pair in refusedDetail)
             {
-                foreach (var index in groups[pair.Key].UseIndices)
-                {
-                    refusals.Add((index, MergeUseRefusal.ExtraMemoryBudget, pair.Value));
-                }
+                AddRefusals(
+                    groups[pair.Key], MergeUseRefusal.ExtraMemoryBudget, pair.Value, refusals, canonicalOnly);
             }
 
             foreach (var pair in orphanDetail)
             {
-                foreach (var index in groups[pair.Key].UseIndices)
-                {
-                    refusals.Add((index, MergeUseRefusal.DrawOrderNotContiguous, pair.Value));
-                }
+                AddRefusals(
+                    groups[pair.Key], MergeUseRefusal.DrawOrderNotContiguous, pair.Value, refusals, canonicalOnly);
             }
 
             refusals.Sort((left, right) =>
                 left.UseIndex.CompareTo(right.UseIndex));
             return new MergePlan(kept, refusals);
+        }
+
+        /// <summary>
+        /// Refuses every use of a dropped group, and makes each use of
+        /// a dropped generated group canonical-only with that refusal.
+        /// </summary>
+        private static void AddRefusals(
+            MergeGroupPlan group,
+            MergeUseRefusal refusal,
+            string detail,
+            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals,
+            Dictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly)
+        {
+            foreach (var index in group.UseIndices)
+            {
+                refusals.Add((index, refusal, detail));
+                if (group.Stage == MergeStage.Generated && !canonicalOnly.ContainsKey(index))
+                {
+                    canonicalOnly.Add(index, (refusal, detail));
+                }
+            }
         }
 
         private static bool ChargesDiffer(

@@ -349,7 +349,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                     MergeUseRefusal.None, string.Empty);
             }
 
-            var idRefusal = MergeGroupPlanner.IdChannelRefusal(context, run);
+            var idRefusal = MergeGroupPlanner.CanonicalOnlyRefusal(context, run) ??
+                            MergeGroupPlanner.IdChannelRefusal(context, run);
             if (idRefusal != null)
             {
                 return (null, idRefusal.Value.Refusal, idRefusal.Value.Detail);

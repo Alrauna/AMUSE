@@ -4,6 +4,7 @@ using System.Linq;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Presets;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -1866,6 +1867,74 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// --- Falsifier 26: a budget that drops a generated group and
+        /// lets nothing fall back to stage 1. Under the shipped Safe
+        /// preset, Extra Memory is 0 MB. The renderer holds [A, A, B, B],
+        /// where A and B differ in a table color. The generated group of
+        /// all four slots does not fit, so the canonical groups {A, A}
+        /// and {B, B} form: two slots that render as before, with every
+        /// source mesh and material unchanged. ---
+        /// </summary>
+        [Test]
+        public void UnderSafeADroppedGeneratedGroupStillMergesItsEqualSlots()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge safe fallback");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                Assert.That(
+                    PresetFileStore.TryLoadAll(out var presets, out var failedFile, out var failure),
+                    Is.True,
+                    "fixture precondition: the shipped presets must load: " + failedFile + " " + failure);
+                var safe = presets.Single(preset => preset.Name == "Safe");
+                var optimizer = new SerializedObject(
+                    root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                PresetApplier.Apply(safe, optimizer);
+                optimizer.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(
+                    root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>().ExtraMemoryMegabytes,
+                    Is.EqualTo(0),
+                    "fixture precondition: Safe admits no Extra Memory");
+
+                var a = NewHiddenFallbackLilToon("safe fallback a", PairRed);
+                var b = NewHiddenFallbackLilToon("safe fallback b", PairBlue);
+                var sourceMesh = Track(NewSplitQuadMesh(4));
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, a, a, b, b);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                var digests = new[] { MeshDigest(sourceMesh), MaterialDigest(a), MaterialDigest(b) };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail),
+                    Is.Empty);
+                Assert.That(
+                    state.MergeGroups.Select(group => group.Mode + " " + group.Stage + " " + group.AddedBytes),
+                    Is.EqualTo(new[] { "WithinRenderer Canonical 0", "WithinRenderer Canonical 0" }));
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { a, b }));
+                Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the two merged slots render as the four slots did");
+                Assert.That(
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(a), MaterialDigest(b) },
+                    Is.EqualTo(digests),
+                    "every source mesh and material stays unchanged");
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
         /// --- Falsifier 11: a byte count that misses what a split copies
         /// besides the vertex streams (H8). On a skinned mesh with blend
         /// shapes, the bytes the merge states are at least the bytes the
@@ -3255,9 +3324,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// in another render state, so their canonical group adds no
         /// bytes. Allow Draw Order Change is off, so Q' keeps its order
         /// after d4rk only while P' moves ahead with P. With 1 MB both
-        /// groups form. With 0 MB the
-        /// budget refuses the P group, so the Q group refuses too, and
-        /// the slots of both renderers stay as they were. ---
+        /// groups form. With 0 MB the budget refuses the P group. P and
+        /// P' plan again as equal-material uses only and find no
+        /// partner, so they keep the budget refusal. Without P' moving
+        /// ahead, Q' would draw ahead of P', so the Q group does not
+        /// form either, and the slots of both renderers stay as they
+        /// were. Q is then alone in its render state on A. ---
         /// </summary>
         [TestCase(1)]
         [TestCase(0)]
@@ -3318,11 +3390,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         Is.EquivalentTo(new[]
                         {
                             "A0 ExtraMemoryBudget", "B0 ExtraMemoryBudget",
-                            "A1 DrawOrderNotContiguous", "B1 DrawOrderNotContiguous",
+                            "A1 RenderStateDiffers", "B1 DrawOrderNotContiguous",
                         }));
                     Assert.That(
                         state.MergeUseRefusals.First(record => record.Renderer == b && record.SlotIndex == 1).Detail,
-                        Does.Contain("slot 0 of renderer 'B'").And.Contain("slot 0 of renderer 'A'"));
+                        Does.Contain("renderer 'A'").And.Contain("slot 1 of that renderer")
+                            .And.Contain("Submesh 0 of this renderer"));
                     Assert.That(a.sharedMaterials, Is.EqualTo(new[] { red, q }));
                     Assert.That(b.sharedMaterials, Is.EqualTo(new[] { blue, qPrime }),
                         "Q' keeps its own material and its place after P' on B");

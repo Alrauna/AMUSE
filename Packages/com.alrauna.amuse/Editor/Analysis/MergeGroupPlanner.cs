@@ -130,6 +130,13 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// holds.
     /// </para>
     /// <para>
+    /// A canonical-only use joins no generated group, in the same way.
+    /// The analysis marks a use so when the Extra Memory budget drops
+    /// its generated group, and plans again (spec section 6.3). Such a
+    /// use still joins canonical groups under every rule here, and
+    /// keeps the refusal that dropped its group when it joins none.
+    /// </para>
+    /// <para>
     /// Renderers that share one mesh share one clone. When their
     /// submesh grouping, their IDs or their atlas regions differ, every
     /// group on that mesh refuses with
@@ -153,12 +160,14 @@ namespace Alrauna.Amuse.Editor.Analysis
                 IReadOnlyList<CapturedMergeUse> uses,
                 IReadOnlyList<CapturedAtlasUse> atlasUses,
                 MergePlanSettings settings,
-                MergeD4rkSharing d4rk = null)
+                MergeD4rkSharing d4rk = null,
+                IReadOnlyDictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly = null)
                 : this(
                     uses,
                     atlasUses,
                     settings,
                     d4rk,
+                    canonicalOnly,
                     new Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>(
                         StringComparer.Ordinal),
                     new Dictionary<(string Row, string Property), bool>())
@@ -170,6 +179,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                 IReadOnlyList<CapturedAtlasUse> atlasUses,
                 MergePlanSettings settings,
                 MergeD4rkSharing d4rk,
+                IReadOnlyDictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly,
                 Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)> uniformFacts,
                 Dictionary<(string Row, string Property), bool> arraySupport)
             {
@@ -177,6 +187,8 @@ namespace Alrauna.Amuse.Editor.Analysis
                 AtlasUses = atlasUses;
                 Settings = settings;
                 D4rk = d4rk ?? MergeD4rkSharing.None;
+                CanonicalOnly = canonicalOnly ??
+                                new Dictionary<int, (MergeUseRefusal Refusal, string Detail)>();
                 UniformFacts = uniformFacts;
                 ArraySupport = arraySupport;
             }
@@ -189,7 +201,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             internal Context WithUses(
                 IReadOnlyList<CapturedMergeUse> uses, IReadOnlyList<CapturedAtlasUse> atlasUses)
             {
-                return new Context(uses, atlasUses, Settings, D4rk, UniformFacts, ArraySupport);
+                return new Context(
+                    uses, atlasUses, Settings, D4rk, CanonicalOnly, UniformFacts, ArraySupport);
             }
 
             internal IReadOnlyList<CapturedMergeUse> Uses { get; }
@@ -201,6 +214,13 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             /// <summary>What the plan must respect about d4rk.</summary>
             internal MergeD4rkSharing D4rk { get; }
+
+            /// <summary>
+            /// The uses that join no generated group, each with the
+            /// refusal that dropped its generated group in an earlier
+            /// plan. They still join canonical groups.
+            /// </summary>
+            internal IReadOnlyDictionary<int, (MergeUseRefusal Refusal, string Detail)> CanonicalOnly { get; }
 
             /// <summary>The attested uniform facts of each row, read once per plan.</summary>
             internal readonly Dictionary<string, (LilToonMergeShaderGenerator.UniformFacts Facts, string Unattested)>
@@ -326,13 +346,17 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// holds, for each use at the same index, the atlas evidence of
         /// its slot when the atlas capture admitted it, or null.
         /// <paramref name="d4rk"/> holds what the plan must respect
-        /// about d4rk, with renderer indices in capture order.
+        /// about d4rk, with renderer indices in capture order. Each use
+        /// in <paramref name="canonicalOnly"/> joins no generated group,
+        /// as where no ID can be written, and keeps its refusal there
+        /// when it joins no canonical group. Spec section 6.3.
         /// </summary>
         internal static MergePlan Plan(
             IReadOnlyList<CapturedMergeUse> uses,
             IReadOnlyList<CapturedAtlasUse> atlasUses,
             MergeD4rkSharing d4rk,
-            MergePlanSettings settings)
+            MergePlanSettings settings,
+            IReadOnlyDictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly = null)
         {
             if (uses == null)
             {
@@ -356,7 +380,7 @@ namespace Alrauna.Amuse.Editor.Analysis
                 throw new ArgumentNullException(nameof(d4rk));
             }
 
-            var context = new Context(uses, atlasUses, settings, d4rk);
+            var context = new Context(uses, atlasUses, settings, d4rk, canonicalOnly);
             var refusals =
                 new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>();
 
@@ -545,6 +569,25 @@ namespace Alrauna.Amuse.Editor.Analysis
                 if (d4rk.IdChannelRenderers.ContainsKey(context.Uses[index].RendererIndex))
                 {
                     return (MergeUseRefusal.IdChannelWouldChangeD4rkMerge, d4rk.UvRefusalDetail);
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        /// Null when every member may join a generated group, otherwise
+        /// the refusal of the first member that may join only canonical
+        /// groups (<see cref="Context.CanonicalOnly"/>).
+        /// </summary>
+        internal static (MergeUseRefusal Refusal, string Detail)? CanonicalOnlyRefusal(
+            Context context, List<int> members)
+        {
+            foreach (var index in members)
+            {
+                if (context.CanonicalOnly.TryGetValue(index, out var refusal))
+                {
+                    return refusal;
                 }
             }
 
@@ -868,7 +911,11 @@ namespace Alrauna.Amuse.Editor.Analysis
                     (verdict.Entries.Count * 16));
             if (run.Count <= largestIdCount)
             {
-                plan.Groups.Add(new Candidate(run, LayoutOf(run, verdict), verdict));
+                if (!FallBackWhenCanonicalOnly(context, useOfSubmesh, run, plan))
+                {
+                    plan.Groups.Add(new Candidate(run, LayoutOf(run, verdict), verdict));
+                }
+
                 return;
             }
 
@@ -909,9 +956,42 @@ namespace Alrauna.Amuse.Editor.Analysis
                     continue;
                 }
 
+                if (pieceVerdict.NeedsGeneration &&
+                    FallBackWhenCanonicalOnly(context, useOfSubmesh, piece, plan))
+                {
+                    continue;
+                }
+
                 plan.Groups.Add(
                     new Candidate(piece, LayoutOf(piece, pieceVerdict), pieceVerdict));
             }
+        }
+
+        /// <summary>
+        /// When a member may join no generated group, records its
+        /// refusal for every member, keeps the live-equal members
+        /// together as canonical groups where draw order allows, and
+        /// returns true.
+        /// </summary>
+        private static bool FallBackWhenCanonicalOnly(
+            Context context,
+            Dictionary<int, int> useOfSubmesh,
+            List<int> members,
+            RendererPlan plan)
+        {
+            var refusal = CanonicalOnlyRefusal(context, members);
+            if (refusal == null)
+            {
+                return false;
+            }
+
+            foreach (var index in members)
+            {
+                plan.Stage2[index] = refusal.Value;
+            }
+
+            AddCanonicalFallback(context.Uses, useOfSubmesh, members, context.Settings, plan);
+            return true;
         }
 
         /// <summary>
@@ -1223,7 +1303,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             }
             else if (verdict.NeedsGeneration)
             {
-                refusal = IdChannelRefusal(context, members) ??
+                refusal = CanonicalOnlyRefusal(context, members) ??
+                          IdChannelRefusal(context, members) ??
                           SharedTableRefusal(members, verdict) ??
                           PerIdRendererRefusal(context, order.Predicted, members, verdict);
             }
