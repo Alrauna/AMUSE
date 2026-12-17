@@ -1296,6 +1296,48 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        /// <summary>
+        /// --- Falsifier 13 (I1): a row gate that gathers lilToon source
+        /// evidence for an in-memory shader that borrows a row name.
+        /// Its empty asset path makes the package lookup throw, so the
+        /// build would stop instead of refusing the use. ---
+        /// </summary>
+        [Test]
+        public void AnInMemoryShaderWithALilToonRowNameRefusesAsUnattested()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var borrowed = Track(ShaderUtil.CreateShaderAsset(
+                    "Shader \"" + LilToonSourceAttestation.CutoutShaderName +
+                    "\" { Properties { _lilToonVersion (\"v\", Float) = 45 }" +
+                    " SubShader { Pass { } } }"));
+                var material = Track(new Material(borrowed));
+                var renderer = AlphaSeparationTestLifecycle.AddRenderer(
+                    root,
+                    "body",
+                    Track(AlphaSeparationTestLifecycle.SingleTriangleMesh()),
+                    material);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "the build must complete without a throw");
+                Assert.That(renderer.sharedMaterials[0], Is.SameAs(material));
+                Assert.That(
+                    state.AtlasUseRefusals.Select(record => record.Cause),
+                    Is.EqualTo(new[] { AtlasUseRefusal.UnattestedShader }));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void InjectedInvariantFailureReachesTheBuild()
         {
@@ -1988,11 +2030,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(message, Does.Contain(
                     "2 material slots before AMUSE and 2 after"));
                 Assert.That(message, Does.Contain(
-                    "(" + before.Texture2DBytes + " bytes)"));
+                    "(" + before.TextureBytes + " bytes)"));
                 Assert.That(message, Does.Contain(
-                    "(" + after.Texture2DBytes + " bytes)"));
+                    "(" + after.TextureBytes + " bytes)"));
                 Assert.That(
-                    after.Texture2DBytes - before.Texture2DBytes,
+                    after.TextureBytes - before.TextureBytes,
                     Is.EqualTo(pageBytes - sourceBytes),
                     "the byte change must be the page minus the sources");
             }

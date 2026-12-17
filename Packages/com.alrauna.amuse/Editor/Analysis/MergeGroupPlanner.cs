@@ -26,9 +26,12 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// them is a captured, unswapped use of another queue. A submesh
     /// the capture refused, a swapped use, or a use of the same queue
     /// breaks the run, because its draw could sit between them.</item>
-    /// <item>Blended members merge only in contiguous runs. Opaque and
-    /// cutout members merge across a break only with Allow Draw Order
-    /// Change.</item>
+    /// <item>Members that blend or write no depth merge only in
+    /// contiguous runs, only above queue 2500, and only when their row
+    /// draws one color pass on every light path. Otherwise they refuse
+    /// with <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>.
+    /// Opaque and cutout members that write depth merge across a break
+    /// only with Allow Draw Order Change.</item>
     /// <item>A member cut off from every partner refuses with
     /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>.</item>
     /// <item>A slot with its own property block never joins, and no
@@ -150,6 +153,12 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// </summary>
     internal static class MergeGroupPlanner
     {
+        /// <summary>
+        /// The last queue in which Unity sorts the draws of one renderer
+        /// like opaque draws, so not always in submesh order.
+        /// </summary>
+        private const int LastSortedQueue = 2500;
+
         /// <summary>The suffix of a texture's tiling and offset vector.</summary>
         internal const string TilingSuffix = "_ST";
 
@@ -1888,6 +1897,14 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// submesh order. A member cut off from every partner refuses
         /// with <see cref="MergeUseRefusal.DrawOrderNotContiguous"/> in
         /// <paramref name="refused"/>.
+        /// <para>
+        /// Members that blend or write no depth see what drew before
+        /// them, so their draw order decides the pixels. They merge
+        /// only in contiguous runs, and only under
+        /// <see cref="OrderSensitiveRefusal"/>'s conditions. Otherwise
+        /// every member refuses. Members share one header, so they
+        /// share the row, the queue and the render state.
+        /// </para>
         /// </summary>
         private static List<List<int>> RunsOf(
             IReadOnlyList<CapturedMergeUse> uses,
@@ -1897,7 +1914,25 @@ namespace Alrauna.Amuse.Editor.Analysis
             Dictionary<int, (MergeUseRefusal, string)> refused)
         {
             var runs = new List<List<int>>();
-            if (!uses[members[0]].Blended && settings.AllowDrawOrderChange)
+            var head = uses[members[0]];
+            if (head.Blended || !head.ZWrite)
+            {
+                var detail = OrderSensitiveRefusal(head);
+                if (detail != null)
+                {
+                    foreach (var index in members)
+                    {
+                        AddFirst(
+                            refused,
+                            index,
+                            MergeUseRefusal.DrawOrderNotContiguous,
+                            detail);
+                    }
+
+                    return runs;
+                }
+            }
+            else if (settings.AllowDrawOrderChange)
             {
                 runs.Add(new List<int>(members));
                 return runs;
@@ -1922,6 +1957,47 @@ namespace Alrauna.Amuse.Editor.Analysis
 
             CloseRun(uses, run, runs, refused, lastBreak);
             return runs;
+        }
+
+        /// <summary>
+        /// Null when a use that blends or writes no depth may merge in
+        /// a contiguous run, otherwise the detail of its refusal. Two
+        /// conditions must hold (the 2026-12-17 entry "Blended merges"
+        /// in the "Merging" section of <c>docs/decisions.md</c>):
+        /// <list type="bullet">
+        /// <item>The queue is above <see cref="LastSortedQueue"/>. In
+        /// queue 2500 and below Unity can draw the submeshes of one
+        /// renderer in another order than submesh order, so the order
+        /// before the merge is unknown. Measured with the merge end to
+        /// end fixtures on Unity 6000.0.67f1.</item>
+        /// <item>The row draws exactly one color pass on every light
+        /// path (<see cref="CapturedMergeUse.DrawsOneColorPass"/>).
+        /// Unity draws every pass of one submesh before the next
+        /// submesh, so a merged submesh would draw the first pass of
+        /// every member before the second pass of any.</item>
+        /// </list>
+        /// </summary>
+        private static string OrderSensitiveRefusal(CapturedMergeUse use)
+        {
+            var what = use.Blended
+                ? "The slot blends."
+                : "The slot does not write depth.";
+            if (use.RenderQueue <= LastSortedQueue)
+            {
+                return what + " Its render queue is " + Text(use.RenderQueue) +
+                       ". In queue 2500 and below, Unity can draw the" +
+                       " mesh parts of one renderer out of their order." +
+                       " Such a slot merges only above queue 2500.";
+            }
+
+            if (!use.DrawsOneColorPass)
+            {
+                return what + " Its shader draws more than one color pass." +
+                       " A merge would draw the first pass of every slot" +
+                       " before the second pass of any slot.";
+            }
+
+            return null;
         }
 
         /// <summary>
@@ -1982,9 +2058,9 @@ namespace Alrauna.Amuse.Editor.Analysis
             return "Submesh " + Text(breakingSubmesh) +
                    " draws between submesh " + Text(use.SubmeshIndex) +
                    " and the other slots it could merge with." +
-                   (use.Blended
-                       ? " Blended slots merge only when no other draw" +
-                         " can sit between them."
+                   (use.Blended || !use.ZWrite
+                       ? " Slots that blend or write no depth merge only" +
+                         " when no other draw can sit between them."
                        : " Allow Draw Order Change is off.");
         }
 

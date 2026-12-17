@@ -4119,5 +4119,518 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     string.Join(",", AnimationUtility.GetObjectReferenceCurve(clip, binding)
                         .Select(key => key.time.ToString("R") + ":" + key.value.GetInstanceID()))));
         }
+
+        // --- final review fixes ---------------------------------------------
+
+        /// <summary>
+        /// --- Falsifier 29 (R27): a generated shader whose name drops
+        /// the words of the source shader name. An untagged material
+        /// falls back by those words, so the cutout slot would fall
+        /// back opaque. A tagged source keeps its tag value. ---
+        /// </summary>
+        [TestCase(null)]
+        [TestCase("ToonCutout")]
+        public void AGeneratedCutoutGroupKeepsTheFallbackOfItsSource(string tag)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot(
+                "AMUSE merge fallback name", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var soft = NewShadowLilToon("fallback soft", 0.3f, tag);
+                var hard = NewShadowLilToon("fallback hard", 0.9f, tag);
+                var renderer = NewMeshRenderer(
+                    root, "body", Track(NewSplitQuadMesh()), soft, hard);
+                var softBefore = MaterialDigest(soft);
+                var hardBefore = MaterialDigest(hard);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(
+                    state.MergeGroups.Single().Stage,
+                    Is.EqualTo(MergeStage.Generated),
+                    "fixture precondition: the group has a generated shader");
+                var merged = renderer.sharedMaterials.Single();
+                Assert.That(
+                    merged.GetTag("VRCFallback", false, string.Empty),
+                    Is.EqualTo(tag ?? string.Empty),
+                    "the generated material keeps the tag of its source");
+                Assert.That(merged.shader.name, Does.Contain("Cutout"));
+                Assert.That(merged.shader.name, Does.Contain("Toon"));
+                Assert.That(
+                    FallbackWordsIn(merged.shader.name),
+                    Is.EqualTo(FallbackWordsIn(soft.shader.name)));
+                Assert.That(MaterialDigest(soft), Is.EqualTo(softBefore));
+                Assert.That(MaterialDigest(hard), Is.EqualTo(hardBefore));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// A lilToon cutout material with shadows on. The shadow
+        /// strength is a live value that VRChat's fallback does not
+        /// read, so two such materials form a generated group even
+        /// without a fallback tag.
+        /// </summary>
+        private Material NewShadowLilToon(
+            string name, float shadowStrength, string fallbackTag)
+        {
+            var material = NewLilToon(
+                name,
+                new Color(0.7f, 0.6f, 0.5f, 1f),
+                0f,
+                LilToonSourceAttestation.CutoutShaderGuid);
+            material.SetFloat("_UseShadow", 1f);
+            material.SetFloat("_ShadowStrength", shadowStrength);
+            if (fallbackTag != null)
+            {
+                material.SetOverrideTag("VRCFallback", fallbackTag);
+            }
+
+            return material;
+        }
+
+        private static string[] FallbackWordsIn(string shaderName)
+        {
+            return MergeShaderSource.FallbackNameWords
+                .Where(word => shaderName.IndexOf(
+                    word, StringComparison.OrdinalIgnoreCase) >= 0)
+                .ToArray();
+        }
+
+        /// <summary>
+        /// Two quads that face the camera, one per submesh. Submesh 0
+        /// covers the left 70 percent far from the camera. Submesh 1
+        /// covers the right 70 percent near it. So in the middle,
+        /// submesh 1 draws over submesh 0.
+        /// </summary>
+        private static Mesh NewOverlapMesh()
+        {
+            var mesh = new Mesh
+            {
+                vertices = new[]
+                {
+                    new Vector3(0f, 0f, 1f),
+                    new Vector3(0.7f, 0f, 1f),
+                    new Vector3(0f, 1f, 1f),
+                    new Vector3(0.7f, 1f, 1f),
+                    new Vector3(0.3f, 0f, 0f),
+                    new Vector3(1f, 0f, 0f),
+                    new Vector3(0.3f, 1f, 0f),
+                    new Vector3(1f, 1f, 0f),
+                },
+                uv = new[]
+                {
+                    new Vector2(0f, 0f),
+                    new Vector2(1f, 0f),
+                    new Vector2(0f, 1f),
+                    new Vector2(1f, 1f),
+                    new Vector2(0f, 0f),
+                    new Vector2(1f, 0f),
+                    new Vector2(0f, 1f),
+                    new Vector2(1f, 1f),
+                },
+                normals = Enumerable.Repeat(Vector3.back, 8).ToArray(),
+                tangents = Enumerable.Repeat(
+                    new Vector4(1f, 0f, 0f, 1f), 8).ToArray(),
+            };
+            mesh.subMeshCount = 2;
+            mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
+            mesh.SetTriangles(new[] { 4, 6, 5, 6, 7, 5 }, 1);
+            return mesh;
+        }
+
+        /// <summary>
+        /// Two half transparent hidden fallback materials of one row
+        /// with clearly different colors. The default queue 3000 keeps
+        /// the submeshes of one renderer in submesh order. In lilToon's
+        /// default queue of 2460 Unity can draw them out of that order,
+        /// so the order before a merge is unknown (Falsifier 34).
+        /// </summary>
+        private (Material Red, Material Blue) NewBlendedPair(
+            string shaderGuid, int queue = 3000)
+        {
+            var red = NewHiddenFallbackLilToon(
+                "blended red", new Color(0.9f, 0.1f, 0.1f, 0.5f), shaderGuid);
+            var blue = NewHiddenFallbackLilToon(
+                "blended blue", new Color(0.1f, 0.2f, 0.9f, 0.5f), shaderGuid);
+            red.renderQueue = queue;
+            blue.renderQueue = queue;
+            return (red, blue);
+        }
+
+        /// <summary>
+        /// --- Falsifier 30 (R28): a merge of blended slots of the two
+        /// pass transparent row into one submesh. Unity draws every
+        /// pass of one submesh before the next submesh. A merge turns
+        /// A.pre, A.main, B.pre, B.main into A.pre, B.pre, A.main,
+        /// B.main, which changes the overlap. ---
+        /// </summary>
+        [Test]
+        public void BlendedSlotsOfTheTwoPassRowStayApartAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge two pass", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var (red, blue) = NewBlendedPair(
+                    LilToonSourceAttestation.TwoPassTransparentShaderGuid);
+                var sourceMesh = Track(NewOverlapMesh());
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the overlap must render as before");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                    }));
+                Assert.That(
+                    state.MergeUseRefusals[0].Detail,
+                    Does.Contain("more than one color pass"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 31 (R28): a merge of blended slots of the
+        /// transparent row under a pixel point light. Each submesh
+        /// draws its forward add pass right after its base pass. A
+        /// merge draws both base passes first. ---
+        /// </summary>
+        [Test]
+        public void BlendedSlotsWithAForwardAddPassStayApartUnderAPointLight()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge forward add", extraMemoryMegabytes: 1);
+            var lightObject = new GameObject("AMUSE merge point light");
+            var ambientMode = RenderSettings.ambientMode;
+            var ambientLight = RenderSettings.ambientLight;
+            var ambientProbe = RenderSettings.ambientProbe;
+            var disabledLights = new List<Light>();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var light = lightObject.AddComponent<Light>();
+                light.type = LightType.Point;
+                light.renderMode = LightRenderMode.ForcePixel;
+                light.range = 10f;
+                light.intensity = 2f;
+                light.color = new Color(0.9f, 1f, 0.8f, 1f);
+                lightObject.transform.position = new Vector3(0.5f, 0.5f, -1f);
+
+                var dim = new UnityEngine.Rendering.SphericalHarmonicsL2();
+                dim.AddAmbientLight(new Color(0.05f, 0.05f, 0.05f, 1f));
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.05f, 0.05f, 0.05f, 1f);
+                RenderSettings.ambientProbe = dim;
+                foreach (var other in UnityEngine.Object.FindObjectsByType<Light>(
+                    FindObjectsSortMode.None))
+                {
+                    if (other != light && other.enabled)
+                    {
+                        other.enabled = false;
+                        disabledLights.Add(other);
+                    }
+                }
+
+                var (red, blue) = NewBlendedPair(
+                    LilToonSourceAttestation.TransparentShaderGuid);
+                red.SetFloat("_AsUnlit", 0f);
+                blue.SetFloat("_AsUnlit", 0f);
+                var renderer = NewMeshRenderer(
+                    root, "body", Track(NewOverlapMesh()), red, blue);
+
+                light.enabled = false;
+                var withoutLight = AtlasEndToEndTests.RenderQuad(renderer);
+                light.enabled = true;
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(before, withoutLight),
+                    Is.GreaterThan(20),
+                    "fixture precondition: the point light changes the render");
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the overlap must render as before");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                    }));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(lightObject);
+                RenderSettings.ambientMode = ambientMode;
+                RenderSettings.ambientLight = ambientLight;
+                RenderSettings.ambientProbe = ambientProbe;
+                foreach (var other in disabledLights)
+                {
+                    if (other != null)
+                    {
+                        other.enabled = true;
+                    }
+                }
+
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// The positive control of Falsifiers 30, 31 and 34. The one
+        /// pass transparent row draws one color pass on every light
+        /// path, and queue 3000 keeps submesh order, so its overlapping
+        /// slots still merge and render as before.
+        /// </summary>
+        [Test]
+        public void BlendedSlotsOfTheOnePassRowMergeAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge one pass", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var (red, blue) = NewBlendedPair(
+                    LilToonSourceAttestation.OnePassTransparentShaderGuid);
+                var renderer = NewMeshRenderer(
+                    root, "body", Track(NewOverlapMesh()), red, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(state.MergeUseRefusals, Is.Empty);
+                Assert.That(
+                    state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 34 (R28b): a merge of blended slots in
+        /// lilToon's default transparent queue 2460. In queue 2500 and
+        /// below Unity can draw the submeshes of one renderer out of
+        /// submesh order, so a merge changes the overlap even on the one
+        /// pass row. Measured on Unity 6000.0.67f1. ---
+        /// </summary>
+        [Test]
+        public void BlendedSlotsInTheDefaultTransparentQueueStayApartAndRenderAsBefore()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge sorted queue", extraMemoryMegabytes: 1);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var (red, blue) = NewBlendedPair(
+                    LilToonSourceAttestation.OnePassTransparentShaderGuid, 2460);
+                var renderer = NewMeshRenderer(
+                    root, "body", Track(NewOverlapMesh()), red, blue);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the overlap must render as before");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                        MergeUseRefusal.DrawOrderNotContiguous,
+                    }));
+                Assert.That(
+                    state.MergeUseRefusals[0].Detail, Does.Contain("queue 2500"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 32 (I1): an analysis that gathers lilToon
+        /// source evidence for an in-memory shader that borrows a row
+        /// name. The package lookup of its empty asset path throws, so
+        /// a merge-only build would stop. The merge analysis reads the
+        /// atlas evidence only when some use is admitted, so an
+        /// admitted pair sits on another renderer. ---
+        /// </summary>
+        [Test]
+        public void AnInMemoryShaderWithALilToonRowNameRefusesWithAtlasingOff()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge borrowed name");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var borrowed = Track(ShaderUtil.CreateShaderAsset(
+                    "Shader \"" + LilToonSourceAttestation.CutoutShaderName +
+                    "\" { Properties { _lilToonVersion (\"v\", Float) = 45 }" +
+                    " SubShader { Pass { } } }"));
+                var first = Track(new Material(borrowed));
+                var second = Track(new Material(borrowed));
+                var renderer = NewMeshRenderer(
+                    root, "borrowed", Track(NewSplitQuadMesh()), first, second);
+                var admitted = NewMeshRenderer(
+                    root,
+                    "body",
+                    Track(NewSplitQuadMesh()),
+                    NewLilToon("borrowed pair a", Color.white, 0f),
+                    NewLilToon("borrowed pair b", Color.white, 1f));
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "the build must complete without a throw");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, second }));
+                Assert.That(admitted.sharedMaterials.Length, Is.EqualTo(1),
+                    "the admitted pair still merges");
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.UnattestedShader,
+                        MergeUseRefusal.UnattestedShader,
+                    }));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 33 (I2): a merge on a renderer whose path
+        /// another renderer shares. The slot curve remap works by path,
+        /// and Unity binds a curve on that path to the first matching
+        /// transform, so the remapped curve could reach the renderer
+        /// that AMUSE did not write. ---
+        /// </summary>
+        [Test]
+        public void RenderersThatShareAPathKeepTheirSlotsAndTheirSwapCurves()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge shared path");
+            AmusePlatformFinishState state = null;
+            AnimatorController controller = null;
+            try
+            {
+                var first = NewLilToon("path first", Color.white, 0f);
+                var second = NewLilToon("path second", Color.white, 1f);
+                var third = NewLilToon("path third", Color.red, 1f);
+                var target = NewLilToon("path target", Color.black, 1f);
+                var lone = NewLilToon("path lone", Color.blue, 0f);
+                var mergeable = AlphaSeparationTestLifecycle.AddRenderer(
+                    root, "body", Track(NewSplitQuadMesh(3)), first, second, third);
+                var twin = AlphaSeparationTestLifecycle.AddRenderer(
+                    root, "body", Track(NewSplitQuadMesh(3)), lone, lone, lone);
+                var mergeableMesh = UnityRendererGeometryExtractor.SharedMeshOf(mergeable);
+                var twinMesh = UnityRendererGeometryExtractor.SharedMeshOf(twin);
+                var swapClip = Track(AlphaSeparationTestLifecycle.NewSwapClip(
+                    "AMUSE merge shared path", "body", 2, (0f, target)));
+                var clipBefore = SwapClipDigest(swapClip);
+                controller = AlphaSeparationTestLifecycle.NewController(
+                    root, "AMUSE merge shared path graph", swapClip);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    mergeable.sharedMaterials, Is.EqualTo(new[] { first, second, third }));
+                Assert.That(twin.sharedMaterials, Is.EqualTo(new[] { lone, lone, lone }));
+                Assert.That(
+                    UnityRendererGeometryExtractor.SharedMeshOf(mergeable),
+                    Is.SameAs(mergeableMesh));
+                Assert.That(
+                    UnityRendererGeometryExtractor.SharedMeshOf(twin), Is.SameAs(twinMesh));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal).Distinct(),
+                    Is.EqualTo(new[] { MergeUseRefusal.RendererPathShared }));
+                Assert.That(
+                    AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
+                        root, "body", "m_Materials.Array.data[2]"),
+                    Is.Not.Null,
+                    "the swap curve must stay on slot 2");
+                Assert.That(
+                    AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
+                        root, "body", "m_Materials.Array.data[1]"),
+                    Is.Null,
+                    "no curve may move to slot 1");
+                Assert.That(SwapClipDigest(swapClip), Is.EqualTo(clipBefore),
+                    "the source clip must stay unchanged");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+                if (controller != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(controller);
+                }
+            }
+        }
     }
 }

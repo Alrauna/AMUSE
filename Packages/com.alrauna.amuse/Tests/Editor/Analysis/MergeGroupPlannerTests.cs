@@ -44,7 +44,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         /// Builds one captured use. The capture order follows the list
         /// position, as the capture assigns it. The header follows the
         /// capture's fact lines. Its VRChat fallback is hidden unless a
-        /// test names another one, so no value is fallback-visible.
+        /// test names another one, so no value is fallback-visible. Its
+        /// row draws one color pass, as the one pass transparent row
+        /// does, unless a test says otherwise.
         /// </summary>
         private sealed class UseList
         {
@@ -83,7 +85,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 string[] slotZeroLacks = null,
                 IDictionary<string, string> curves = null,
                 IDictionary<string, IReadOnlyList<int>> readingSlots = null,
-                bool? zWrite = null)
+                bool? zWrite = null,
+                bool drawsOneColorPass = true)
             {
                 Uses.Add(new CapturedMergeUse(
                     renderer,
@@ -104,6 +107,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     queue,
                     blended,
                     zWrite ?? !blended,
+                    drawsOneColorPass,
                     mesh == 0 ? 1000 + renderer : mesh,
                     uv0Dimension,
                     uv0Dimension == 0 ? 0 : uv0Dimension * 4,
@@ -259,6 +263,104 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(
                 allowed.Refusals.Select(refusal => refusal.UseIndex),
                 Is.EqualTo(new[] { 1 }));
+        }
+
+        // --- Falsifier 57 (R28): a planner that merges blended slots of a row with more than one color pass. A merged submesh draws the first pass of every member before the second pass of any. ---
+        [TestCase("glass")]
+        [TestCase("tinted glass")]
+        public void BlendedSlotsOfARowWithSeveralColorPassesNeverMerge(string secondLiveKey)
+        {
+            var list = new UseList()
+                .Add(0, 0, "glass", queue: TransparentQueue, blended: true,
+                    drawsOneColorPass: false)
+                .Add(0, 1, secondLiveKey, queue: TransparentQueue, blended: true,
+                    drawsOneColorPass: false);
+
+            foreach (var settings in new[] { Strict, AllowDrawOrder })
+            {
+                var plan = Plan(list, settings);
+
+                Assert.That(plan.Groups, Is.Empty);
+                Assert.That(
+                    RefusalOf(plan, 0),
+                    Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+                Assert.That(
+                    RefusalOf(plan, 1),
+                    Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+                Assert.That(
+                    DetailOf(plan, 0), Does.Contain("more than one color pass"));
+            }
+        }
+
+        // --- Falsifier 58 (R28): a planner that treats a slot that writes no depth like one that does. Without depth, the pass order decides what shows. ---
+        [Test]
+        public void SlotsThatWriteNoDepthOfARowWithSeveralColorPassesNeverMerge()
+        {
+            var list = new UseList()
+                .Add(0, 0, "skin", queue: TransparentQueue, zWrite: false,
+                    drawsOneColorPass: false)
+                .Add(0, 1, "skin", queue: TransparentQueue, zWrite: false,
+                    drawsOneColorPass: false);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(
+                RefusalOf(plan, 1),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(DetailOf(plan, 0), Does.Contain("does not write depth"));
+            Assert.That(DetailOf(plan, 0), Does.Contain("more than one color pass"));
+        }
+
+        // --- Falsifier 59 (R28, R28b): Allow Draw Order Change that admits a merge of opaque slots that write no depth across a slot between them. Any overlap between them could change. ---
+        [Test]
+        public void OpaqueSlotsThatWriteNoDepthNeverMergeEvenWithAllowDrawOrderChange()
+        {
+            var list = new UseList()
+                .Add(0, 0, "skin", zWrite: false)
+                .Add(0, 1, "cloth", state: "_Cull:00000000", zWrite: false)
+                .Add(0, 2, "skin", zWrite: false);
+
+            var plan = Plan(list, AllowDrawOrder);
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(plan, 0),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(
+                RefusalOf(plan, 2),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(DetailOf(plan, 0), Does.Contain("does not write depth"));
+        }
+
+        // --- Falsifier 60 (R28b): a planner that merges blended slots in queue 2500 or below. There Unity can draw the submeshes of one renderer out of submesh order, so the order before the merge is unknown. ---
+        [Test]
+        public void BlendedSlotsMergeOnlyAboveQueue2500()
+        {
+            var sorted = Plan(
+                new UseList()
+                    .Add(0, 0, "glass", queue: 2500, blended: true)
+                    .Add(0, 1, "glass", queue: 2500, blended: true),
+                Strict);
+            var ordered = Plan(
+                new UseList()
+                    .Add(0, 0, "glass", queue: 2501, blended: true)
+                    .Add(0, 1, "glass", queue: 2501, blended: true),
+                Strict);
+
+            Assert.That(sorted.Groups, Is.Empty);
+            Assert.That(
+                RefusalOf(sorted, 0),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(
+                RefusalOf(sorted, 1),
+                Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(DetailOf(sorted, 0), Does.Contain("queue 2500"));
+            Assert.That(
+                ordered.Groups.Single().UseIndices, Is.EqualTo(new[] { 0, 1 }));
         }
 
         /// <summary>

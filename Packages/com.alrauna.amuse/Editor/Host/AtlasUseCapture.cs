@@ -938,7 +938,11 @@ namespace Alrauna.Amuse.Editor.Host
         /// exactly attested row that the material shader matches. An
         /// attested lilToon Multi container has no route table in 0.2.0,
         /// so it refuses with its own name. Every other shader refuses
-        /// as unattested. Version consent never extends a row here.
+        /// as unattested. Version consent never extends a row here. An
+        /// attested row is an asset, so an in-memory shader that borrows
+        /// a row name refuses as unattested before any source gather.
+        /// The gather would look up the package of an empty asset path,
+        /// which throws.
         /// </summary>
         internal static AtlasUseRefusal AttestRow(
             Material material,
@@ -954,7 +958,8 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             var shader = material.shader;
-            if (shader == null)
+            if (shader == null ||
+                string.IsNullOrEmpty(AssetDatabase.GetAssetPath(shader)))
             {
                 return AtlasUseRefusal.UnattestedShader;
             }

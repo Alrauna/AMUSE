@@ -136,6 +136,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 OpaqueQueue,
                 false,
                 true,
+                true,
                 1000,
                 2,
                 8,

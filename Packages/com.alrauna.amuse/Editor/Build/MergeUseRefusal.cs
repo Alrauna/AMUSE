@@ -98,5 +98,8 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>A material ID in UV0.zw could stop d4rk from merging a renderer it would merge.</summary>
         IdChannelWouldChangeD4rkMerge,
+
+        /// <summary>Another renderer of the avatar has the same path, so an animation curve on that path can reach either renderer.</summary>
+        RendererPathShared,
     }
 }

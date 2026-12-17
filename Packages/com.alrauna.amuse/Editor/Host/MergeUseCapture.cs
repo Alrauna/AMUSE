@@ -20,13 +20,16 @@ namespace Alrauna.Amuse.Editor.Host
     /// 6.4.
     /// <para>
     /// The check order per slot is part of the contract. The first
-    /// refusal wins: the animation graph, the renderer kind, the mesh
+    /// refusal wins: the animation graph, a renderer path that another
+    /// renderer of the avatar shares, the renderer kind, the mesh
     /// presence, the topology, renderer shape animation, an animation
     /// binding on the renderer that the capture does not recognize, a
     /// particle system that emits from the renderer, a slot that shares
     /// the last submesh, the slot material, and then the shader row. The
     /// renderer-wide refusals come before the slot facts, so they refuse
-    /// every use of the renderer.
+    /// every use of the renderer. A shared path refuses because a curve
+    /// binds by path to the first matching transform, so the write's
+    /// slot remap could reach the other renderer.
     /// </para>
     /// <para>
     /// A material swap does not refuse. The use records
@@ -137,6 +140,16 @@ namespace Alrauna.Amuse.Editor.Host
 
             var outcomes = new List<MergeUseOutcome>();
             var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            var paths = new string[renderers.Length];
+            var pathCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var index = 0; index < renderers.Length; index++)
+            {
+                paths[index] = AnimationUtility.CalculateTransformPath(
+                    renderers[index].transform, avatarRoot.transform);
+                pathCounts.TryGetValue(paths[index], out var count);
+                pathCounts[paths[index]] = count + 1;
+            }
+
             var captureOrder = 0;
             for (var rendererIndex = 0;
                 rendererIndex < renderers.Length;
@@ -144,8 +157,7 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 var renderer = renderers[rendererIndex];
                 var slots = renderer.sharedMaterials;
-                var path = AnimationUtility.CalculateTransformPath(
-                    renderer.transform, avatarRoot.transform);
+                var path = paths[rendererIndex];
                 var facts = graphReady
                     ? new RendererFacts(
                         renderer,
@@ -171,6 +183,15 @@ namespace Alrauna.Amuse.Editor.Host
                     {
                         refusal = MergeUseRefusal.AnimationGraphUnavailable;
                         detail = string.Empty;
+                    }
+                    else if (pathCounts[path] > 1)
+                    {
+                        // A curve binds by path to the first matching
+                        // transform, so a slot remap on this path could
+                        // reach the other renderer.
+                        refusal = MergeUseRefusal.RendererPathShared;
+                        detail = "Another renderer of the avatar has the" +
+                                 " path '" + path + "'.";
                     }
                     else
                     {
@@ -851,6 +872,7 @@ namespace Alrauna.Amuse.Editor.Host
                 material.renderQueue,
                 IsBlended(material, renderState),
                 WritesDepth(material, renderState),
+                LilToonMergeModel.DrawsOneColorPass(rowName),
                 mesh.GetInstanceID(),
                 hasUv0
                     ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0)

@@ -34,6 +34,7 @@ namespace Alrauna.Amuse.Editor.Host
             int renderQueue,
             bool blended,
             bool zWrite,
+            bool drawsOneColorPass,
             int meshInstanceId,
             int uv0Dimension,
             int uv0Bytes,
@@ -100,6 +101,7 @@ namespace Alrauna.Amuse.Editor.Host
             RenderQueue = renderQueue;
             Blended = blended;
             ZWrite = zWrite;
+            DrawsOneColorPass = drawsOneColorPass;
             MeshInstanceId = meshInstanceId;
             Uv0Dimension = uv0Dimension;
             Uv0Bytes = uv0Bytes;
@@ -277,6 +279,13 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>Whether every drawing pass of the row writes depth.</summary>
         internal bool ZWrite { get; }
+
+        /// <summary>
+        /// Whether the row draws exactly one pass that writes color on
+        /// every light path. A row with a forward add pass, an outline
+        /// pass or a second transparent pass draws more than one.
+        /// </summary>
+        internal bool DrawsOneColorPass { get; }
 
         internal int MeshInstanceId { get; }
 

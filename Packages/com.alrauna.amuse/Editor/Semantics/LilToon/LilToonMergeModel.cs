@@ -140,6 +140,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 sorted.Sort(StringComparer.Ordinal);
                 RenderState = new ReadOnlyCollection<string>(sorted);
                 stateSet = state;
+                DrawsOneColorPass = stateGroups.Length == 1 &&
+                    ReferenceEquals(stateGroups[0], MainState);
             }
 
             private readonly HashSet<string> stateSet;
@@ -147,6 +149,14 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             internal string Guid { get; }
 
             internal IReadOnlyCollection<string> RenderState { get; }
+
+            /// <summary>
+            /// Whether the row uses the main pass group alone. Each
+            /// other group names one more pass that draws color: the
+            /// forward add pass under a pixel light, an outline pass or
+            /// the pre pass of a two pass row.
+            /// </summary>
+            internal bool DrawsOneColorPass { get; }
 
             internal bool IsRenderState(string property)
             {
@@ -321,6 +331,19 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             string shaderRowName)
         {
             return RowOf(shaderRowName).RenderState;
+        }
+
+        /// <summary>
+        /// Whether the row draws exactly one pass that writes color on
+        /// every light path. Only the one pass transparent row does.
+        /// Every other row adds a forward add pass, an outline pass or
+        /// a pre pass. Unity draws every pass of one submesh before the
+        /// next submesh, so a merge of such a row reorders the passes
+        /// of its members.
+        /// </summary>
+        internal static bool DrawsOneColorPass(string shaderRowName)
+        {
+            return RowOf(shaderRowName).DrawsOneColorPass;
         }
 
         private static Row RowOf(string shaderRowName)
