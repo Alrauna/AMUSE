@@ -71,6 +71,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             "_Matcap4ApplyToAlphaEnabled",
             "_TruchetOverrideAlpha",
             "_VoronoiAffectsMaterialAlpha",
+            "_Rim2ApplyAlpha",
+            "_PathingOverrideAlpha",
+            "_BackFaceReplaceAlpha",
+            "_FlipbookAlphaControlsFinalAlpha",
+            "_DepthAlphaToggle",
         };
 
         private static ScalarSemanticValue Alpha(PoiyomiSemanticResult result)

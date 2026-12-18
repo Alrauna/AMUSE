@@ -75,28 +75,27 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "_Matcap4ApplyToAlphaEnabled",
             "_TruchetOverrideAlpha",
             "_VoronoiAffectsMaterialAlpha",
+            // Rim 2 and pathing alpha writers (pinned 9.3 source: the rim 2
+            // call near 30116, pathing near 27709).
+            "_Rim2ApplyAlpha",
+            "_PathingOverrideAlpha",
+            // Writers that compile under their keyword alone, so their own
+            // write parameter gates them whatever the toggle float says: a
+            // material can carry the keyword with the toggle float at 0
+            // (pinned 9.3 source: back face near 20201, decals near 22982,
+            // flipbook near 25024 and 25046, depth near 27829).
+            "_BackFaceReplaceAlpha",
+            "_FlipbookAlphaControlsFinalAlpha",
+            "_DepthAlphaToggle",
+            "_DecalOverrideAlpha",
+            "_DecalOverrideAlpha1",
+            "_DecalOverrideAlpha2",
+            "_DecalOverrideAlpha3",
         };
 
         private static readonly string[] TextureBackedAlphaGates =
         {
             "_PoiParallax",
-        };
-
-        private static readonly string[] AlphaDecalSlotEnables =
-        {
-            "_DecalEnabled",
-            "_DecalEnabled1",
-            "_DecalEnabled2",
-            "_DecalEnabled3",
-        };
-
-        private static readonly string[]
-            AlphaDecalSlotOverrideAlphaProperties =
-        {
-            "_DecalOverrideAlpha",
-            "_DecalOverrideAlpha1",
-            "_DecalOverrideAlpha2",
-            "_DecalOverrideAlpha3",
         };
 
         private static readonly Dictionary<string, string> FeatureLabels =
@@ -211,8 +210,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             scalars.UnionWith(AlphaCoverageGates);
             scalars.UnionWith(AlphaFeatureGates);
             scalars.UnionWith(TextureBackedAlphaGates);
-            scalars.UnionWith(AlphaDecalSlotEnables);
-            scalars.UnionWith(AlphaDecalSlotOverrideAlphaProperties);
 
             return new MaterialEvidenceRequest(
                 shaderName: true,
@@ -437,37 +434,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 ScalarSemanticValue.Constant(1f));
         }
 
-        private static string FirstNonInertDecalSlot(
-            CapturedMaterialEvidence evidence)
-        {
-            for (var slot = 0; slot < AlphaDecalSlotEnables.Length; slot++)
-            {
-                var enable = AlphaDecalSlotEnables[slot];
-                if (!evidence.TryGetScalar(enable, out var enabled) ||
-                    !IsFinite(enabled))
-                {
-                    return enable;
-                }
-
-                if (enabled == 0f)
-                {
-                    continue;
-                }
-
-                var overrideAlpha =
-                    AlphaDecalSlotOverrideAlphaProperties[slot];
-                if (!evidence.TryGetScalar(
-                        overrideAlpha, out var mode) ||
-                    !IsFinite(mode) ||
-                    mode != 0f)
-                {
-                    return overrideAlpha;
-                }
-            }
-
-            return null;
-        }
-
         private static SemanticOutput<ScalarSemanticValue>
             InterpretSingleFamilyAlpha(
             CapturedMaterialEvidence evidence,
@@ -515,16 +481,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     PoiyomiSemanticOutput.Alpha,
                     PoiyomiSemanticDiagnosticCode.UnsupportedFeature,
                     featureGate);
-            }
-
-            var nonInertDecalSlot = FirstNonInertDecalSlot(evidence);
-            if (nonInertDecalSlot != null)
-            {
-                return PoiyomiMaterialSemantics.RecordUnknown<ScalarSemanticValue>(
-                    diagnostics,
-                    PoiyomiSemanticOutput.Alpha,
-                    PoiyomiSemanticDiagnosticCode.UnsupportedFeature,
-                    nonInertDecalSlot);
             }
 
             if (!TryInterpretAlphaMask(
