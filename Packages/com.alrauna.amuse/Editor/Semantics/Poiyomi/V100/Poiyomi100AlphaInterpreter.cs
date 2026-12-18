@@ -100,6 +100,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             "POIBS_ENABLE",
         };
 
+        // The parameter that guards each feature's alpha write. The back
+        // face, flipbook, decal and depth FX blocks compile under their
+        // keyword alone (:38092, :38284, :37247-37267, :38068), so a
+        // material can hold the keyword with its toggle float at zero.
+        // Each write runs only when its parameter is not zero
+        // (_BackFaceReplaceAlpha :26854, _FlipbookAlphaControlsFinalAlpha
+        // :31989 and :32011, _DecalOverrideAlpha* :29869,
+        // _DepthAlphaToggle :35961), so these gates hold whatever the
+        // toggle says (2026-12-18 Poiyomi 10.0 alpha review, P10-AS-016,
+        // P10-AS-018, P10-AS-021, P10-AS-028). The toggles stay as the
+        // stricter 9.3 gates.
         private static readonly string[] AlphaFeatureGates =
         {
             "_AlphaMod",
@@ -110,9 +121,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             "_EnableAudioLink",
             "_AlphaGlobalMask",
             "_BackFaceEnabled",
+            "_BackFaceReplaceAlpha",
             "_RGBMaskEnabled",
             "_ALDecalControlsAlpha",
             "_EnableFlipbook",
+            "_FlipbookAlphaControlsFinalAlpha",
             "_FlipbookAlphaControlsFinalAlpha1",
             "_RimApplyAlpha",
             "_Rim2ApplyAlpha",
@@ -120,6 +133,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             "_EnableEnvironmentalRim",
             "_VideoEffectsEnable",
             "_EnableTouchGlow",
+            "_DepthAlphaToggle",
             "_MainVertexColoringEnabled",
             "_PathingOverrideAlpha",
             "_MatcapAlphaOverride",
@@ -132,6 +146,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             "_Matcap4ApplyToAlphaEnabled",
             "_TruchetOverrideAlpha",
             "_VoronoiAffectsMaterialAlpha",
+            "_DecalOverrideAlpha",
+            "_DecalOverrideAlpha1",
+            "_DecalOverrideAlpha2",
+            "_DecalOverrideAlpha3",
         };
 
         // Parallax moves the UVs every texture-backed alpha read samples
@@ -144,23 +162,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         private static readonly string[] TextureBackedAlphaKeywords =
         {
             "POI_PARALLAX",
-        };
-
-        private static readonly string[] AlphaDecalSlotEnables =
-        {
-            "_DecalEnabled",
-            "_DecalEnabled1",
-            "_DecalEnabled2",
-            "_DecalEnabled3",
-        };
-
-        private static readonly string[]
-            AlphaDecalSlotOverrideAlphaProperties =
-        {
-            "_DecalOverrideAlpha",
-            "_DecalOverrideAlpha1",
-            "_DecalOverrideAlpha2",
-            "_DecalOverrideAlpha3",
         };
 
         // The channel weights, the channel blend, the remap, and the gamma
@@ -221,6 +222,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 ["_Rim2ApplyAlpha"] = "Rim lighting 2",
                 ["_PathingOverrideAlpha"] = "Pathing",
                 ["_FlipbookAlphaControlsFinalAlpha1"] = "Flipbook 1",
+                ["_FlipbookAlphaControlsFinalAlpha"] = "Flipbook",
+                ["_BackFaceReplaceAlpha"] = "Back face",
+                ["_DepthAlphaToggle"] = "Depth FX",
+                ["_DecalOverrideAlpha"] = "Decal",
+                ["_DecalOverrideAlpha1"] = "Decal",
+                ["_DecalOverrideAlpha2"] = "Decal",
+                ["_DecalOverrideAlpha3"] = "Decal",
                 ["DISTORT"] = "Dissolve",
                 ["POI_UDIMDISCARD"] = "UDIM discard",
                 ["POIBS_ENABLE"] = "BeatSaber",
@@ -325,8 +333,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             scalars.UnionWith(AlphaCoverageGates);
             scalars.UnionWith(AlphaFeatureGates);
             scalars.UnionWith(TextureBackedAlphaGates);
-            scalars.UnionWith(AlphaDecalSlotEnables);
-            scalars.UnionWith(AlphaDecalSlotOverrideAlphaProperties);
             scalars.UnionWith(UvSettingsScalars);
             foreach (var (property, _) in AlphaMaskChannelDefaults)
             {
@@ -712,12 +718,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             if (featureGate != null)
             {
                 return Unknown(diagnostics, featureGate);
-            }
-
-            var nonInertDecalSlot = FirstNonInertDecalSlot(evidence);
-            if (nonInertDecalSlot != null)
-            {
-                return Unknown(diagnostics, nonInertDecalSlot);
             }
 
             if (!TryInterpretAlphaMask(
@@ -1124,39 +1124,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     {
                         return keyword;
                     }
-                }
-            }
-
-            return null;
-        }
-
-        private static string FirstNonInertDecalSlot(
-            CapturedMaterialEvidence evidence)
-        {
-            for (var slot = 0; slot < AlphaDecalSlotEnables.Length; slot++)
-            {
-                var enable = AlphaDecalSlotEnables[slot];
-                if (!evidence.TryGetScalar(enable, out var enabled) ||
-                    !IsFinite(enabled))
-                {
-                    return enable;
-                }
-
-                if (enabled == 0f)
-                {
-                    continue;
-                }
-
-                // An enabled slot writes the chain alpha only inside
-                // `if (m_DecalOverrideAlpha && !faceMaskedOut)`
-                // (Poiyomi Toon.shader:29869-29894), so a zero mode
-                // writes none (P10-AS-018).
-                var overrideAlpha = AlphaDecalSlotOverrideAlphaProperties[slot];
-                if (!evidence.TryGetScalar(overrideAlpha, out var mode) ||
-                    !IsFinite(mode) ||
-                    mode != 0f)
-                {
-                    return overrideAlpha;
                 }
             }
 

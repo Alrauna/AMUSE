@@ -475,6 +475,214 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             AssertRefused(Interpret100(material), "_DecalOverrideAlpha1");
         }
 
+        // --- Keyword-only writers gated by their write parameter
+        // (fix round 1, P10-AS-016, P10-AS-018, P10-AS-021, P10-AS-028).
+        // Each block below compiles under its keyword alone, and a material
+        // can hold the keyword with the feature toggle at zero. The write
+        // runs whenever its own parameter is not zero.
+        private PoiyomiSemanticResult KeywordOnToggleOff(
+            string keyword, string toggle, string parameter, float value)
+        {
+            var material = NonForced();
+            material.EnableKeyword(keyword);
+            material.SetFloat(toggle, 0f);
+            AssertConstant(Interpret100(material), 1f);
+
+            material.SetFloat(parameter, value);
+            return Interpret100(material);
+        }
+
+        // --- Falsifier 13: back face trusted by its toggle. --------------
+        // POI_BACKFACE (:38092) compiles ApplyBackFaceColor, which writes
+        // the alpha under `_BackFaceReplaceAlpha >= 0.5` (:26854).
+        [Test]
+        public void BackFaceReplaceAlphaRefusesWithItsToggleOff()
+        {
+            AssertRefused(
+                KeywordOnToggleOff(
+                    "POI_BACKFACE", "_BackFaceEnabled",
+                    "_BackFaceReplaceAlpha", 1f),
+                "_BackFaceReplaceAlpha");
+        }
+
+        // --- Falsifier 14: flipbook trusted by its toggle. ---------------
+        // _SUNDISK_HIGH_QUALITY (:38284) compiles applyFlipbook, which
+        // writes the alpha when _FlipbookAlphaControlsFinalAlpha is not
+        // zero (:31989, :32011).
+        [TestCase(1f)]
+        [TestCase(2f)]
+        public void FlipbookAlphaControlRefusesWithItsToggleOff(float mode)
+        {
+            AssertRefused(
+                KeywordOnToggleOff(
+                    "_SUNDISK_HIGH_QUALITY", "_EnableFlipbook",
+                    "_FlipbookAlphaControlsFinalAlpha", mode),
+                "_FlipbookAlphaControlsFinalAlpha");
+        }
+
+        // --- Falsifier 15: decal alpha trusted by the slot toggle. -------
+        // Each slot keyword (:37247-37267) compiles its applyDecals, which
+        // writes the alpha when the slot's _DecalOverrideAlpha is not zero
+        // (:29869).
+        [TestCase("GEOM_TYPE_BRANCH", "_DecalEnabled", "_DecalOverrideAlpha")]
+        [TestCase("POI_DECAL_1", "_DecalEnabled1", "_DecalOverrideAlpha1")]
+        [TestCase("POI_DECAL_2", "_DecalEnabled2", "_DecalOverrideAlpha2")]
+        [TestCase("POI_DECAL_3", "_DecalEnabled3", "_DecalOverrideAlpha3")]
+        public void DecalOverrideAlphaRefusesWithItsSlotOff(
+            string keyword, string toggle, string parameter)
+        {
+            AssertRefused(
+                KeywordOnToggleOff(keyword, toggle, parameter, 1f),
+                parameter);
+        }
+
+        // --- Falsifier 16: depth FX trusted by its toggle. ---------------
+        // GRAIN (:38068) compiles applyDepthFX, which writes the alpha
+        // under `_DepthAlphaToggle >= 0.5` (:35961).
+        [Test]
+        public void DepthAlphaRefusesWithItsToggleOff()
+        {
+            AssertRefused(
+                KeywordOnToggleOff(
+                    "GRAIN", "_EnableTouchGlow", "_DepthAlphaToggle", 1f),
+                "_DepthAlphaToggle");
+        }
+
+        // Every function of the Base passes of both installed 10.0.29
+        // files that writes poiFragData.alpha, with the parameters (or
+        // the keyword) that keep its write off at exactly zero. The base
+        // reads (applyMainColor, poiApplyAlphaMask) and the fragment body
+        // (force opaque, cutout, proximity color, second-pass power) have
+        // their own cases.
+        private static readonly Dictionary<string, string[]>
+            ReviewedAlphaWriterGates = new()
+            {
+                ["applyAlphaOptions"] = new[]
+                {
+                    "_AlphaMod", "_AlphaGlobalMask", "_AlphaDistanceFade",
+                    "_AlphaFresnel", "_AlphaAngular", "_AlphaAudioLinkEnabled",
+                },
+                ["applyDithering"] = new[] { "_AlphaDithering" },
+                ["ApplyAlphaToCoverage"] = new[] { "_AlphaSharpenedA2C" },
+                ["applyDissolve"] = new[] { "DISTORT" },
+                ["applyVertexColor"] = new[] { "_MainVertexColoringEnabled" },
+                ["ApplyBackFaceColor"] = new[] { "_BackFaceReplaceAlpha" },
+                ["Apply"] = new[]
+                {
+                    "_DecalOverrideAlpha", "_DecalOverrideAlpha1",
+                    "_DecalOverrideAlpha2", "_DecalOverrideAlpha3",
+                },
+                ["applyMatcap"] = new[]
+                {
+                    "_MatcapAlphaOverride", "_MatcapApplyToAlphaEnabled",
+                    "_Matcap2AlphaOverride", "_Matcap2ApplyToAlphaEnabled",
+                    "_Matcap3AlphaOverride", "_Matcap3ApplyToAlphaEnabled",
+                    "_Matcap4AlphaOverride", "_Matcap4ApplyToAlphaEnabled",
+                },
+                ["ApplyAudioLinkDecal"] = new[] { "_ALDecalControlsAlpha" },
+                ["applyFlipbook"] = new[] { "_FlipbookAlphaControlsFinalAlpha" },
+                ["applyFlipbook1"] =
+                    new[] { "_FlipbookAlphaControlsFinalAlpha1" },
+                ["ApplyPoiyomiRimLighting"] =
+                    new[] { "_RimApplyAlpha", "_Rim2ApplyAlpha" },
+                ["applyPathing"] = new[] { "_PathingOverrideAlpha" },
+                ["applyDepthFX"] = new[] { "_DepthAlphaToggle" },
+                ["ApplyVoronoi"] = new[] { "_VoronoiAffectsMaterialAlpha" },
+                ["applyTruchet"] = new[] { "_TruchetOverrideAlpha" },
+                ["applyMainColor"] = new string[0],
+                ["poiApplyAlphaMask"] = new string[0],
+                ["frag"] = new string[0],
+            };
+
+        private static readonly Regex AlphaWrite =
+            new(@"poiFragData\.alpha\s*[-+*/]?=(?!=)");
+
+        private static readonly Regex FunctionHeader =
+            new(@"^\t{3,4}(?:inline\s+)?([A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\(");
+
+        private static readonly HashSet<string> StatementWords = new()
+        {
+            "return", "else", "if", "for", "while", "switch", "case",
+        };
+
+        private static SortedSet<string> AlphaWriterFunctions(bool twoPass)
+        {
+            var lines = File.ReadAllText(
+                    AssetDatabase.GetAssetPath(LoadTenZeroShader(twoPass)),
+                    Encoding.UTF8)
+                .Replace("\r", string.Empty)
+                .Split('\n');
+            var writers = new SortedSet<string>(System.StringComparer.Ordinal);
+            var basePasses = 0;
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].Trim() != "Name \"Base\"")
+                {
+                    continue;
+                }
+
+                basePasses++;
+                string function = null;
+                for (var j = i + 1;
+                     j < lines.Length && lines[j].Trim() != "Name \"Add\"" &&
+                     lines[j].Trim() != "Name \"Base\"";
+                     j++)
+                {
+                    var line = lines[j];
+                    var header = FunctionHeader.Match(line);
+                    if (header.Success &&
+                        !line.TrimEnd().EndsWith(";") &&
+                        !StatementWords.Contains(header.Groups[1].Value))
+                    {
+                        function = header.Groups[2].Value;
+                    }
+
+                    if (!line.TrimStart().StartsWith("//") &&
+                        AlphaWrite.IsMatch(line))
+                    {
+                        writers.Add(function);
+                    }
+                }
+            }
+
+            Assert.That(
+                basePasses, Is.EqualTo(twoPass ? 2 : 1),
+                "fixture precondition: the Base passes of the file");
+            return writers;
+        }
+
+        // A writer the review missed fails the first assertion; a writer
+        // whose parameter the rules do not read fails the second.
+        [Test]
+        public void EveryAlphaWriterOfTheInstalledSourceIsGated()
+        {
+            foreach (var twoPass in new[] { false, true })
+            {
+                Assert.That(
+                    AlphaWriterFunctions(twoPass),
+                    Is.EquivalentTo(ReviewedAlphaWriterGates.Keys),
+                    "the alpha writers of the installed 10.0.29 source " +
+                    "must match the reviewed list");
+            }
+
+            foreach (var gate in ReviewedAlphaWriterGates.Values
+                         .SelectMany(gates => gates))
+            {
+                var material = NonForced();
+                AssertConstant(Interpret100(material), 1f);
+                if (gate.StartsWith("_"))
+                {
+                    material.SetFloat(gate, 1f);
+                }
+                else
+                {
+                    material.EnableKeyword(gate);
+                }
+
+                AssertRefused(Interpret100(material), gate);
+            }
+        }
+
         // --- INV1 (P10-AS-040): keyword sets without a `_` entry. --------
 
         // --- Falsifier 9: a rim rule that trusts an empty style set. -----
