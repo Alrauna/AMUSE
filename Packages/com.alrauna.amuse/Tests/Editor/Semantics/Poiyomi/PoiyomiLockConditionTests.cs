@@ -62,12 +62,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 return textures.Contains(propertyName);
             }
 
-            public bool HasNonZeroAnimatedTag(string propertyName)
-            {
-                return animatedTags.Contains(propertyName);
-            }
-
-            public bool HasVendorAnimatedTag(string propertyName)
+            public bool HasThryAnimatedTag(string propertyName)
             {
                 return animatedTags.Contains(propertyName);
             }
@@ -146,7 +141,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var values = new SyntheticValues()
                 .WithNumber("P", 0f)
                 .WithNonZeroAnimatedTag("P");
-            Assert.That(values.HasNonZeroAnimatedTag("P"), Is.True,
+            Assert.That(values.HasThryAnimatedTag("P"), Is.True,
                 "The fixture reads the Animated tag as true.");
 
             var lenient = Evaluate(

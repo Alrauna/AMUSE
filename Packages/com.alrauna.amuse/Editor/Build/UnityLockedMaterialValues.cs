@@ -194,17 +194,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// text such as "0.5", and it counts "true", "00" and "-0" as
         /// animated too. A missing tag means not animated.
         /// </summary>
-        public bool HasNonZeroAnimatedTag(string propertyName)
-        {
-            var text = OverrideTagOrNull(propertyName + AnimatedTagSuffix);
-            return text != null && text != "0";
-        }
-
-        /// <summary>
-        /// The Thry 2.74.4 Animated rule: the override tag is present and
-        /// its text is not exactly "0" (ShaderOptimizer.cs:703-706).
-        /// </summary>
-        public bool HasVendorAnimatedTag(string propertyName)
+        public bool HasThryAnimatedTag(string propertyName)
         {
             var text = OverrideTagOrNull(propertyName + AnimatedTagSuffix);
             return text != null && text != "0";

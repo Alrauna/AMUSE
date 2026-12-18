@@ -1116,14 +1116,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             public bool ProjectIsLinear => values.ProjectIsLinear;
 
-            public bool HasNonZeroAnimatedTag(string propertyName)
+            public bool HasThryAnimatedTag(string propertyName)
             {
-                return values.HasNonZeroAnimatedTag(propertyName);
-            }
-
-            public bool HasVendorAnimatedTag(string propertyName)
-            {
-                return values.HasVendorAnimatedTag(propertyName);
+                return values.HasThryAnimatedTag(propertyName);
             }
         }
 
@@ -1306,14 +1301,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 return values.TryGetTexture(propertyName, out _);
             }
 
-            public bool HasNonZeroAnimatedTag(string propertyName)
+            public bool HasThryAnimatedTag(string propertyName)
             {
-                return values.HasNonZeroAnimatedTag(propertyName);
-            }
-
-            public bool HasVendorAnimatedTag(string propertyName)
-            {
-                return values.HasVendorAnimatedTag(propertyName);
+                return values.HasThryAnimatedTag(propertyName);
             }
 
             public bool TryGetNumber(string propertyName, out float value)

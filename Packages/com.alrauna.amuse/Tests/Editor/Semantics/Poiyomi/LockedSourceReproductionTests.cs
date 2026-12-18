@@ -177,16 +177,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 return textures.TryGetValue(propertyName, out value);
             }
 
-            public bool HasNonZeroAnimatedTag(string propertyName)
+            public bool HasThryAnimatedTag(string propertyName)
             {
                 return nonZeroAnimatedTags.TryGetValue(propertyName, out var value)
                     && value;
-            }
-
-            // A nonzero whole number tag is also animated under the vendor rule.
-            public bool HasVendorAnimatedTag(string propertyName)
-            {
-                return HasNonZeroAnimatedTag(propertyName);
             }
 
             internal FakeValues WithoutTexture(string name)

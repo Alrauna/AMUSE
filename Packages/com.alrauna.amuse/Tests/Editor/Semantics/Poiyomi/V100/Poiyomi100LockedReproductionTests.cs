@@ -594,12 +594,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 return false;
             }
 
-            public bool HasNonZeroAnimatedTag(string propertyName)
-            {
-                return false;
-            }
-
-            public bool HasVendorAnimatedTag(string propertyName)
+            public bool HasThryAnimatedTag(string propertyName)
             {
                 return false;
             }

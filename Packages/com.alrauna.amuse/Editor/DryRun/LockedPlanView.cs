@@ -117,15 +117,9 @@ namespace Alrauna.Amuse.Editor.DryRun
         /// The plan carries no Animated tag write, so the strict check
         /// read falls through to the locked material (Y3).
         /// </summary>
-        public bool HasNonZeroAnimatedTag(string propertyName)
+        public bool HasThryAnimatedTag(string propertyName)
         {
-            return locked.HasNonZeroAnimatedTag(propertyName);
-        }
-
-        /// <summary>The vendor Animated rule, read on the locked material.</summary>
-        public bool HasVendorAnimatedTag(string propertyName)
-        {
-            return locked.HasVendorAnimatedTag(propertyName);
+            return locked.HasThryAnimatedTag(propertyName);
         }
     }
 }

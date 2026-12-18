@@ -87,15 +87,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// reads it (Y3). The strict check of a zero-and-zero record
         /// reads it.
         /// </summary>
-        bool HasNonZeroAnimatedTag(string propertyName);
-
-        /// <summary>
-        /// True when the material carries an Animated override tag whose
-        /// text is not exactly "0". This is the Thry 2.74.4 rule
-        /// (ShaderOptimizer.cs:703-706). The 10.0 lock conditions read it
-        /// (P10-LK-007, 2026-12-18 Poiyomi 10.0 lock review,
-        /// docs/decisions.md "Attestation").
-        /// </summary>
-        bool HasVendorAnimatedTag(string propertyName);
+        bool HasThryAnimatedTag(string propertyName);
     }
 }
