@@ -97,23 +97,24 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         [Test]
         public void ReleaseRowKeepsThePlainRoute()
         {
-            var releaseRow = PoiyomiSourceAttestation
-                .AdmittedSources()
-                .Single(row =>
-                    row.ShaderName ==
-                    PoiyomiSourceAttestation.PoiyomiToonShaderName);
+            var rows = PoiyomiSourceAttestation.AdmittedSources();
+            var releaseRow = rows.Single(row =>
+                row.ShaderName ==
+                    PoiyomiSourceAttestation.PoiyomiToonShaderName &&
+                row.Generation == PoiyomiShaderGeneration.V93);
+            var bundledRow = rows.Single(row =>
+                row.ShaderName == ".poiyomi/Old Versions/9.3/Poiyomi Toon");
             Assert.That(
                 releaseRow.AtlasRouteReviewed, Is.False,
                 "the release row carries no reviewed flag");
 
             Assert.That(
-                AtlasUseCapture.PoiyomiTableOf(
-                    releaseRow.AtlasRouteReviewed),
+                AtlasUseCapture.PoiyomiTableOf(releaseRow),
                 Is.SameAs(AtlasRouteTable.PoiyomiMainColor),
                 "a material whose attested row is a release row" +
                 " keeps the plain route");
             Assert.That(
-                AtlasUseCapture.PoiyomiTableOf(true),
+                AtlasUseCapture.PoiyomiTableOf(bundledRow),
                 Is.SameAs(AtlasRouteTable.PoiyomiReviewedMainColor),
                 "a material whose attested row is a bundled row" +
                 " takes the reviewed route");

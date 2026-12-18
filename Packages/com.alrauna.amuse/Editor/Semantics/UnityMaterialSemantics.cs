@@ -1112,17 +1112,19 @@ namespace Alrauna.Amuse.Editor.Semantics
             switch (material.Family)
             {
                 case CapturedAlphaMaterialFamily.Poiyomi:
-                    return !verifyIdentity ||
-                        PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                            material.PoiyomiEvidence, out _);
                 case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
                     // The admitted source rows (K1, docs/superpowers/specs/
                     // 2026-10-23-poiyomi-per-shader-attestation-design.md)
                     // attest each Poiyomi identity, so the Two Pass
-                    // original verifies through the same call.
+                    // original verifies through the same call. A measured
+                    // row that the alpha rules do not admit also attests
+                    // here: the analysis then answers all-Unknown with the
+                    // row reason, so the report names it.
                     return !verifyIdentity ||
                         PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                            material.PoiyomiEvidence, out _);
+                            material.PoiyomiEvidence, out _) ||
+                        PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
+                            material.PoiyomiEvidence);
                 case CapturedAlphaMaterialFamily.LilToon:
                     return material.LilToonEvidence != null &&
                         (!verifyIdentity ||
@@ -1195,19 +1197,21 @@ namespace Alrauna.Amuse.Editor.Semantics
             switch (captured.Family)
             {
                 case CapturedAlphaMaterialFamily.Poiyomi:
-                    if (verifyIdentity &&
-                        !PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                            captured.PoiyomiEvidence, out _))
-                    {
-                        return UnknownWithShaderReason(
-                            AlphaUnknownKind.UnattestedShader,
-                            captured.ShaderName);
-                    }
-
-                    alpha = PoiyomiMaterialSemantics.InterpretVerifiedAlpha(
-                        captured.Evidence, out unknownReason);
-                    break;
                 case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
+                    // The generation gate runs in both entries. The
+                    // transferred entry skips the identity verify, but a
+                    // measured 10.0 row must never reach the 9.3 alpha
+                    // interpreter (2026-12-17 Poiyomi 10.0 row
+                    // measurement, docs/decisions.md "Attestation").
+                    if (PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
+                            captured.PoiyomiEvidence))
+                    {
+                        return new CapturedAlphaSemantics(
+                            AllUnknown(),
+                            AlphaUnknownReason.RowNotAdmittedForAlpha(
+                                captured.ShaderName));
+                    }
+
                     if (verifyIdentity &&
                         !PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
                             captured.PoiyomiEvidence, out _))
@@ -1217,8 +1221,13 @@ namespace Alrauna.Amuse.Editor.Semantics
                             captured.ShaderName);
                     }
 
-                    alpha = PoiyomiMaterialSemantics.InterpretVerifiedTwoPassAlpha(
-                        captured.Evidence, out unknownReason);
+                    alpha = captured.Family ==
+                        CapturedAlphaMaterialFamily.PoiyomiTwoPass
+                        ? PoiyomiMaterialSemantics
+                            .InterpretVerifiedTwoPassAlpha(
+                                captured.Evidence, out unknownReason)
+                        : PoiyomiMaterialSemantics.InterpretVerifiedAlpha(
+                            captured.Evidence, out unknownReason);
                     break;
                 case CapturedAlphaMaterialFamily.LilToon:
                     if (captured.LilToonEvidence == null ||

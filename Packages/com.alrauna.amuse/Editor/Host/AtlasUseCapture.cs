@@ -1125,9 +1125,11 @@ namespace Alrauna.Amuse.Editor.Host
         /// <summary>
         /// The shader row gate. It returns the route table of the one
         /// exactly attested row that the material shader matches. An
-        /// attested lilToon Multi container has no route table in 0.2.0,
-        /// so it refuses with its own name. Every other shader refuses
-        /// as unattested. Version consent never extends a row here.
+        /// attested row without a route table for its generation (a
+        /// Poiyomi 10.0 row before its review, or a lilToon Multi
+        /// container in 0.2.0) refuses with its own name. Every other
+        /// shader refuses as unattested. Version consent never extends a
+        /// row here.
         /// </summary>
         private static AtlasUseRefusal AttestRow(
             Material material,
@@ -1135,12 +1137,20 @@ namespace Alrauna.Amuse.Editor.Host
             out AtlasRouteTable table)
         {
             table = null;
-            if (TryAttestPoiyomi(
-                    material, out shaderRowName, out var reviewed))
+            if (TryAttestPoiyomi(material, out var row))
             {
-                table = PoiyomiTableOf(reviewed);
+                table = PoiyomiTableOf(row);
+                if (table == null)
+                {
+                    shaderRowName = null;
+                    return AtlasUseRefusal.NoRouteTable;
+                }
+
+                shaderRowName = row.ShaderName;
                 return AtlasUseRefusal.None;
             }
+
+            shaderRowName = null;
 
             var shader = material.shader;
             if (shader == null)
@@ -1213,15 +1223,25 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         /// <summary>
-        /// The route table of one attested Poiyomi row. The keyword
+        /// The route table of one attested Poiyomi row, or null when the
+        /// row's generation has no reviewed route table. The keyword
         /// review of 2026-11-23 read the two bundled 9.3 rows only,
-        /// so a release row keeps the plain route until a review
-        /// reads its source. The seam mirrors the lilToon version
-        /// gate above.
+        /// so a 9.3 release row keeps the plain route until a review
+        /// reads its source. A 10.0 row gets no 9.3 table at all: no 9.3
+        /// rule applies to 10.0 by inheritance (2026-12-17 Poiyomi 10.0
+        /// row measurement, docs/decisions.md "Attestation"), so the
+        /// capture refuses it with NoRouteTable. The seam mirrors the
+        /// lilToon version gate above.
         /// </summary>
-        internal static AtlasRouteTable PoiyomiTableOf(bool atlasRouteReviewed)
+        internal static AtlasRouteTable PoiyomiTableOf(
+            PoiyomiAdmittedSource row)
         {
-            return atlasRouteReviewed
+            if (row.Generation != PoiyomiShaderGeneration.V93)
+            {
+                return null;
+            }
+
+            return row.AtlasRouteReviewed
                 ? AtlasRouteTable.PoiyomiReviewedMainColor
                 : AtlasRouteTable.PoiyomiMainColor;
         }
@@ -1233,11 +1253,9 @@ namespace Alrauna.Amuse.Editor.Host
         /// </summary>
         private static bool TryAttestPoiyomi(
             Material material,
-            out string shaderRowName,
-            out bool atlasRouteReviewed)
+            out PoiyomiAdmittedSource row)
         {
-            shaderRowName = null;
-            atlasRouteReviewed = false;
+            row = default;
             var shader = material.shader;
             if (shader == null ||
                 !PoiyomiSourceAttestation.TryClassifyShaderName(
@@ -1263,19 +1281,12 @@ namespace Alrauna.Amuse.Editor.Host
 
             try
             {
-                if (!File.Exists(assetPath) ||
-                    !PoiyomiSourceAttestation
+                return File.Exists(assetPath) &&
+                    PoiyomiSourceAttestation
                         .TryReadNormalizedSourceHashCached(
-                            assetPath, out var hash) ||
-                    !PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                        shader.name, assetGuid, hash, out var row))
-                {
-                    return false;
-                }
-
-                shaderRowName = row.ShaderName;
-                atlasRouteReviewed = row.AtlasRouteReviewed;
-                return true;
+                            assetPath, out var hash) &&
+                    PoiyomiSourceAttestation.TryMatchAdmittedSource(
+                        shader.name, assetGuid, hash, out row);
             }
             catch (IOException)
             {

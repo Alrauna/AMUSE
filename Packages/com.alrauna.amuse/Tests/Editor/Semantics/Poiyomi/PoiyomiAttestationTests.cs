@@ -1,9 +1,11 @@
 using System;
 using System.IO;
+using System.Text;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
@@ -12,7 +14,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
     /// The source digest memo joins the per-build clear list. The build
     /// boundary drops every memoized digest, so the next attestation read
     /// re-reads the shader asset from disk instead of trusting a digest
-    /// memoized by an earlier build.
+    /// memoized by an earlier build. The installed Poiyomi 10.0 files
+    /// match their measured rows through the production recipe.
     /// </summary>
     public sealed class PoiyomiAttestationTests
     {
@@ -98,6 +101,63 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 File.Delete(fixturePath);
                 _scope.TearDown();
             }
+        }
+
+        // The installed Poiyomi 10.0.29 files, loaded by their package
+        // GUIDs. The production recipe reads the bytes on disk, so these
+        // rows prove that the 10.0.29 row digests are the digests the
+        // production recipe measures (2026-12-17 Poiyomi 10.0 row
+        // measurement, docs/decisions.md "Attestation").
+        private const string TenZeroMainGuid =
+            "e9f30272e2d12c945851329f504df73d";
+
+        private const string TenZeroTwoPassGuid =
+            "997f84ffc30f9ca439a796739ced421c";
+
+        [Test]
+        public void TheInstalledTenZeroMainShaderMatchesItsRow()
+        {
+            AssertInstalledTenZeroShaderMatchesItsRow(
+                TenZeroMainGuid, ".poiyomi/Poiyomi Toon", false);
+        }
+
+        [Test]
+        public void TheInstalledTenZeroTwoPassShaderMatchesItsRow()
+        {
+            AssertInstalledTenZeroShaderMatchesItsRow(
+                TenZeroTwoPassGuid, ".poiyomi/Poiyomi Toon Two Pass", true);
+        }
+
+        private static void AssertInstalledTenZeroShaderMatchesItsRow(
+            string guid,
+            string expectedName,
+            bool expectedTwoPass)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "must resolve by its package GUID");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            Assert.That(shader, Is.Not.Null);
+            Assert.That(shader.name, Is.EqualTo(expectedName));
+
+            var hash = PoiyomiSourceAttestation.ComputeNormalizedSourceHash(
+                File.ReadAllText(path, Encoding.UTF8));
+
+            Assert.That(
+                PoiyomiSourceAttestation.TryMatchAdmittedSource(
+                    shader.name, guid, hash, out var row),
+                Is.True,
+                "the installed 10.0 bytes must match one measured row");
+            Assert.That(
+                row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
+            Assert.That(row.IsTwoPass, Is.EqualTo(expectedTwoPass));
+            Assert.That(
+                row.AlphaSeparationAdmitted || row.LockedOriginalAdmitted ||
+                    row.AtlasRouteReviewed,
+                Is.False,
+                "no feature admits a 10.0 row before its own review");
         }
     }
 }

@@ -289,17 +289,15 @@ namespace Alrauna.Amuse.Editor.Build
                 return false;
             }
 
-            if (!PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                    resolved, out _))
-            {
-                return false;
-            }
-
-            return PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                resolved.ShaderName,
-                resolved.AssetGuid,
-                resolved.NormalizedSourceHash,
-                out var row) && row.LockedOriginalAdmitted;
+            // The row's LockedOriginalAdmitted flag is the admission. The
+            // source gate itself is generation-blind, and the reproduction
+            // classes route by generation, so a 10.0 row stays refused
+            // here until its lock review flips the flag (2026-12-17
+            // Poiyomi 10.0 row measurement, docs/decisions.md
+            // "Attestation").
+            return PoiyomiSourceAttestation.TryVerifyPoiyomiSource(
+                    resolved, out var row, out _) &&
+                row.LockedOriginalAdmitted;
         }
 
         /// <summary>

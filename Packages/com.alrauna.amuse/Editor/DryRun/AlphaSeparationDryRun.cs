@@ -1635,18 +1635,24 @@ namespace Alrauna.Amuse.Editor.DryRun
         }
 
         /// <summary>
-        /// Checks whether the original shader tag names an admitted locked
+        /// Checks whether the original shader tags name an admitted locked
         /// original. The check reads the admitted rows (K8.4,
         /// docs/superpowers/specs/2026-10-23-poiyomi-per-shader-
         /// attestation-design.md), so the dry run cannot promise a
-        /// recovery the build refuses.
+        /// recovery the build refuses. The GUID tag decides together with
+        /// the name tag, because the Poiyomi 10.0 main shader shares its
+        /// name with the 9.3.64 release row (2026-12-17 Poiyomi 10.0 row
+        /// measurement, docs/decisions.md "Attestation").
         /// </summary>
         private static bool IsAttestedOriginalShader(Material material)
         {
-            var tag = material.GetTag(
-                LockedMaterialIdentity.OriginalShaderTagName, true, null);
-            return PoiyomiSourceAttestation
-                .IsLockedOriginalAdmittedName(tag);
+            return PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                material.GetTag(
+                    LockedMaterialIdentity.OriginalShaderTagName, true, null),
+                material.GetTag(
+                    LockedMaterialIdentity.OriginalShaderGuidTagName,
+                    true,
+                    null));
         }
 
         private static bool HasUnreadableAlphaStreamingTexture(Material material)

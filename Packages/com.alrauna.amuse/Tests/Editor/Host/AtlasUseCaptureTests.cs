@@ -2,8 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using AlphaUnknownKind = Alrauna.Amuse.Editor.Semantics.AlphaUnknownKind;
+using CapturedAlphaMaterialFamily =
+    Alrauna.Amuse.Editor.Semantics.CapturedAlphaMaterialFamily;
+using RegisteredSourceIdentity =
+    Alrauna.Amuse.Editor.Semantics.RegisteredSourceIdentity;
+using UnityMaterialSemantics =
+    Alrauna.Amuse.Editor.Semantics.UnityMaterialSemantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -1101,6 +1110,186 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var outcome = SingleOutcome(CaptureUses(root));
 
             AssertRefused(outcome, AtlasUseRefusal.UnattestedShader);
+        }
+
+        // --- Poiyomi 10.0 rows -----------------------------------------------
+
+        private const string TenZeroMainGuid =
+            "e9f30272e2d12c945851329f504df73d";
+
+        private const string TenZeroTwoPassGuid =
+            "997f84ffc30f9ca439a796739ced421c";
+
+        private const string TenZeroLockedStandInShaderName =
+            "Hidden/Locked/Alrauna/AmuseTests/AtlasTenZeroLockedStandIn";
+
+        private static Shader LoadInstalledTenZeroShader(string guid)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "must resolve by its package GUID");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            Assert.That(
+                shader, Is.Not.Null,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "must load");
+            return shader;
+        }
+
+        private GameObject NewTenZeroRoot(Shader shader, string name)
+        {
+            var root = Track(new GameObject(name));
+            var material = Track(new Material(shader));
+            material.SetTexture("_MainTex", ImportMainTexture(name));
+            AddSkinnedRenderer(
+                root, "Body", Track(NewQuadMesh()), new[] { material });
+            return root;
+        }
+
+        // --- Falsifier 1: a gate that checks the hash only. A 10.0 material never gets the plain 9.3.64 route table. ---
+        [TestCase(TenZeroMainGuid)]
+        [TestCase(TenZeroTwoPassGuid)]
+        public void ATenZeroMaterialRefusesAtlasingWithNoRouteTable(
+            string guid)
+        {
+            var root = NewTenZeroRoot(
+                LoadInstalledTenZeroShader(guid), "ten_zero_atlas");
+
+            var outcome = SingleOutcome(CaptureUses(root));
+
+            AssertRefused(outcome, AtlasUseRefusal.NoRouteTable);
+        }
+
+        // --- Review Focus 2: an unmeasured 10.0 byte stream. ---
+        // The test changes one byte of the installed 10.0 file on disk,
+        // keeps the length, and restores the bytes and the write time in
+        // the finally block, so the asset database never sees a change.
+        // The production recipe reads the file text, so the changed byte
+        // reaches every gate.
+        [Test]
+        public void ATenZeroShaderWithOneChangedByteRefusesEveryFeatureWithoutConsent()
+        {
+            var shader = LoadInstalledTenZeroShader(TenZeroMainGuid);
+            var path = AssetDatabase.GetAssetPath(shader);
+            var root = NewTenZeroRoot(shader, "ten_zero_changed_byte");
+            var material = root
+                .GetComponentInChildren<SkinnedMeshRenderer>()
+                .sharedMaterial;
+            var locked = NewTenZeroLockedStandIn(shader.name);
+
+            // No-op guard: the unchanged bytes attest to the 10.0 row, so
+            // each refusal below comes from the changed byte alone.
+            AssertRefused(
+                SingleOutcome(CaptureUses(root)),
+                AtlasUseRefusal.NoRouteTable);
+            Assert.That(
+                UnityMaterialSemantics.AnalyzeAlphaMaterial(
+                    UnityMaterialSemantics.CaptureAlphaMaterials(
+                        new[] { material })[0])
+                    .AlphaUnknownReason.Kind,
+                Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha),
+                "fixture precondition: the unchanged bytes match the " +
+                "10.0 row");
+
+            var original = File.ReadAllBytes(path);
+            var stamp = File.GetLastWriteTimeUtc(path);
+            var changed = (byte[])original.Clone();
+            changed[IndexOfAscii(changed, "Properties")] = (byte)'p';
+            try
+            {
+                File.WriteAllBytes(path, changed);
+                PoiyomiSourceAttestation.ClearSourceHashMemo();
+
+                AssertRefused(
+                    SingleOutcome(CaptureUses(root)),
+                    AtlasUseRefusal.UnattestedShader);
+
+                var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
+                    new[] { material });
+                Assert.That(
+                    UnityMaterialSemantics.AnalyzeAlphaMaterial(captured[0])
+                        .AlphaUnknownReason.Kind,
+                    Is.EqualTo(AlphaUnknownKind.UnattestedShader));
+
+                var consent = UnityMaterialSemantics.CollectTransferConsent(
+                    new[] { material });
+                Assert.That(
+                    consent.Subjects, Is.Empty,
+                    "Poiyomi has no version consent");
+                Assert.That(consent.GrantedShaderNames, Is.Empty);
+                UnityMaterialSemantics
+                    .TryCaptureClosedAlphaMaterialsTransferred(
+                        new[] { material },
+                        new[] { CapturedAlphaMaterialFamily.Poiyomi },
+                        PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                        AlphaPolicyBounds.Inert,
+                        consent.GrantedShaderNames,
+                        out var transferred,
+                        RegisteredSourceIdentity.Resolve);
+                Assert.That(
+                    transferred.UnattestedOrdinals,
+                    Is.EqualTo(new[] { 0 }),
+                    "the build's capturer must not admit the changed " +
+                    "bytes");
+
+                Assert.That(
+                    LockedMaterialIdentity.PreCheckRefusal(locked),
+                    Is.EqualTo(
+                        RendererAnalysisRefusal
+                            .LockedPoiyomiOriginalShaderUnattested));
+            }
+            finally
+            {
+                File.WriteAllBytes(path, original);
+                File.SetLastWriteTimeUtc(path, stamp);
+                PoiyomiSourceAttestation.ClearSourceHashMemo();
+            }
+        }
+
+        /// <summary>
+        /// A synthetic locked material whose identity tags name the
+        /// installed 10.0 main shader. No in-memory shader can carry the
+        /// locked name prefix, so the fixture writes a stand-in asset.
+        /// </summary>
+        private Material NewTenZeroLockedStandIn(string originalName)
+        {
+            var lockedShader = TestShaderWriter.WriteStandInShader(
+                TempFolder + "/AtlasTenZeroLockedStandIn.shader",
+                TenZeroLockedStandInShaderName,
+                "_ShaderOptimizerEnabled (\"Lock\", Float) = 0");
+            var material = Track(new Material(lockedShader));
+            material.SetFloat(
+                LockedMaterialIdentity.OptimizerEnabledPropertyName, 1f);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderTagName, originalName);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderGuidTagName,
+                TenZeroMainGuid);
+            return material;
+        }
+
+        private static int IndexOfAscii(byte[] bytes, string text)
+        {
+            var needle = Encoding.ASCII.GetBytes(text);
+            for (var start = 0; start + needle.Length <= bytes.Length; start++)
+            {
+                var match = true;
+                for (var k = 0; k < needle.Length && match; k++)
+                {
+                    match = bytes[start + k] == needle[k];
+                }
+
+                if (match)
+                {
+                    return start;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "fixture precondition: the shader text holds '" + text +
+                "'");
         }
 
         // --- the member texture ---------------------------------------------

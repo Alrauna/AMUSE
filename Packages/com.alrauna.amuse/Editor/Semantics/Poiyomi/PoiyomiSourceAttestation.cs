@@ -39,6 +39,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
     /// One admitted shader file. The digest covers the normalized file text.
     /// (K1, docs/superpowers/specs/2026-10-23-poiyomi-per-shader-
     /// attestation-design.md)
+    /// <para>
+    /// A row admits a measured byte stream, not a feature. Each feature
+    /// admits a row through its own flag, and a consumer checks the
+    /// generation together with its flag, because no 9.3 rule applies to
+    /// a 10.0 row by inheritance (2026-12-17 Poiyomi 10.0 row
+    /// measurement, docs/decisions.md "Attestation").
+    /// </para>
     /// </summary>
     internal readonly struct PoiyomiAdmittedSource
     {
@@ -46,6 +53,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         internal bool IsTwoPass { get; }
         internal string AssetGuid { get; }
         internal string NormalizedSourceHash { get; }
+        internal PoiyomiShaderGeneration Generation { get; }
+
+        /// <summary>
+        /// Whether the alpha frontend of this row's generation has
+        /// reviewed the source. Only then does alpha separation read a
+        /// material on this row.
+        /// </summary>
+        internal bool AlphaSeparationAdmitted { get; }
+
         internal bool LockedOriginalAdmitted { get; }
 
         /// <summary>
@@ -60,6 +76,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             bool isTwoPass,
             string assetGuid,
             string normalizedSourceHash,
+            PoiyomiShaderGeneration generation,
+            bool alphaSeparationAdmitted,
             bool lockedOriginalAdmitted,
             bool atlasRouteReviewed)
         {
@@ -67,9 +85,19 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             IsTwoPass = isTwoPass;
             AssetGuid = assetGuid;
             NormalizedSourceHash = normalizedSourceHash;
+            Generation = generation;
+            AlphaSeparationAdmitted = alphaSeparationAdmitted;
             LockedOriginalAdmitted = lockedOriginalAdmitted;
             AtlasRouteReviewed = atlasRouteReviewed;
         }
+
+        /// <summary>
+        /// Whether the 9.3 alpha frontend may read a material on this
+        /// row. A 10.0 row never reaches the 9.3 rules, whatever its flag.
+        /// </summary>
+        internal bool AdmitsNineThreeAlpha =>
+            Generation == PoiyomiShaderGeneration.V93 &&
+            AlphaSeparationAdmitted;
     }
 
     internal static class PoiyomiSourceAttestation
@@ -88,23 +116,24 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         // The admitted shader files (K1, K4, docs/superpowers/specs/
         // 2026-10-23-poiyomi-per-shader-attestation-design.md). One row per
-        // measured shader file. All four rows carry the measurement date
-        // 2026-10-23. Rows one and two measure the 9.3.64 release. Rows
-        // three and four measure the shader files that the 10.x package
-        // bundles. They were measured from Poiyomi 10.0.20 through 10.0.27,
-        // which ship the same bundled bytes (docs/superpowers/
+        // measured shader file. The four 9.3 rows carry the measurement
+        // date 2026-10-23. Rows one and two measure the 9.3.64 release.
+        // Rows three and four measure the 9.3 shader files that the 10.x
+        // package bundles. They were measured from Poiyomi 10.0.20 through
+        // 10.0.27, which ship the same bundled bytes (docs/superpowers/
         // investigations/2026-10-23-poiyomi-bundled-9-3-source-identity-
         // investigation.md). The bundled files reuse the 9.3.64 proof
-        // model (K4).
+        // model (K4). The 10.0 rows follow them.
         //
-        // Admission rule (K5): a maintainer admits a new byte stream only
-        // through the K5 procedure. Download the release from the official
-        // index. Compute the digest with the production recipe. Diff the
-        // normalized file against the 9.3.64 release. Admit the row only
-        // when the includes, the text from SubShader onward, and the read
-        // property declarations pass the K5 checks. Record the measurement
-        // in a dated investigation. Until then a changed byte stream
-        // refuses materials fail-closed.
+        // Admission rule (K5): a maintainer admits a new 9.3 byte stream
+        // only through the K5 procedure. Download the release from the
+        // official index. Compute the digest with the production recipe.
+        // Diff the normalized file against the 9.3.64 release. Admit the
+        // row only when the includes, the text from SubShader onward, and
+        // the read property declarations pass the K5 checks. Record the
+        // measurement in a dated entry. A 10.0 byte stream needs its own
+        // measured row and its own feature reviews. Until then a changed
+        // byte stream refuses materials fail-closed.
         private const string ReleaseMainNormalizedSourceHash =
             "31f2ff15615c5e2ac9b05fea08b6310731394d1b5a928b16048e7bde8f8b1755";
         private const string ReleaseTwoPassNormalizedSourceHash =
@@ -114,6 +143,25 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         private const string BundledTwoPassNormalizedSourceHash =
             "4fd1d8c1e35bd4e81a21c1dd6545ceb022542b67aa9996cb8341da7f3b64b65f";
 
+        // The Poiyomi Toon 10.0 files (2026-12-17 Poiyomi 10.0 row
+        // measurement, docs/decisions.md "Attestation"). 10.0 does not
+        // meet the K5 equality with 9.3.64, so these rows reuse no 9.3
+        // proof model. Each was measured from the official release zip
+        // with the production recipe. 10.0.29 and 10.0.32 ship different
+        // bytes, so each shader has one row per release.
+        internal const string TenZeroMainShaderGuid =
+            "e9f30272e2d12c945851329f504df73d";
+        internal const string TenZeroTwoPassShaderGuid =
+            "997f84ffc30f9ca439a796739ced421c";
+        private const string TenZero29MainNormalizedSourceHash =
+            "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
+        private const string TenZero29TwoPassNormalizedSourceHash =
+            "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
+        private const string TenZero32MainNormalizedSourceHash =
+            "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
+        private const string TenZero32TwoPassNormalizedSourceHash =
+            "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d";
+
         private static readonly PoiyomiAdmittedSource[] AdmittedSourceRows =
         {
             new PoiyomiAdmittedSource(
@@ -121,15 +169,19 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 false,
                 CanonicalShaderGuid,
                 ReleaseMainNormalizedSourceHash,
-                true,
-                false),
+                PoiyomiShaderGeneration.V93,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: false),
             new PoiyomiAdmittedSource(
                 PoiyomiTwoPassShaderName,
                 true,
                 TwoPassCanonicalShaderGuid,
                 ReleaseTwoPassNormalizedSourceHash,
-                true,
-                false),
+                PoiyomiShaderGeneration.V93,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: false),
             // The bundled 9.3 rows (Y13, stage 7 of the 2026-10-25
             // bundled locked original admission design, flipped on
             // 2026-10-30; K8.1 of the 2026-10-23 per-shader
@@ -144,15 +196,57 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 false,
                 CanonicalShaderGuid,
                 BundledMainNormalizedSourceHash,
-                true,
-                true),
+                PoiyomiShaderGeneration.V93,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 ".poiyomi/Old Versions/9.3/Poiyomi Toon Two Pass",
                 true,
                 TwoPassCanonicalShaderGuid,
                 BundledTwoPassNormalizedSourceHash,
+                PoiyomiShaderGeneration.V93,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: true),
+            // The 10.0 rows. No feature has reviewed them yet, so every
+            // feature flag is false and every feature refuses them.
+            new PoiyomiAdmittedSource(
+                PoiyomiToonShaderName,
+                false,
+                TenZeroMainShaderGuid,
+                TenZero29MainNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: false,
+                lockedOriginalAdmitted: false,
+                atlasRouteReviewed: false),
+            new PoiyomiAdmittedSource(
+                PoiyomiTwoPassShaderName,
                 true,
-                true),
+                TenZeroTwoPassShaderGuid,
+                TenZero29TwoPassNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: false,
+                lockedOriginalAdmitted: false,
+                atlasRouteReviewed: false),
+            new PoiyomiAdmittedSource(
+                PoiyomiToonShaderName,
+                false,
+                TenZeroMainShaderGuid,
+                TenZero32MainNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: false,
+                lockedOriginalAdmitted: false,
+                atlasRouteReviewed: false),
+            new PoiyomiAdmittedSource(
+                PoiyomiTwoPassShaderName,
+                true,
+                TenZeroTwoPassShaderGuid,
+                TenZero32TwoPassNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: false,
+                lockedOriginalAdmitted: false,
+                atlasRouteReviewed: false),
         };
 
         // A read-only view. A caller cannot cast it back to the array and
@@ -219,29 +313,52 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             return false;
         }
 
-        // The locked-original name gate (K8.4, docs/superpowers/specs/
-        // 2026-10-23-poiyomi-per-shader-attestation-design.md). A tag
-        // passes only when a row with this name admits locked originals.
-        // The dry run reads the rows through this seam, so its accepted
-        // set cannot drift from the locked-original rule. As of the
-        // stage 7 flag change of 2026-10-30 the accepted set covers all
-        // four admitted rows, named by the 2026-10-25 bundled locked
-        // original admission design.
-        internal static bool IsLockedOriginalAdmittedName(string shaderName)
+        // The locked-original tag gate (K8.4, docs/superpowers/specs/
+        // 2026-10-23-poiyomi-per-shader-attestation-design.md). The dry
+        // run reads the rows through this seam, so its accepted set cannot
+        // drift from the locked-original rule. When some row holds both
+        // the recorded name and the recorded GUID, those rows decide.
+        // Otherwise the name decides alone only when every row with that
+        // name admits locked originals. The 10.0 main shader shares its
+        // name with the 9.3.64 release row (2026-12-17 Poiyomi 10.0 row
+        // measurement, docs/decisions.md "Attestation"), so that name
+        // passes only with a 9.3 GUID.
+        internal static bool IsLockedOriginalAdmittedIdentity(
+            string shaderName,
+            string assetGuid)
         {
+            if (string.IsNullOrEmpty(shaderName))
+            {
+                return false;
+            }
+
+            var guid = assetGuid?.ToLowerInvariant();
+            var nameHeld = false;
+            var nameAdmitted = true;
+            var pairHeld = false;
+            var pairAdmitted = true;
             for (var i = 0; i < AdmittedSourceRows.Length; i++)
             {
                 var candidate = AdmittedSourceRows[i];
-                if (string.Equals(
-                    candidate.ShaderName,
-                    shaderName,
-                    StringComparison.Ordinal))
+                if (!string.Equals(
+                        candidate.ShaderName,
+                        shaderName,
+                        StringComparison.Ordinal))
                 {
-                    return candidate.LockedOriginalAdmitted;
+                    continue;
+                }
+
+                nameHeld = true;
+                nameAdmitted &= candidate.LockedOriginalAdmitted;
+                if (string.Equals(
+                        candidate.AssetGuid, guid, StringComparison.Ordinal))
+                {
+                    pairHeld = true;
+                    pairAdmitted &= candidate.LockedOriginalAdmitted;
                 }
             }
 
-            return false;
+            return pairHeld ? pairAdmitted : nameHeld && nameAdmitted;
         }
 
         private static readonly Dictionary<string, (DateTime LastWriteUtc, string Hash)>
@@ -277,10 +394,69 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             return droppedAny;
         }
 
+        /// <summary>
+        /// The identity gate of the 9.3 alpha frontend. The source must
+        /// match one row, and that row must admit the 9.3 alpha rules: a
+        /// 10.0 row never does, so a 10.0 material never reaches a 9.3
+        /// alpha rule through this gate (2026-12-17 Poiyomi 10.0 row
+        /// measurement, docs/decisions.md "Attestation"). The generation
+        /// gate runs before the schema gate, so a 10.0 material refuses
+        /// for its generation, never for a 9.3 schema.
+        /// </summary>
         internal static bool TryVerifyPoiyomiIdentity(
             in PoiyomiSourceEvidence evidence,
             out PoiyomiSemanticDiagnostic diagnostic)
         {
+            if (!TryMatchSourceRow(evidence, out var row, out diagnostic))
+            {
+                return false;
+            }
+
+            if (!row.AdmitsNineThreeAlpha)
+            {
+                diagnostic = PoiyomiMaterialSemantics.MaterialDiagnostic(
+                    PoiyomiSemanticDiagnosticCode.UnsupportedShader,
+                    "shader generation: the matched row is not admitted " +
+                    "for the 9.3 alpha rules");
+                return false;
+            }
+
+            return TryVerifySchema(evidence, out diagnostic);
+        }
+
+        /// <summary>
+        /// The generation-blind source gate: the source matches one row
+        /// and carries the required schema. It admits no feature. The
+        /// caller checks the row's generation and its own feature flag.
+        /// </summary>
+        internal static bool TryVerifyPoiyomiSource(
+            in PoiyomiSourceEvidence evidence,
+            out PoiyomiAdmittedSource row,
+            out PoiyomiSemanticDiagnostic diagnostic)
+        {
+            return TryMatchSourceRow(evidence, out row, out diagnostic) &&
+                TryVerifySchema(evidence, out diagnostic);
+        }
+
+        /// <summary>
+        /// Whether the source matches a measured row that the 9.3 alpha
+        /// rules do not admit. The alpha frontend answers such a material
+        /// all-Unknown with <c>RowNotAdmittedForAlpha</c>.
+        /// </summary>
+        internal static bool IsRowNotAdmittedForAlpha(
+            in PoiyomiSourceEvidence evidence)
+        {
+            return TryMatchSourceRow(evidence, out var row, out _) &&
+                !row.AdmitsNineThreeAlpha;
+        }
+
+        private static bool TryMatchSourceRow(
+            in PoiyomiSourceEvidence evidence,
+            out PoiyomiAdmittedSource row,
+            out PoiyomiSemanticDiagnostic diagnostic)
+        {
+            row = default;
+
             // The gates follow the K2.1 table, in order (docs/superpowers/
             // specs/2026-10-23-poiyomi-per-shader-attestation-design.md).
             // The bytes are the whole semantic surface, so no package gate
@@ -344,7 +520,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     evidence.ShaderName,
                     evidence.AssetGuid,
                     evidence.NormalizedSourceHash,
-                    out _))
+                    out row))
             {
                 diagnostic = PoiyomiMaterialSemantics.MaterialDiagnostic(
                     PoiyomiSemanticDiagnosticCode.ModifiedShaderSource,
@@ -352,6 +528,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 return false;
             }
 
+            diagnostic = null;
+            return true;
+        }
+
+        private static bool TryVerifySchema(
+            in PoiyomiSourceEvidence evidence,
+            out PoiyomiSemanticDiagnostic diagnostic)
+        {
             if (!evidence.HasRequiredSchema)
             {
                 diagnostic = PoiyomiMaterialSemantics.MaterialDiagnostic(

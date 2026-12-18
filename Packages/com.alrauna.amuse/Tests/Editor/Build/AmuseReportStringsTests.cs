@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using Alrauna.Amuse.Editor.Analysis;
@@ -90,7 +91,16 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AlphaUnknownReason.UnsupportedMultiState(
                     "the clipping canceller is enabled"),
                 AlphaUnknownReason.FeatureRetention("Distance fade", "_DistanceFade"),
+                AlphaUnknownReason.RowNotAdmittedForAlpha(
+                    ".poiyomi/Poiyomi Toon"),
             };
+
+            Assert.That(
+                reasons.Select(reason => reason.Kind),
+                Is.EquivalentTo(
+                    Enum.GetValues(typeof(AlphaUnknownKind))
+                        .Cast<AlphaUnknownKind>()),
+                "every kind needs one row in this list");
 
             foreach (var reason in reasons)
             {
@@ -107,6 +117,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "amuse.slotAnalysis.UnsupportedMultiState"),
                 Is.True,
                 "missing the Multi cause sentence");
+        }
+
+        [Test]
+        public void RowNotAdmittedForAlphaSentenceNamesTheShaderAndTheVersion()
+        {
+            Assert.That(
+                AmuseReports.FeatureSentence(
+                    AlphaUnknownReason.RowNotAdmittedForAlpha(
+                        ".poiyomi/Poiyomi Toon")),
+                Is.EqualTo(
+                    "The shader '.poiyomi/Poiyomi Toon' is Poiyomi Toon " +
+                    "10.0. AMUSE cannot separate alpha for this version " +
+                    "yet."));
         }
 
         [Test]

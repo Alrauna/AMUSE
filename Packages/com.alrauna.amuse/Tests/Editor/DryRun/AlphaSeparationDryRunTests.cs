@@ -1374,14 +1374,24 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         // --- Recorded-cause display precedence (PTM3) -----------------------
 
         /// <summary>
+        /// The bundled 9.3 main name. The locked fixtures record it as
+        /// the original shader name, because the 9.3.64 release name is
+        /// shared with the Poiyomi 10.0 main shader and passes the dry
+        /// run's tag gate only with a 9.3 GUID tag (2026-12-17 Poiyomi
+        /// 10.0 row measurement).
+        /// </summary>
+        private const string BundledMainShaderName =
+            ".poiyomi/Old Versions/9.3/Poiyomi Toon";
+
+        /// <summary>
         /// The name-tag-only locked fixture material. The locked stand-in
         /// shader carries the optimizer flag, and the original shader tag
         /// names the vendor shader without a resolvable asset reference.
         /// The capture therefore records a refused locked identity. The
-        /// tag defaults to the 9.3.64 release name.
+        /// tag defaults to the bundled 9.3 name.
         /// </summary>
         private Material NewNameTagOnlyLockedMaterial(
-            string originalShaderTag = ".poiyomi/Poiyomi Toon")
+            string originalShaderTag = BundledMainShaderName)
         {
             EnsurePoiyomiStandInShader();
             EnsureLockedPoiyomiStandInShader();
@@ -1896,8 +1906,8 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         /// One locked gate scene: the alignable fixture pair on one
         /// renderer slot. The recorded name tag names an admitted locked
         /// original, so the display-only locked arm trips the way a real
-        /// 9.3.64 lock trips it. The recorded GUID keeps the resolvable
-        /// synthetic original the mirror reads.
+        /// bundled 9.3 lock trips it. The recorded GUID keeps the
+        /// resolvable synthetic original the mirror reads.
         /// </summary>
         private sealed class LockedGatePair
         {
@@ -1915,7 +1925,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             var root = _scope.Track(NewAvatarRoot(
                 "amuse-dry-run-locked-gate-" + fixtureId));
             var renderer = AddSkinnedRenderer(
@@ -2250,7 +2260,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             var root = _scope.Track(NewAvatarRoot(
                 "amuse-dry-run-locked-holders-" + fixtureId));
             var first = AddSkinnedRenderer(root, OneTriangleMesh(), locked);
@@ -2473,7 +2483,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             AssertLockedGateGuard(fixture, locked);
 
             // The second slot holds a material the selector admits, so

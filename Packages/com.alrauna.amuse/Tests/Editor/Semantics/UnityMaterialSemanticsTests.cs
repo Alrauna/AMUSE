@@ -78,6 +78,78 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             AssertAllUnknown(EvidenceGates.AllUnknown());
         }
 
+        // --- Falsifier 2: alpha identity verification that ignores generation. ---
+        // The installed Poiyomi 10.0.29 file matches its measured row, and
+        // its material declares every 9.3 alpha schema property. A verify
+        // that checks the row bytes and ignores the generation would run
+        // the 9.3 alpha interpreter on it and prove opaque alpha from
+        // _AlphaForceOpaque. The 10.0 row is not admitted for alpha, so
+        // every entry answers all-Unknown with the row reason, including
+        // the transferred entry that skips the identity verify.
+        [TestCase("e9f30272e2d12c945851329f504df73d", false)]
+        [TestCase("997f84ffc30f9ca439a796739ced421c", true)]
+        public void ATenZeroMaterialAnswersRowNotAdmittedForAlpha(
+            string tenZeroGuid,
+            bool isTwoPass)
+        {
+            var expectedFamily = isTwoPass
+                ? CapturedAlphaMaterialFamily.PoiyomiTwoPass
+                : CapturedAlphaMaterialFamily.Poiyomi;
+            var material = NewRealPoiyomiMaterial(tenZeroGuid);
+            material.SetFloat("_AlphaForceOpaque", 1f);
+
+            var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
+                new[] { material });
+            Assert.That(captured[0].Family, Is.EqualTo(expectedFamily));
+
+            var plain = UnityMaterialSemantics.AnalyzeAlphaMaterial(
+                captured[0]);
+            var transferred = UnityMaterialSemantics
+                .AnalyzeAlphaMaterialTransferred(captured[0]);
+            foreach (var analysis in new[] { plain, transferred })
+            {
+                AssertAllUnknown(analysis.Semantics);
+                Assert.That(
+                    analysis.AlphaUnknownReason?.Kind,
+                    Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha));
+                Assert.That(
+                    analysis.AlphaUnknownReason.ShaderName,
+                    Is.EqualTo(material.shader.name));
+            }
+
+            Assert.That(
+                PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
+                    captured[0].PoiyomiEvidence, out _),
+                Is.False,
+                "the 9.3 alpha identity gate must refuse a 10.0 row, so " +
+                "the opaque conversion and the base analysis refuse too");
+            Assert.That(
+                PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material)
+                    .IsSupportedMaterial,
+                Is.False);
+
+            // The closed capture admits the attested source, so the slot
+            // reaches the analysis and reports the row reason.
+            Assert.That(
+                UnityMaterialSemantics.TryCaptureClosedAlphaMaterials(
+                    new[] { material },
+                    new[] { expectedFamily },
+                    expectedFamily == CapturedAlphaMaterialFamily.Poiyomi
+                        ? PoiyomiMaterialSemantics.AlphaEvidenceRequest
+                        : PoiyomiMaterialSemantics
+                            .TwoPassAlphaEvidenceRequest,
+                    AlphaPolicyBounds.Inert,
+                    out var outcome,
+                    RegisteredSourceIdentity.Resolve),
+                Is.True);
+            Assert.That(outcome.UnattestedOrdinals, Is.Empty);
+            Assert.That(
+                UnityMaterialSemantics.AnalyzeAlphaMaterial(
+                        outcome.Captured[0])
+                    .AlphaUnknownReason?.Kind,
+                Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha));
+        }
+
         [Test]
         public void CaptureAlphaMaterialsKeepsFamilyRequestsIsolated()
         {
