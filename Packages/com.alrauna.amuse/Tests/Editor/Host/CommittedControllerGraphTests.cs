@@ -256,7 +256,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             }
         }
 
-        /// The VRChat SDK 3.11 face tracking blendshapes set behaviour
+        /// The VRChat SDK 3.10.6 face tracking blendshapes set behaviour
         /// writes only blendshape weights, which no AMUSE proof reads. A
         /// real SDK instance on a state must not refuse the avatar.
         [Test]
