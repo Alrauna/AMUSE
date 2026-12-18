@@ -199,6 +199,85 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return material;
         }
 
+        // --- Falsifiers 12 to 15: keyword-only writers with no exact
+        // parameter -----------------------------------------------------------
+        //
+        // Dissolve (DISTORT, pinned 9.3 source: call near 29929, alpha write
+        // near 23851) reads no enable float and has no single write
+        // parameter. BeatSaber (POIBS_ENABLE, near 30416) multiplies alpha
+        // by emission.z after the force-opaque line, with no float check.
+        // So the keyword itself must refuse. A wrong implementation reads
+        // only the toggle float and moves the triangle.
+
+        [Test]
+        public void DissolveUnderKeywordAloneKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("DISTORT", "_EnableDissolve", 0f));
+        }
+
+        [Test]
+        public void BeatSaberUnderKeywordAloneKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("POIBS_ENABLE", "_BSSEnabled", 0f));
+        }
+
+        [Test]
+        public void TwoPassDissolveUnderKeywordAloneAnswersUnknownAlpha()
+        {
+            AssertTwoPassKeywordRefuses("DISTORT", "_EnableDissolve");
+        }
+
+        [Test]
+        public void TwoPassBeatSaberUnderKeywordAloneAnswersUnknownAlpha()
+        {
+            AssertTwoPassKeywordRefuses("POIBS_ENABLE", "_BSSEnabled");
+        }
+
+        // Toggle-on guards: the toggle gate already refuses, before and
+        // after the keyword gate.
+
+        [Test]
+        public void DissolveWithToggleOnKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("DISTORT", "_EnableDissolve", 1f));
+        }
+
+        [Test]
+        public void BeatSaberWithToggleOnKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("POIBS_ENABLE", "_BSSEnabled", 1f));
+        }
+
+        private Material KeywordOnlyFeature(
+            string keyword, string toggle, float toggleValue)
+        {
+            var material = MainMaterial(FadePreset);
+            material.SetFloat(toggle, toggleValue);
+            material.EnableKeyword(keyword);
+            Assert.That(
+                material.IsKeywordEnabled(keyword), Is.True,
+                "fixture precondition: the keyword must stay on");
+            return material;
+        }
+
+        private void AssertTwoPassKeywordRefuses(string keyword, string toggle)
+        {
+            var material = Track(RealPoiyomiMaterial.TwoPass());
+            ConfigureNonForced(material);
+            material.SetFloat(toggle, 0f);
+            material.EnableKeyword(keyword);
+
+            PoiyomiFixtureTestBase.AssertUnsupportedOutput(
+                PoiyomiFixtureTestBase.InterpretTwoPass(material),
+                PoiyomiSemanticOutput.Alpha,
+                PoiyomiSemanticDiagnosticCode.UnsupportedFeature,
+                keyword);
+        }
+
         // --- Fixture ------------------------------------------------------
 
         private Material Rim2Material(int preset, float applyAlpha)

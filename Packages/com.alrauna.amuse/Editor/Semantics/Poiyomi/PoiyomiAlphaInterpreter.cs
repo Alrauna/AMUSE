@@ -44,6 +44,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "_BSSEnabled",
         };
 
+        // Alpha writers that compile under their keyword alone and have no
+        // single exact write parameter, so an enabled keyword refuses
+        // whatever the toggle float says (pinned 9.3 source: dissolve call
+        // near 29929 under DISTORT, alpha write near 23851; BeatSaber near
+        // 30416 under POIBS_ENABLE, after the force-opaque line).
+        private static readonly string[] AlphaKeywordGates =
+        {
+            "DISTORT",
+            "POIBS_ENABLE",
+        };
+
         private static readonly string[] AlphaFeatureGates =
         {
             "_AlphaMod",
@@ -243,7 +254,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         TextureEvidenceKinds.SourceIdentity |
                         TextureEvidenceKinds.SampledAlphaIsOne |
                         TextureEvidenceKinds.AlphaChannel),
-                });
+                },
+                captureKeywords: true);
         }
 
         internal static MaterialEvidenceRequest AlphaPredicateRequestFor(
@@ -332,7 +344,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             bool interpretSecondAlphaFamily,
             List<PoiyomiSemanticDiagnostic> diagnostics)
         {
-            var coverageGate = FirstFailedZeroGate(evidence, AlphaCoverageGates);
+            var coverageGate = FirstFailedZeroGate(evidence, AlphaCoverageGates)
+                ?? FirstEnabledKeyword(evidence, AlphaKeywordGates);
             if (coverageGate != null)
             {
                 return PoiyomiMaterialSemantics.RecordUnknown<ScalarSemanticValue>(
@@ -432,6 +445,29 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             return SemanticOutput<ScalarSemanticValue>.Complete(
                 ScalarSemanticValue.Constant(1f));
+        }
+
+        /// <summary>
+        /// Returns the first named keyword the captured keyword set enables,
+        /// or null. Every alpha request captures keywords.
+        /// </summary>
+        private static string FirstEnabledKeyword(
+            CapturedMaterialEvidence evidence,
+            string[] keywords)
+        {
+            foreach (var keyword in keywords)
+            {
+                foreach (var enabled in evidence.Keywords)
+                {
+                    if (string.Equals(
+                            enabled, keyword, StringComparison.Ordinal))
+                    {
+                        return keyword;
+                    }
+                }
+            }
+
+            return null;
         }
 
         private static SemanticOutput<ScalarSemanticValue>
