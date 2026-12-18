@@ -19,6 +19,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             "AMUSE_PRODUCTION_ORDER_DISPATCH";
         internal const string RealLacPass = "AMUSE_REAL_LAC_PASS";
 
+        /// <summary>
+        /// Gates the merge measurement. It writes fixture assets and
+        /// AssetBundles into the project, so it needs a disposable
+        /// project.
+        /// </summary>
+        internal const string MergeMeasurement = "AMUSE_MERGE_MEASUREMENT";
+
         internal static void Require(string variable, string disclosure)
         {
             if (Environment.GetEnvironmentVariable(variable) == "1")

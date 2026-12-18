@@ -84,6 +84,13 @@ namespace Alrauna.Amuse.Editor.Build
                    " route: " + string.Join(", ", keywords) + ".";
         }
 
+        internal static string KeywordSetUnset(string firstKeyword)
+        {
+            return "The material turns on no keyword of the set of '" +
+                   firstKeyword + "'. Unity then draws '" +
+                   firstKeyword + "'.";
+        }
+
         internal static string UnlistedTextures(
             IList<(string Property, Texture Texture)> textures)
         {

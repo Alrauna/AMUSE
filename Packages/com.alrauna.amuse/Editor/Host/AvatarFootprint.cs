@@ -6,20 +6,22 @@ using UnityEngine;
 namespace Alrauna.Amuse.Editor.Host
 {
     /// <summary>
-    /// The material slot count and the 2D texture bytes of the mesh
-    /// renderers under one avatar root. The build captures it once
-    /// before AMUSE changes the avatar and once after the last AMUSE
-    /// pass, so the report can state what AMUSE added or removed. Only
-    /// mesh and skinned mesh renderers count, because AMUSE changes no
-    /// other renderer type. A texture that only an animation assigns
-    /// does not count.
+    /// The material slot count and the texture bytes of the mesh
+    /// renderers under one avatar root. The texture bytes cover 2D
+    /// textures and texture arrays, because a merge can replace 2D
+    /// sources with an array. The build captures it once before AMUSE
+    /// changes the avatar and once after the last AMUSE pass, so the
+    /// report can state what AMUSE added or removed. Only mesh and
+    /// skinned mesh renderers count, because AMUSE changes no other
+    /// renderer type. A texture that only an animation assigns does
+    /// not count.
     /// </summary>
     internal sealed class AvatarFootprint
     {
-        private AvatarFootprint(int materialSlotCount, long texture2DBytes)
+        private AvatarFootprint(int materialSlotCount, long textureBytes)
         {
             MaterialSlotCount = materialSlotCount;
-            Texture2DBytes = texture2DBytes;
+            TextureBytes = textureBytes;
         }
 
         /// <summary>
@@ -29,10 +31,11 @@ namespace Alrauna.Amuse.Editor.Host
         internal int MaterialSlotCount { get; }
 
         /// <summary>
-        /// The bytes of each distinct 2D texture that an assigned
-        /// material holds, with its full mip chain, each texture once.
+        /// The bytes of each distinct 2D texture and texture array that
+        /// an assigned material holds, with its full mip chain and every
+        /// layer, each texture once.
         /// </summary>
-        internal long Texture2DBytes { get; }
+        internal long TextureBytes { get; }
 
         internal static AvatarFootprint Capture(GameObject avatarRoot)
         {
@@ -65,23 +68,35 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             long bytes = 0;
-            var textures = new HashSet<Texture2D>(
-                ReferenceEqualityComparer<Texture2D>.Instance);
+            var textures = new HashSet<Texture>(
+                ReferenceEqualityComparer<Texture>.Instance);
             var propertyIds = new List<int>();
             foreach (var material in materials)
             {
                 material.GetTexturePropertyNameIDs(propertyIds);
                 foreach (var propertyId in propertyIds)
                 {
-                    if (material.GetTexture(propertyId) is Texture2D texture &&
-                        texture != null &&
-                        textures.Add(texture))
+                    var texture = material.GetTexture(propertyId);
+                    if (texture == null || !textures.Add(texture))
+                    {
+                        continue;
+                    }
+
+                    if (texture is Texture2D plain)
                     {
                         bytes = checked(bytes + AtlasBudget.TextureBytes(
-                            texture.width,
-                            texture.height,
-                            texture.graphicsFormat,
-                            texture.mipmapCount));
+                            plain.width,
+                            plain.height,
+                            plain.graphicsFormat,
+                            plain.mipmapCount));
+                    }
+                    else if (texture is Texture2DArray array)
+                    {
+                        bytes = checked(bytes + array.depth * AtlasBudget.TextureBytes(
+                            array.width,
+                            array.height,
+                            array.graphicsFormat,
+                            array.mipmapCount));
                     }
                 }
             }

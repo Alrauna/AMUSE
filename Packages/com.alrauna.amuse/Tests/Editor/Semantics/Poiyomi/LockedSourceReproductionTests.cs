@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEngine;
@@ -44,6 +45,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
         private const string IfndefRemovedDetail =
             "A removed inverse keyword block needs its keyword present on the material.";
+
+        private const string KeywordSetEmptyDetail =
+            "A removed keyword block belongs to a keyword set that the material leaves empty.";
 
         private const string ConditionDetail =
             "A removed condition block does not hold on the material.";
@@ -1604,6 +1608,75 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             Assert.That(detail, Is.EqualTo(IfndefRemovedDetail),
                 "The missing keyword refuses the removal.");
+        }
+
+        private static IEnumerable<IReadOnlyList<string>> PlaceholderFreeSets()
+        {
+            return AtlasRouteTable.PoiyomiReviewedMainColor
+                .PlaceholderFreeKeywordSets;
+        }
+
+        // --- Falsifier unset-keyword-set 1: a lock taken with an empty set ---
+        // The recorded keywords hold no keyword of a set that the row
+        // declares without a '_' placeholder, so the lock removed the
+        // blocks of every keyword of the set and compiled the
+        // no-keyword branch. The unlocked clone draws the first
+        // keyword of the set instead (INV1, 2026-12-18). A real Thry
+        // 2.74.4 lock of a Poiyomi 10.0.29 material showed it on
+        // 2026-12-18: an out-of-range rim style value made Thry clear
+        // the whole rim set before the lock, the reproduction
+        // accepted the pair, and the two renders differed by up to
+        // 23 of 255 on about a third of the pixels. The 9.3 lock path
+        // uses the same check. A check that reads "keyword off" as
+        // "block off" accepts the removal.
+        [Test]
+        public void RemovedBlockOfAnEmptyPlaceholderFreeSetRefuses(
+            [ValueSource(nameof(PlaceholderFreeSets))] IReadOnlyList<string> set,
+            [Values(true, false)] bool firstKeywordBlock)
+        {
+            var properties = Array.Empty<LockedSourceProperty>();
+            var source = Source(
+                States(),
+                blocks: Blocks(Block(
+                    LockedBlockKind.Ifdef,
+                    LockedBlockOutcome.Removed,
+                    firstKeywordBlock ? set[0] : set[set.Count - 1],
+                    52)));
+            var reproduced = new FakeValues().WithKeywords("_OTHER_ON");
+
+            var detail = LockedSourceReproduction.CheckConsistency(
+                source,
+                properties,
+                reproduced);
+
+            Assert.That(detail, Is.EqualTo(KeywordSetEmptyDetail),
+                "The clone draws the first keyword of the empty set.");
+        }
+
+        // The no-op guard of the falsifier above. Another keyword of
+        // the set is on, so the clone draws that keyword and the
+        // removed block of the first keyword stays consistent.
+        [Test]
+        public void RemovedFirstKeywordBlockWithAnotherKeywordOfTheSetStaysConsistent(
+            [ValueSource(nameof(PlaceholderFreeSets))] IReadOnlyList<string> set)
+        {
+            var properties = Array.Empty<LockedSourceProperty>();
+            var source = Source(
+                States(),
+                blocks: Blocks(Block(
+                    LockedBlockKind.Ifdef,
+                    LockedBlockOutcome.Removed,
+                    set[0],
+                    52)));
+            var reproduced = new FakeValues().WithKeywords(set[1]);
+
+            var detail = LockedSourceReproduction.CheckConsistency(
+                source,
+                properties,
+                reproduced);
+
+            Assert.That(detail, Is.Null,
+                detail ?? "The set holds a keyword, so the removal holds.");
         }
 
         /// <summary>An unobservable block gets no check (A6.4).</summary>

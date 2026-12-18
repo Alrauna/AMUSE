@@ -258,14 +258,15 @@ namespace Alrauna.Amuse.Editor.Build
 
             // Shared feature gates: the bindings invariant, the
             // structural graph gate, and the consent layer below
-            // serve both features, so they run when at least one
-            // switch is on. Both switches off mirrors the Disable
-            // AMUSE contract: nothing analyzed, nothing mutated,
-            // nothing reported, and the consent layer below never
-            // asks. The component stays present for later sibling
-            // features.
+            // serve every feature, so they run when at least one
+            // switch is on. All three switches off mirrors the
+            // Disable AMUSE contract: nothing analyzed, nothing
+            // mutated, nothing reported, and the consent layer below
+            // never asks. The component stays present for later
+            // sibling features.
             if (!activated.AlphaSeparatorEnabled
-                && !activated.AtlasingEnabled)
+                && !activated.AtlasingEnabled
+                && !activated.MaterialMergingEnabled)
             {
                 return;
             }

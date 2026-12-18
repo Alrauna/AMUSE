@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -83,6 +85,131 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     " reviewed flag exactly when the review of" +
                     " 2026-11-23 read its source");
             }
+        }
+
+        private static readonly Regex PragmaLine = new Regex(
+            @"^[ \t]*#pragma[ \t]+(\w+)([^\n]*)$",
+            RegexOptions.Multiline);
+
+        private static readonly Regex ShaderFeatureDirective = new Regex(
+            @"^shader_feature(_local)?(_vertex|_fragment)?$");
+
+        private static readonly Regex MultiCompileDirective = new Regex(
+            @"^multi_compile(_local)?(_vertex|_fragment)?$");
+
+        /// <summary>
+        /// Every keyword set of the source that a material controls,
+        /// that holds two or more keywords, and that declares no
+        /// <c>_</c> placeholder, in order of first declaration. A
+        /// <c>multi_compile</c> set counts only when a family of the
+        /// live value model keys on one of its keywords. The Unity
+        /// shortcut directives, such as the light and fog sets, carry
+        /// no keyword list and never count. A single keyword
+        /// <c>shader_feature</c> has an implicit off state.
+        /// </summary>
+        private static List<string[]> PlaceholderFreeSetsOf(string source)
+        {
+            var familySwitches = new HashSet<string>(
+                PoiyomiLiveValues.Model.Families
+                    .SelectMany(family => family.Switches),
+                StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var sets = new List<string[]>();
+            foreach (Match match in PragmaLine.Matches(source))
+            {
+                var directive = match.Groups[1].Value;
+                var arguments = match.Groups[2].Value;
+                var comment = arguments.IndexOf("//", StringComparison.Ordinal);
+                if (comment >= 0)
+                {
+                    arguments = arguments.Substring(0, comment);
+                }
+
+                var keywords = arguments.Split(
+                    new[] { ' ', '\t', '\r' },
+                    StringSplitOptions.RemoveEmptyEntries);
+                var shaderFeature = directive.StartsWith(
+                    "shader_feature", StringComparison.Ordinal);
+                var multiCompile = directive.StartsWith(
+                    "multi_compile", StringComparison.Ordinal);
+                if (!shaderFeature && !multiCompile)
+                {
+                    continue;
+                }
+
+                if (shaderFeature)
+                {
+                    Assert.That(
+                        ShaderFeatureDirective.IsMatch(directive), Is.True,
+                        "the derivation must know the directive '" +
+                        directive + "'");
+                }
+                else if (!MultiCompileDirective.IsMatch(directive))
+                {
+                    Assert.That(
+                        keywords, Is.Empty,
+                        "the Unity shortcut '" + directive +
+                        "' must carry no keyword list");
+                    continue;
+                }
+
+                if (keywords.Length < 2 ||
+                    keywords.Any(keyword => keyword.Trim('_').Length == 0))
+                {
+                    continue;
+                }
+
+                if (multiCompile && !keywords.Any(familySwitches.Contains))
+                {
+                    continue;
+                }
+
+                if (seen.Add(string.Join(" ", keywords)))
+                {
+                    sets.Add(keywords);
+                }
+            }
+
+            return sets;
+        }
+
+        /// <summary>
+        /// The placeholder free keyword sets of the reviewed table
+        /// equal the sets that each bundled row declares, read from
+        /// the installed file after its attested digest matches.
+        /// </summary>
+        [Test]
+        public void PlaceholderFreeKeywordSetsMatchTheInstalledSource(
+            [Values(false, true)] bool twoPass)
+        {
+            var row = PoiyomiSourceAttestation.AdmittedSources().Single(
+                candidate => candidate.AtlasRouteReviewed &&
+                             candidate.IsTwoPass == twoPass);
+            var path = AssetDatabase.GUIDToAssetPath(row.AssetGuid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the row must resolve by its GUID");
+            var text = File.ReadAllText(path);
+            Assert.That(
+                NormalizedSourceHash.Compute(text),
+                Is.EqualTo(row.NormalizedSourceHash),
+                "fixture precondition: the installed file must hold the" +
+                " bytes that the row attests");
+
+            var derived = PlaceholderFreeSetsOf(
+                NormalizedSourceHash.NormalizeText(text));
+
+            Assert.That(
+                AtlasRouteTable.PoiyomiReviewedMainColor
+                    .PlaceholderFreeKeywordSets
+                    .Select(set => string.Join(" ", set)),
+                Is.EqualTo(derived.Select(set => string.Join(" ", set))),
+                "the table must list every placeholder free set of the" +
+                " row in declaration order");
+            Assert.That(
+                AtlasRouteTable.PoiyomiMainColor.PlaceholderFreeKeywordSets,
+                Is.Empty,
+                "the plain route has no reviewed set list");
         }
 
         // --- Falsifier 1: ReleaseRowKeepsThePlainRoute ---------------

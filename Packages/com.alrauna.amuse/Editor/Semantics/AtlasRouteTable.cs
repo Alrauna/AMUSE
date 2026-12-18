@@ -78,6 +78,54 @@ namespace Alrauna.Amuse.Editor.Semantics
             "_VertexGlitchMap",
         };
 
+        // The keyword sets of the two bundled 9.3 rows that a
+        // material controls, that hold two or more keywords, and that
+        // declare no '_' placeholder. Each set keeps its declaration
+        // order. Unity 6000.0.67f1 draws the first keyword of such a
+        // set when a material turns on none of its keywords (INV1,
+        // 2026-12-18). The route reads that state as every keyword
+        // off, so the capture refuses it. Both rows declare the same
+        // sets, and a test re-derives them from the installed source.
+        private static readonly string[][]
+            PoiyomiReviewedPlaceholderFreeKeywordSets =
+            {
+                new[]
+                {
+                    "_STOCHASTICMODE_DELIOT_HEITZ",
+                    "_STOCHASTICMODE_HEXTILE",
+                    "_STOCHASTICMODE_NONE",
+                },
+                new[]
+                {
+                    "_RIMSTYLE_POIYOMI",
+                    "_RIMSTYLE_UTS2",
+                    "_RIMSTYLE_LILTOON",
+                },
+                new[]
+                {
+                    "_RIM2STYLE_POIYOMI",
+                    "_RIM2STYLE_UTS2",
+                    "_RIM2STYLE_LILTOON",
+                },
+                new[]
+                {
+                    "_LIGHTINGMODE_TEXTURERAMP",
+                    "_LIGHTINGMODE_MULTILAYER_MATH",
+                    "_LIGHTINGMODE_SHADEMAP",
+                    "_LIGHTINGMODE_REALISTIC",
+                    "_LIGHTINGMODE_WRAPPED",
+                    "_LIGHTINGMODE_SKIN",
+                    "_LIGHTINGMODE_FLAT",
+                    "_LIGHTINGMODE_CLOTH",
+                    "_LIGHTINGMODE_SDF",
+                },
+                new[]
+                {
+                    "_STYLIZEDREFLECTIONMODE_UNITYCHAN",
+                    "_STYLIZEDREFLECTIONMODE_LILTOON",
+                },
+            };
+
         // The reviewed companion routes, built once. The field sits
         // above the tables, because the reviewed table initializer
         // reads it. Its build touches only the group classes, so the
@@ -167,7 +215,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                 null,
                 PoiyomiReviewedRoutes,
                 null,
-                PoiyomiLiveValues.Model);
+                PoiyomiLiveValues.Model,
+                PoiyomiReviewedPlaceholderFreeKeywordSets);
 
         /// <summary>
         /// The neutrals of the reviewed Poiyomi route: the old
@@ -411,6 +460,16 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// </summary>
         internal IReadOnlyList<AtlasCompanionRoute> CompanionRoutes { get; }
 
+        /// <summary>
+        /// The keyword sets of the row that declare no <c>_</c>
+        /// placeholder, each in declaration order. A use whose
+        /// material turns on no keyword of one set refuses, because
+        /// Unity then draws the first keyword of the set. The list is
+        /// empty on every table that no source review covers.
+        /// </summary>
+        internal IReadOnlyList<IReadOnlyList<string>>
+            PlaceholderFreeKeywordSets { get; }
+
         private readonly Func<Material, string> unheldRequiredValue;
 
         private readonly Func<string, bool> hasOutlinePass;
@@ -425,7 +484,8 @@ namespace Alrauna.Amuse.Editor.Semantics
             string[] memberCopyProperties = null,
             AtlasCompanionRoute[] companionRoutes = null,
             Func<string, bool> hasOutlinePass = null,
-            AtlasLiveValueModel liveValues = null)
+            AtlasLiveValueModel liveValues = null,
+            string[][] placeholderFreeKeywordSets = null)
         {
             MemberProperty = memberProperty;
             NeutralProperties = Array.AsReadOnly(neutralProperties);
@@ -439,6 +499,15 @@ namespace Alrauna.Amuse.Editor.Semantics
                 companionRoutes ?? Array.Empty<AtlasCompanionRoute>());
             this.hasOutlinePass = hasOutlinePass ?? (_ => false);
             LiveValues = liveValues;
+            var keywordSets = placeholderFreeKeywordSets ??
+                              Array.Empty<string[]>();
+            var readOnlySets = new IReadOnlyList<string>[keywordSets.Length];
+            for (var index = 0; index < keywordSets.Length; index++)
+            {
+                readOnlySets[index] = Array.AsReadOnly(keywordSets[index]);
+            }
+
+            PlaceholderFreeKeywordSets = Array.AsReadOnly(readOnlySets);
         }
 
         /// <summary>

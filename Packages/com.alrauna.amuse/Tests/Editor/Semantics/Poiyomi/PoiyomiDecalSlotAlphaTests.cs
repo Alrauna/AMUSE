@@ -99,17 +99,21 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
         [Test]
         public void
-            DisabledDecalSlot_WithAnOverrideAlphaMode_DoesNotRefuse()
+            DisabledDecalSlot_WithAnOverrideAlphaMode_Refuses()
         {
-            // --- Falsifier 4: a plausible wrong implementation requires
-            // the inert proof even for a slot whose enable float is zero,
-            // refusing materials the committed gate already admitted.
+            // --- Falsifier 4: a plausible wrong implementation skips the
+            // override check when the slot's enable float is zero. The
+            // decal keyword alone compiles the writer, and a material can
+            // carry the keyword with the enable float at zero.
             var material = NonForcedMaterial();
             material.SetFloat("_DecalEnabled", 0f);
             material.SetFloat("_DecalOverrideAlpha", 3f);
 
-            AssertOutputComplete(
-                Interpret(material), PoiyomiSemanticOutput.Alpha);
+            AssertUnsupportedOutput(
+                Interpret(material),
+                PoiyomiSemanticOutput.Alpha,
+                PoiyomiSemanticDiagnosticCode.UnsupportedFeature,
+                "_DecalOverrideAlpha");
         }
 
         [Test]

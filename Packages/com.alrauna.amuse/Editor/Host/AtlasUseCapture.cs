@@ -100,20 +100,6 @@ namespace Alrauna.Amuse.Editor.Host
     /// </summary>
     internal static class AtlasUseCapture
     {
-        private const string MaterialPrefix = "material.";
-        private const string MeshPropertyName = "m_Mesh";
-        private const string SlotCountPropertyName =
-            "m_Materials.Array.size";
-        private const string MaterialNamePath = "m_Name";
-        private const string CustomRenderQueuePath =
-            "m_CustomRenderQueue";
-        private const string InvalidKeywordsPath = "m_InvalidKeywords";
-        private const string SavedPropertiesPath = "m_SavedProperties";
-        private const string TexEnvsSectionName = "m_TexEnvs";
-        private const string IntsSectionName = "m_Ints";
-        private const string FloatsSectionName = "m_Floats";
-        private const string ColorsSectionName = "m_Colors";
-
         /// <summary>
         /// The page formats of Milestone 2. Each is admitted in its
         /// sRGB and its linear form, because the page copies the exact
@@ -152,7 +138,9 @@ namespace Alrauna.Amuse.Editor.Host
                 graph.Refusal == AvatarAnimationRefusal.None;
 
             var observations =
-                graphReady ? ObserveGraph(graph, bindings) : null;
+                graphReady
+                    ? RendererAnimationFacts.ObserveGraph(graph, bindings)
+                    : null;
             var declaredKeywords = new Dictionary<Shader, HashSet<string>>();
 
             var outcomes = new List<AtlasUseOutcome>();
@@ -166,7 +154,7 @@ namespace Alrauna.Amuse.Editor.Host
                 var renderer = renderers[rendererIndex];
                 var slots = renderer.sharedMaterials;
                 var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
-                var animation = AnimationFactsOf(
+                var animation = RendererAnimationFacts.Of(
                     avatarRoot, renderer, observations);
                 for (var slotIndex = 0;
                     slotIndex < slots.Length;
@@ -320,6 +308,14 @@ namespace Alrauna.Amuse.Editor.Host
                 refusal = AtlasUseRefusal.KeywordNotAllowed;
                 detail = AtlasRefusalDetail.KeywordNotAllowed(
                     disallowedKeywords);
+                return;
+            }
+
+            var unsetSet = FirstUnsetKeywordSet(material, table);
+            if (unsetSet != null)
+            {
+                refusal = AtlasUseRefusal.KeywordSetUnset;
+                detail = AtlasRefusalDetail.KeywordSetUnset(unsetSet);
                 return;
             }
 
@@ -887,149 +883,6 @@ namespace Alrauna.Amuse.Editor.Host
         // --- animation facts ----------------------------------------------
 
         /// <summary>
-        /// The animation facts of one renderer path, read from one
-        /// observation pass over every clip of the committed graph.
-        /// </summary>
-        private sealed class RendererAnimationFacts
-        {
-            internal bool ShapeAnimated => ShapeProperty != null;
-
-            /// <summary>
-            /// The first renderer shape property an animation drives,
-            /// or null when no animation drives one.
-            /// </summary>
-            internal string ShapeProperty { get; private set; }
-
-            internal void MarkShapeAnimated(string property)
-            {
-                if (ShapeProperty == null)
-                {
-                    ShapeProperty = property;
-                }
-            }
-
-            internal HashSet<int> SwappedSlots { get; } =
-                new HashSet<int>();
-
-            /// <summary>
-            /// The stripped property names of animated material float
-            /// bindings, distinct, in observation order.
-            /// </summary>
-            internal List<string> AnimatedFloatProperties { get; } =
-                new List<string>();
-
-            /// <summary>
-            /// The names the record carries. They are the stripped
-            /// property names of the animated material float bindings,
-            /// so two uses whose animations have different shapes never
-            /// share a group key.
-            /// </summary>
-            internal List<string> AnimatedMaterialPropertyNames =>
-                AnimatedFloatProperties;
-
-            internal void AddAnimatedFloat(string stripped)
-            {
-                if (!AnimatedFloatProperties.Contains(stripped))
-                {
-                    AnimatedFloatProperties.Add(stripped);
-                }
-            }
-        }
-
-        private static List<LiveClipObservation> ObserveGraph(
-            CommittedControllerGraphResult graph,
-            IPlatformAnimatorBindings bindings)
-        {
-            var observations = new List<LiveClipObservation>();
-            foreach (var layer in graph.Layers)
-            {
-                var isFromAdditiveLayer = layer.BlendingMode ==
-                    AnimatorLayerBlendingMode.Additive;
-                foreach (var clip in layer.Clips)
-                {
-                    observations.Add(LiveAnimationObservation.ObserveClip(
-                        clip,
-                        bindings.IsSpecialMotion(clip),
-                        isFromAdditiveLayer));
-                }
-            }
-
-            return observations;
-        }
-
-        private static RendererAnimationFacts AnimationFactsOf(
-            GameObject avatarRoot,
-            Renderer renderer,
-            List<LiveClipObservation> observations)
-        {
-            var facts = new RendererAnimationFacts();
-            if (observations == null)
-            {
-                return facts;
-            }
-
-            var path = AnimationUtility.CalculateTransformPath(
-                renderer.transform, avatarRoot.transform);
-            foreach (var observation in observations)
-            {
-                foreach (var floated in observation.Floats)
-                {
-                    if (!string.Equals(
-                            floated.Path, path, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    if (string.Equals(
-                            floated.PropertyName,
-                            MeshPropertyName,
-                            StringComparison.Ordinal) ||
-                        string.Equals(
-                            floated.PropertyName,
-                            SlotCountPropertyName,
-                            StringComparison.Ordinal))
-                    {
-                        facts.MarkShapeAnimated(floated.PropertyName);
-                        continue;
-                    }
-
-                    if (TryStripMaterialProperty(
-                            floated.PropertyName, out var stripped))
-                    {
-                        facts.AddAnimatedFloat(stripped);
-                    }
-                }
-
-                foreach (var referenced in observation.Objects)
-                {
-                    if (!string.Equals(
-                            referenced.Path, path, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    if (string.Equals(
-                            referenced.PropertyName,
-                            MeshPropertyName,
-                            StringComparison.Ordinal))
-                    {
-                        facts.MarkShapeAnimated(referenced.PropertyName);
-                        continue;
-                    }
-
-                    if (LiveAnimationObservation
-                        .TryParseMaterialSlotBinding(
-                            referenced.PropertyName, out var swapped))
-                    {
-                        facts.SwappedSlots.Add(swapped);
-                    }
-                }
-            }
-
-            return facts;
-        }
-
-        /// <summary>
         /// The first animated property that names the member or a
         /// condition property, or null when no animation drives one.
         /// </summary>
@@ -1057,40 +910,6 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return null;
-        }
-
-        /// <summary>
-        /// Strips the <c>material.</c> prefix and one component suffix
-        /// such as <c>.x</c> or <c>.r</c> from an animated property
-        /// name. Anything else stays whole.
-        /// </summary>
-        private static bool TryStripMaterialProperty(
-            string propertyName,
-            out string stripped)
-        {
-            stripped = null;
-            if (propertyName == null ||
-                !propertyName.StartsWith(
-                    MaterialPrefix, StringComparison.Ordinal))
-            {
-                return false;
-            }
-
-            stripped = propertyName.Substring(MaterialPrefix.Length);
-            var lastDot = stripped.LastIndexOf('.');
-            if (lastDot > 0 && lastDot == stripped.Length - 2)
-            {
-                var component = stripped[lastDot + 1];
-                if (component == 'x' || component == 'y' ||
-                    component == 'z' || component == 'w' ||
-                    component == 'r' || component == 'g' ||
-                    component == 'b' || component == 'a')
-                {
-                    stripped = stripped.Substring(0, lastDot);
-                }
-            }
-
-            return true;
         }
 
         // --- material facts ------------------------------------------------
@@ -1129,9 +948,12 @@ namespace Alrauna.Amuse.Editor.Host
         /// Poiyomi 10.0 row before its review, or a lilToon Multi
         /// container in 0.2.0) refuses with its own name. Every other
         /// shader refuses as unattested. Version consent never extends a
-        /// row here.
+        /// row here. An attested row is an asset, so an in-memory shader
+        /// that borrows a row name refuses as unattested before any
+        /// source gather. The gather would look up the package of an
+        /// empty asset path, which throws.
         /// </summary>
-        private static AtlasUseRefusal AttestRow(
+        internal static AtlasUseRefusal AttestRow(
             Material material,
             out string shaderRowName,
             out AtlasRouteTable table)
@@ -1153,7 +975,8 @@ namespace Alrauna.Amuse.Editor.Host
             shaderRowName = null;
 
             var shader = material.shader;
-            if (shader == null)
+            if (shader == null ||
+                string.IsNullOrEmpty(AssetDatabase.GetAssetPath(shader)))
             {
                 return AtlasUseRefusal.UnattestedShader;
             }
@@ -1358,6 +1181,38 @@ namespace Alrauna.Amuse.Editor.Host
             return disallowed;
         }
 
+        /// <summary>
+        /// The first keyword of the first placeholder free set of the
+        /// row that the material leaves empty, or null when every set
+        /// holds a keyword. Unity draws the first keyword of an empty
+        /// set, while every route gate and dead family reads the set
+        /// as off. So the use refuses whatever its fallback tag says.
+        /// </summary>
+        private static string FirstUnsetKeywordSet(
+            Material material,
+            AtlasRouteTable table)
+        {
+            foreach (var set in table.PlaceholderFreeKeywordSets)
+            {
+                var anyEnabled = false;
+                foreach (var keyword in set)
+                {
+                    if (material.IsKeywordEnabled(keyword))
+                    {
+                        anyEnabled = true;
+                        break;
+                    }
+                }
+
+                if (!anyEnabled)
+                {
+                    return set[0];
+                }
+            }
+
+            return null;
+        }
+
         private static HashSet<string> DeclaredKeywordsOf(
             Shader shader,
             Dictionary<Shader, HashSet<string>> memo)
@@ -1505,7 +1360,7 @@ namespace Alrauna.Amuse.Editor.Host
                         // its Standard name even behind an off switch,
                         // so the texture stays keyed and still splits
                         // groups.
-                        if (!FallbackPropertyNames.Contains(name))
+                        if (!MaterialKeyWalker.FallbackPropertyNames.Contains(name))
                         {
                             resolution.KeySkipped.Add(name);
                         }
@@ -1628,7 +1483,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// material binding with the shared prefix rule, and the two
         /// renderer property blocks with the shared block lookup.
         /// </summary>
-        private static Func<string, bool> SwitchIsDynamicOf(
+        internal static Func<string, bool> SwitchIsDynamicOf(
             Renderer renderer,
             int slotIndex,
             RendererAnimationFacts animation)
@@ -1669,7 +1524,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// the toon standard shader. VRChat swaps the shader then, so
         /// the fallback shader reads values that the row never reads.
         /// </summary>
-        private static bool IsToonStandardFallback(Material material)
+        internal static bool IsToonStandardFallback(Material material)
         {
             return material
                 .GetTag("VRCFallback", false, string.Empty)
@@ -1726,500 +1581,5 @@ namespace Alrauna.Amuse.Editor.Host
         /// </summary>
         private static readonly ISet<string> NoDeadProperties =
             new HashSet<string>();
-
-        /// <summary>
-        /// The fallback names as a set, because the walk queries one
-        /// saved name at a time.
-        /// </summary>
-        private static readonly HashSet<string> FallbackPropertyNames =
-            new HashSet<string>(Semantics.VRChatFallbackProperties.Names);
-
-        private sealed class MaterialKeyWalker
-        {
-            private readonly ISet<string> skippedTextureProperties;
-            private readonly ISet<string> deadProperties;
-            private readonly AtlasLiveValueModel liveValues;
-            private readonly bool skipStaleSavedNames;
-            private readonly bool keepInvalidKeywords;
-            private readonly HashSet<string> shaderPropertyNames =
-                new HashSet<string>();
-            private readonly StringBuilder builder =
-                new StringBuilder(4096);
-
-            internal MaterialKeyWalker(
-                ISet<string> skippedTextureProperties,
-                ISet<string> deadProperties,
-                AtlasLiveValueModel liveValues,
-                bool skipStaleSavedNames,
-                bool keepInvalidKeywords)
-            {
-                this.skippedTextureProperties = skippedTextureProperties;
-                this.deadProperties = deadProperties;
-                this.liveValues = liveValues;
-                this.skipStaleSavedNames = skipStaleSavedNames;
-                this.keepInvalidKeywords = keepInvalidKeywords;
-            }
-
-            internal string Walk(Material material)
-            {
-                // The names feed the stale rule only, so a walk
-                // without that rule skips the shader query.
-                if (skipStaleSavedNames)
-                {
-                    CollectShaderPropertyNames(material);
-                }
-
-                using var serialized = new SerializedObject(material);
-                var property = serialized.GetIterator();
-                var enterChildren = true;
-                while (property.Next(enterChildren))
-                {
-                    enterChildren = Visit(property);
-                }
-
-                AppendEffectiveQueue(material);
-                AppendSavedProperties(serialized);
-                return builder.ToString();
-            }
-
-            /// <summary>
-            /// The property names of the row shader. A saved name
-            /// that the row declares is live, whatever any model
-            /// says about other rows.
-            /// </summary>
-            private void CollectShaderPropertyNames(Material material)
-            {
-                var shader = material.shader;
-                if (shader == null)
-                {
-                    return;
-                }
-
-                var count = shader.GetPropertyCount();
-                for (var index = 0; index < count; index++)
-                {
-                    shaderPropertyNames.Add(shader.GetPropertyName(index));
-                }
-            }
-
-            /// <summary>
-            /// Whether one path names a subtree that the generic walk
-            /// must skip. The name is identity. The custom queue
-            /// enters as the effective queue. An undeclared keyword
-            /// cannot change rendering, unless a toon standard
-            /// fallback tag makes VRChat copy it to the fallback
-            /// shader. The saved properties enter by name after the
-            /// walk.
-            /// </summary>
-            private bool IsSkippedSubtree(string path)
-            {
-                return string.Equals(
-                           path, MaterialNamePath,
-                           StringComparison.Ordinal) ||
-                       string.Equals(
-                           path, CustomRenderQueuePath,
-                           StringComparison.Ordinal) ||
-                       (!keepInvalidKeywords &&
-                           string.Equals(
-                               path, InvalidKeywordsPath,
-                               StringComparison.Ordinal)) ||
-                       string.Equals(
-                           path, SavedPropertiesPath,
-                           StringComparison.Ordinal);
-            }
-
-            private bool Visit(SerializedProperty property)
-            {
-                if (IsSkippedSubtree(property.propertyPath))
-                {
-                    return false;
-                }
-
-                switch (property.propertyType)
-                {
-                    case SerializedPropertyType.Generic:
-                        builder.Append(property.propertyPath).Append("={");
-                        return true;
-                    case SerializedPropertyType.ObjectReference:
-                        builder.Append(property.propertyPath).Append('=');
-                        var reference = property.objectReferenceValue;
-                        builder.Append(
-                            reference == null
-                                ? "null"
-                                : "o" + reference.GetInstanceID());
-                        builder.Append(';');
-                        return false;
-                    case SerializedPropertyType.String:
-                        builder.Append(property.propertyPath)
-                            .Append("=s")
-                            .Append(property.stringValue ?? string.Empty)
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Integer:
-                    case SerializedPropertyType.LayerMask:
-                    case SerializedPropertyType.Enum:
-                    case SerializedPropertyType.Character:
-                        AppendPath(property);
-                        builder.Append('i')
-                            .Append(property.intValue)
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Boolean:
-                        AppendPath(property);
-                        builder.Append('b')
-                            .Append(property.boolValue ? 1 : 0)
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Float:
-                        AppendPath(property);
-                        builder.Append("f")
-                            .Append(
-                                BitConverter.SingleToInt32Bits(
-                                    property.floatValue)
-                                    .ToString("X8"))
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Vector2:
-                        AppendPath(property);
-                        var vector2 = property.vector2Value;
-                        builder.Append("v2")
-                            .Append(Bits(vector2.x))
-                            .Append(',')
-                            .Append(Bits(vector2.y))
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Vector3:
-                        AppendPath(property);
-                        var vector3 = property.vector3Value;
-                        builder.Append("v3")
-                            .Append(Bits(vector3.x))
-                            .Append(',')
-                            .Append(Bits(vector3.y))
-                            .Append(',')
-                            .Append(Bits(vector3.z))
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Vector4:
-                        AppendPath(property);
-                        var vector4 = property.vector4Value;
-                        builder.Append("v4")
-                            .Append(Bits(vector4.x))
-                            .Append(',')
-                            .Append(Bits(vector4.y))
-                            .Append(',')
-                            .Append(Bits(vector4.z))
-                            .Append(',')
-                            .Append(Bits(vector4.w))
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.Color:
-                        AppendPath(property);
-                        var color = property.colorValue;
-                        builder.Append("c")
-                            .Append(Bits(color.r))
-                            .Append(',')
-                            .Append(Bits(color.g))
-                            .Append(',')
-                            .Append(Bits(color.b))
-                            .Append(',')
-                            .Append(Bits(color.a))
-                            .Append(';');
-                        return false;
-                    case SerializedPropertyType.ArraySize:
-                        AppendPath(property);
-                        builder.Append('n')
-                            .Append(property.intValue)
-                            .Append(';');
-                        return false;
-                    default:
-                        throw new InvalidOperationException(
-                            "The material key walk met the unsupported " +
-                            "serialized property type " +
-                            property.propertyType + " at " +
-                            property.propertyPath + ".");
-                }
-            }
-
-            private void AppendEffectiveQueue(Material material)
-            {
-                // The shader reference is already in the key, so the
-                // effective queue alone separates two page materials.
-                // An explicit queue that equals the shader queue is
-                // the same render state as no explicit queue.
-                builder.Append("queue=i")
-                    .Append(material.renderQueue)
-                    .Append(';');
-            }
-
-            /// <summary>
-            /// Appends the saved properties by name in four fixed
-            /// sections. The saved array order follows the property
-            /// order of earlier shaders, so keying by name keeps one
-            /// key for one render state when a stale entry shifts
-            /// the arrays. A dead property adds no token. A section
-            /// that Unity does not write adds nothing. A direct
-            /// child with an unknown name refuses the walk, because
-            /// an unknown shape may hold a live value.
-            /// </summary>
-            private void AppendSavedProperties(
-                SerializedObject serialized)
-            {
-                var saved = serialized.FindProperty(SavedPropertiesPath);
-                if (saved == null)
-                {
-                    return;
-                }
-
-                SerializedProperty texEnvs = null;
-                SerializedProperty ints = null;
-                SerializedProperty floats = null;
-                SerializedProperty colors = null;
-                var child = saved.Copy();
-                var end = child.GetEndProperty();
-                var enterChildren = true;
-                while (child.Next(enterChildren) &&
-                       !SerializedProperty.EqualContents(child, end))
-                {
-                    enterChildren = false;
-                    if (string.Equals(
-                            child.name, TexEnvsSectionName,
-                            StringComparison.Ordinal))
-                    {
-                        texEnvs = child.Copy();
-                    }
-                    else if (string.Equals(
-                                 child.name, IntsSectionName,
-                                 StringComparison.Ordinal))
-                    {
-                        ints = child.Copy();
-                    }
-                    else if (string.Equals(
-                                 child.name, FloatsSectionName,
-                                 StringComparison.Ordinal))
-                    {
-                        floats = child.Copy();
-                    }
-                    else if (string.Equals(
-                                 child.name, ColorsSectionName,
-                                 StringComparison.Ordinal))
-                    {
-                        colors = child.Copy();
-                    }
-                    else
-                    {
-                        throw new InvalidOperationException(
-                            "The material key walk met the unknown " +
-                            "saved properties section '" + child.name +
-                            "' at " + child.propertyPath + ".");
-                    }
-                }
-
-                AppendNamedSection(texEnvs, "t:", TexEnvValueOf, true);
-                AppendNamedSection(ints, "i:", IntValueOf, false);
-                AppendNamedSection(floats, "f:", FloatValueOf, false);
-                AppendNamedSection(colors, "c:", ColorValueOf, false);
-            }
-
-            /// <summary>
-            /// Appends one saved section by name. The walk drops a
-            /// dead family value, a stale saved name, and a fallback
-            /// texture entry that holds no texture. A stale name is
-            /// one that the row does not declare, that no reviewed
-            /// uniform list declares, and that no VRChat fallback
-            /// shader reads. Such a value cannot reach a shader.
-            /// </summary>
-            private void AppendNamedSection(
-                SerializedProperty array,
-                string prefix,
-                Func<string, SerializedProperty, string> formatValue,
-                bool texEnvSection)
-            {
-                if (array == null)
-                {
-                    return;
-                }
-
-                var tokens = new List<(string Name, string Value)>();
-                for (var index = 0; index < array.arraySize; index++)
-                {
-                    var element = array.GetArrayElementAtIndex(index);
-                    var name = SavedNameOf(element);
-                    if (deadProperties.Contains(name))
-                    {
-                        continue;
-                    }
-
-                    if (skipStaleSavedNames && IsStaleSavedName(name))
-                    {
-                        continue;
-                    }
-
-                    if (texEnvSection && HoldsNoFallbackTexture(name, element))
-                    {
-                        continue;
-                    }
-
-                    tokens.Add((name, formatValue(name, element)));
-                }
-
-                tokens.Sort((left, right) =>
-                {
-                    var byName = string.Compare(
-                        left.Name, right.Name, StringComparison.Ordinal);
-                    return byName != 0
-                        ? byName
-                        : string.Compare(
-                            left.Value, right.Value,
-                            StringComparison.Ordinal);
-                });
-                foreach (var token in tokens)
-                {
-                    builder.Append(prefix)
-                        .Append(token.Name)
-                        .Append('=')
-                        .Append(token.Value)
-                        .Append(';');
-                }
-            }
-
-            private bool IsStaleSavedName(string name)
-            {
-                return !shaderPropertyNames.Contains(name) &&
-                       !liveValues.Declares(name) &&
-                       !FallbackPropertyNames.Contains(name);
-            }
-
-            /// <summary>
-            /// Whether the entry names a fallback texture property
-            /// and holds no texture. A missing entry and a null entry
-            /// are the same material state, so the pair adds no
-            /// token. The rule needs a model, because only a
-            /// reviewed row knows the fallback names.
-            /// </summary>
-            private bool HoldsNoFallbackTexture(
-                string name, SerializedProperty element)
-            {
-                if (liveValues == null ||
-                    !FallbackPropertyNames.Contains(name))
-                {
-                    return false;
-                }
-
-                var texture = element
-                    .FindPropertyRelative("second")
-                    .FindPropertyRelative("m_Texture")
-                    .objectReferenceValue;
-                return texture == null;
-            }
-
-            private string TexEnvValueOf(
-                string name, SerializedProperty element)
-            {
-                var second = element.FindPropertyRelative("second");
-                var texture = second
-                    .FindPropertyRelative("m_Texture")
-                    .objectReferenceValue;
-                var scale = second
-                    .FindPropertyRelative("m_Scale").vector2Value;
-                var offset = second
-                    .FindPropertyRelative("m_Offset").vector2Value;
-                return TextureIdentityOf(name, texture) +
-                       "," + Bits(scale.x) + "," + Bits(scale.y) +
-                       "," + Bits(offset.x) + "," + Bits(offset.y);
-            }
-
-            /// <summary>
-            /// The texture identity of one saved pair. A skipped
-            /// texture is <c>member</c>, assigned or not, because the
-            /// page serves every source of the group.
-            /// </summary>
-            private string TextureIdentityOf(
-                string name, UnityEngine.Object texture)
-            {
-                if (skippedTextureProperties.Contains(name))
-                {
-                    return "member";
-                }
-
-                return texture == null
-                    ? "null"
-                    : "o" + texture.GetInstanceID();
-            }
-
-            private static string IntValueOf(
-                string name, SerializedProperty element)
-            {
-                return element.FindPropertyRelative("second")
-                    .intValue.ToString();
-            }
-
-            private static string FloatValueOf(
-                string name, SerializedProperty element)
-            {
-                return Bits(element.FindPropertyRelative("second")
-                    .floatValue);
-            }
-
-            private static string ColorValueOf(
-                string name, SerializedProperty element)
-            {
-                var color = element.FindPropertyRelative("second")
-                    .colorValue;
-                return Bits(color.r) + "," + Bits(color.g) + "," +
-                       Bits(color.b) + "," + Bits(color.a);
-            }
-
-            /// <summary>
-            /// The saved property name of one array element. Unity
-            /// stores the pair name either as a plain string under
-            /// <c>first</c> or as <c>first.name</c> in the struct
-            /// shape. An element without a readable name refuses
-            /// the walk, because an unknown shape may hold a live
-            /// value.
-            /// </summary>
-            private static string SavedNameOf(
-                SerializedProperty element)
-            {
-                var first = element.FindPropertyRelative("first");
-                string name = null;
-                if (first != null &&
-                    first.propertyType ==
-                        SerializedPropertyType.String)
-                {
-                    name = first.stringValue;
-                }
-                else if (first != null)
-                {
-                    var inner = first.FindPropertyRelative("name");
-                    if (inner != null &&
-                        inner.propertyType ==
-                            SerializedPropertyType.String)
-                    {
-                        name = inner.stringValue;
-                    }
-                }
-
-                if (name == null)
-                {
-                    throw new InvalidOperationException(
-                        "The material key walk met a saved property " +
-                        "element without a readable name at " +
-                        element.propertyPath + ".");
-                }
-
-                return name;
-            }
-
-            private void AppendPath(SerializedProperty property)
-            {
-                builder.Append(property.propertyPath).Append('=');
-            }
-
-            private static string Bits(float value)
-            {
-                return BitConverter.SingleToInt32Bits(value)
-                    .ToString("X8");
-            }
-        }
     }
 }

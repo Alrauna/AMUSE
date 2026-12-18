@@ -37,7 +37,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var footprint = AvatarFootprint.Capture(root);
 
             Assert.That(footprint.MaterialSlotCount, Is.EqualTo(3));
-            Assert.That(footprint.Texture2DBytes, Is.EqualTo(84));
+            Assert.That(footprint.TextureBytes, Is.EqualTo(84));
         }
 
         /// <summary>
@@ -63,7 +63,35 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var footprint = AvatarFootprint.Capture(root);
 
             Assert.That(footprint.MaterialSlotCount, Is.EqualTo(3));
-            Assert.That(footprint.Texture2DBytes, Is.EqualTo(84));
+            Assert.That(footprint.TextureBytes, Is.EqualTo(84));
+        }
+
+        /// <summary>
+        /// --- Falsifier 3: a capture that counts 2D textures only. A
+        /// merge can replace 2D sources with a texture array, and the
+        /// line would then show texture memory going down. A 4 by 4
+        /// RGBA32 array of 3 layers with its full mip chain is 3 times
+        /// 84 bytes. ---
+        /// </summary>
+        [Test]
+        public void CountsEveryLayerOfATextureArray()
+        {
+            var root = NewMeshRoot();
+            var shader = Track(UnityEditor.ShaderUtil.CreateShaderAsset(
+                "Shader \"Hidden/AMUSE footprint array probe\" { Properties" +
+                " { _Layers (\"Layers\", 2DArray) = \"\" {} } SubShader" +
+                " { Pass { } } }"));
+            var array = Track(new Texture2DArray(4, 4, 3, TextureFormat.RGBA32, true));
+            var material = Track(new Material(shader));
+            material.SetTexture("_Layers", array);
+            var holder = new GameObject("Array holder");
+            holder.transform.SetParent(root.transform, false);
+            holder.AddComponent<MeshRenderer>().sharedMaterial = material;
+
+            var footprint = AvatarFootprint.Capture(root);
+
+            Assert.That(footprint.MaterialSlotCount, Is.EqualTo(4));
+            Assert.That(footprint.TextureBytes, Is.EqualTo(84 + 3 * 84));
         }
 
         private GameObject NewMeshRoot()

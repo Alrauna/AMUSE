@@ -2,6 +2,31 @@
 
 All notable changes to AMUSE are documented in this file.
 
+## [Unreleased]
+
+### Added
+- 2026-12-17. Material merging. It is experimental and off by default. Turn on **Material Merging (Experimental)** to merge an avatar. A seventh build pass, the merge pass, runs after the atlas pass. It runs only for Windows builds. It supports the exact lilToon 2.4.1 rows only. Version consent does not extend to it.
+- 2026-12-17. The merge pass merges in two stages. First, slots whose materials render alike share one of those materials. Then slots whose materials differ in their values share one generated lilToon shader. That shader reads the values of each slot from a table texture, by a material ID in UV0.zw of a cloned mesh.
+- 2026-12-17. The merge pass merges slots within one renderer. When one d4rkAvatarOptimizer 4.7.5 or 4.7.6 component merges skinned meshes with standard settings, the merge pass also gives the slots of renderers that d4rk merges one shared material. AMUSE reads the d4rk settings and runs no d4rk code. Renderers that AAO merged merge within their renderer.
+- 2026-12-17. Animated material properties keep their values in every admitted state. Material swaps inside one renderer merge through one material per set of swap targets.
+- 2026-12-17. A texture that differs between the slots of a group goes into a texture array. A texture that the VRChat fallback can see, or that an array cannot hold, goes onto atlas pages.
+- 2026-12-17. The component has three merge settings under **Merge Settings**: **Extra Memory (MB)**, **Allow Draw Order Change**, and **Allow Added Shader Work**. Extra Memory runs from 0 to 500 MB. Safe sets 0 MB, Normal sets 8 MB, and Aggressive sets 64 MB. A new component uses the Normal values. When the budget drops a generated group, its slots still merge with equal materials where they can.
+- 2026-12-17. The merge pass reports in the build console. One summary entry per avatar counts the merged slots, the groups, the memory they add, and the merged slots whose saving needs d4rk. Each group gets one entry. Each slot that did not merge gets one entry. Its description ends with the exact value that stopped it. A budget refusal states the value and the limit in megabytes and in bytes.
+- 2026-12-17. The Show Material Transformations view has a Material Merging view. It runs the merge analysis on the avatar in the scene.
+- 2026-12-17. A generated merge shader keeps the VRChat fallback of its source. Its name keeps the fallback words of the source shader name, such as Toon, Cutout, and Transparent.
+- 2026-12-17. A transparent slot, or a slot that writes no depth, merges only above render queue 2500 on the one pass transparent row. lilToon's default transparent queue 2460 never merges. A merge would change how overlapping slots blend.
+- 2026-12-17. Slots on a renderer whose path another renderer of the avatar shares do not merge.
+
+### Changed
+- 2026-12-17. Preset files use schema version 6. They carry `extraMemoryMegabytes`, `allowAddedShaderWork`, and `allowDrawOrderChange`. A schema 5 file refuses. The README states how to migrate it.
+- 2026-12-17. The footprint line moved to the merge pass, so it also counts the slots that merging removes. It also counts texture arrays.
+
+### Fixed
+- 2026-12-18. AMUSE no longer refuses an avatar whose animator controllers use the face tracking blendshapes set behaviour of VRChat SDK 3.10.6 and newer. This is safe because the behaviour changes only blendshape weights, and no AMUSE proof reads them.
+- 2026-12-18. The atlas pass no longer merges reviewed Poiyomi 9.3 materials that turn on no keyword of a shader mode. Five modes have no off state: lighting, rim style, second rim style, stylized reflection, and stochastic sampling. A material can turn on none of their keywords, for example after an out-of-range mode value. Unity then draws the first keyword of the mode. AMUSE read the mode as off. So it could merge slots that draw differently, and it could leave a texture of the mode out of the page. Such a slot now keeps its material, and the build names the mode by its first keyword. A locked Poiyomi material in this state now also keeps its original slot. Its locked shader draws the mode as off, but the rebuilt material would draw the first keyword.
+- 2026-12-18. AMUSE now reads the Animated tags of a locked Poiyomi 9.3 material the way Thry does. Thry counts a property as animated when its tag is present and is not exactly "0". AMUSE counted it as animated only when the tag was a whole number other than 0. So a tag such as "true" or "0.5" read as not animated. AMUSE could then accept a locked material whose lock kept code that the rebuilt material would leave out. Such a material now keeps its original slot.
+- 2026-12-18. Alpha separation no longer moves Poiyomi 9.3 triangles to the opaque material when an alpha writer that AMUSE did not check can lower their alpha. Rim lighting 2 with Intensity to Alpha, and pathing with Override alpha, lower or clip the alpha, but AMUSE proved the alpha to be 1. The back face, flipbook, decal, and depth effect alpha settings work whenever their shader keyword is on, even when the feature's toggle is off, but AMUSE checked only the toggle. So the opaque material could draw such triangles solid where the source drew them see-through or cut them away. AMUSE now checks each of these alpha settings directly. When one is not exactly 0, the triangles keep their source material. Dissolve and the BeatSaber module change the alpha whenever their shader keyword is on, so a material with either keyword on now keeps its source material, whatever their toggles say.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

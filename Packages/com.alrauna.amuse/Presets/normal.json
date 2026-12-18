@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "name": "Normal",
   "description": "Accepts desktop and mobile anisotropy differences, slot exceptions, and depth-test changes. It flattens a nearly opaque material to save a draw call.",
   "features": {
@@ -22,6 +22,9 @@
     "allowDepthTestChange": true,
     "ignoreOutOfRangeMaterialSlots": true,
     "acceptDesktopAnisotropyDifferences": true,
-    "acceptMobileAnisotropyDifferences": true
+    "acceptMobileAnisotropyDifferences": true,
+    "extraMemoryMegabytes": 8,
+    "allowAddedShaderWork": false,
+    "allowDrawOrderChange": true
   }
 }

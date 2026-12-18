@@ -27,7 +27,10 @@ namespace Alrauna.Amuse.Editor.Presets
         bool AllowDepthTestChange,
         bool IgnoreOutOfRangeMaterialSlots,
         bool AcceptDesktopAnisotropyDifferences,
-        bool AcceptMobileAnisotropyDifferences)
+        bool AcceptMobileAnisotropyDifferences,
+        int ExtraMemoryMegabytes,
+        bool AllowAddedShaderWork,
+        bool AllowDrawOrderChange)
     {
         internal string Name { get; } = Name;
         internal string Description { get; } = Description;
@@ -65,9 +68,12 @@ namespace Alrauna.Amuse.Editor.Presets
             AcceptDesktopAnisotropyDifferences;
         internal bool AcceptMobileAnisotropyDifferences { get; } =
             AcceptMobileAnisotropyDifferences;
+        internal int ExtraMemoryMegabytes { get; } = ExtraMemoryMegabytes;
+        internal bool AllowAddedShaderWork { get; } = AllowAddedShaderWork;
+        internal bool AllowDrawOrderChange { get; } = AllowDrawOrderChange;
 
         /// <summary>
-        /// True when the component equals this preset on all eighteen
+        /// True when the component equals this preset on all twenty-one
         /// mapped fields. The pressed state is computed from this
         /// comparison and never stored, so a manual edit of one value
         /// leaves every button unpressed.
@@ -107,7 +113,10 @@ namespace Alrauna.Amuse.Editor.Presets
                 && component.AcceptDesktopAnisotropyDifferences
                     == AcceptDesktopAnisotropyDifferences
                 && component.AcceptMobileAnisotropyDifferences
-                    == AcceptMobileAnisotropyDifferences;
+                    == AcceptMobileAnisotropyDifferences
+                && component.ExtraMemoryMegabytes == ExtraMemoryMegabytes
+                && component.AllowAddedShaderWork == AllowAddedShaderWork
+                && component.AllowDrawOrderChange == AllowDrawOrderChange;
         }
     }
 }

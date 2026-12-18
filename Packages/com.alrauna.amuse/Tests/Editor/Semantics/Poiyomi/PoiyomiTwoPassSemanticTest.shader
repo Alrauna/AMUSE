@@ -117,6 +117,11 @@ Shader "Hidden/Alrauna/AmuseTests/PoiyomiTwoPassSemanticTest"
         _EnableRimLighting ("Rim", Float) = 0
         _EnableRim2Lighting ("Rim 2", Float) = 0
         _RimApplyAlpha ("Rim Apply to Alpha", Float) = 0
+        _Rim2ApplyAlpha ("Rim 2 Apply to Alpha", Float) = 0
+        _PathingOverrideAlpha ("Pathing Override Alpha", Float) = 0
+        _BackFaceReplaceAlpha ("Back Face Replace Alpha", Float) = 0
+        _FlipbookAlphaControlsFinalAlpha ("Flipbook Alpha", Float) = 0
+        _DepthAlphaToggle ("Depth Alpha", Float) = 0
         _EnableDepthRimLighting ("Depth Rim", Float) = 0
         _EnableEnvironmentalRim ("Environmental Rim", Float) = 0
         _GlitterEnable ("Glitter", Float) = 0

@@ -347,19 +347,33 @@ function Assert-TestRun($result, [string]$assembly, [int]$testExit) {
 # the output, because such a statement collects the whole output first. The
 # loop uses the -match operator and no string method, because one string
 # method call costs about 50 times more on pwsh 7.7.
+#
+# A shader error line inside the window of a test on the list of
+# Get-ExpectedShaderErrorTests counts as ExpectedShader and not as Shader.
+# Every other shader error line counts as Shader. A compile error line always
+# counts as Compile. The list check runs only on shader error lines.
 function Get-LogFacts([string]$logPath) {
     if (-not (Test-Path -LiteralPath $logPath)) { throw 'The Unity log is missing.' }
     $shader = 0
+    $expectedShader = 0
     $compile = 0
     $licensing = 0
     $windows = [hashtable]::new([StringComparer]::Ordinal)
     $current = $null
     $currentName = $null
     $refreshPattern = '^Asset Pipeline Refresh \(id=[0-9a-fA-F]+\): Total: (?<seconds>[0-9]+(?:\.[0-9]+)?) seconds - Initiated by (?<by>\S+)'
+    # A window name matches a list entry when it equals the entry, or the
+    # entry and then a parameter list that starts with an opening bracket.
+    $expectedShaderPattern = '^(?:' + ((Get-ExpectedShaderErrorTests | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')(?:\(.*)?$'
     $invariant = [Globalization.CultureInfo]::InvariantCulture
     Get-Content -LiteralPath $logPath -ReadCount 10000 | ForEach-Object {
         foreach ($line in $_) {
-            if ($line -match 'Shader error in') { $shader++ }
+            # A ##utp line is never a shader error line, so $currentName
+            # holds the window of this line.
+            if ($line -match 'Shader error in') {
+                if ($null -ne $currentName -and $currentName -cmatch $expectedShaderPattern) { $expectedShader++ }
+                else { $shader++ }
+            }
             if ($line -match 'error CS\d+|Scripts have compiler errors|Compilation failed') { $compile++ }
             if ($line -match 'icens') { $licensing++ }
             # Most lines stop here, so the window facts cost one more match
@@ -398,10 +412,22 @@ function Get-LogFacts([string]$logPath) {
     }
     return @{
         Shader = $shader
+        ExpectedShader = $expectedShader
         Compile = $compile
         Licensing = $licensing
         Windows = $windows
     }
+}
+
+# The full names of the tests that compile a broken shader on purpose. Unity
+# logs the compile errors of such a shader, so Get-LogFacts counts those lines
+# as expected. MergeShaderStoreTests.AShaderWithCompileErrorsThrows proves
+# that the merge shader store refuses a broken shader. Add an entry only for
+# a test that must compile a broken shader on purpose.
+function Get-ExpectedShaderErrorTests {
+    return @(
+        'Alrauna.Amuse.Tests.Editor.Build.MergeShaderStoreTests.AShaderWithCompileErrorsThrows'
+    )
 }
 
 # Reads the last lines of one Unity log without reading the whole file. A

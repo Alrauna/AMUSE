@@ -46,8 +46,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// True when the material carries an Animated override tag for
-        /// the name and the tag text parses as an int other than 0
-        /// (Y3). Strict mode reads it for an isNotAnimated clause.
+        /// the name and the tag text is not exactly "0", as Thry 2.74.4
+        /// reads it (Y3). Strict mode reads it for an isNotAnimated
+        /// clause.
         /// </summary>
         bool HasNonZeroAnimatedTag(string propertyName);
 
@@ -260,10 +261,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// Answers one isNotAnimated or isAnimated clause from the real
-        /// Animated tag (Y3). In a 9.3 source a property counts as animated
-        /// when its tag is a nonzero whole number. In a 10.0 source it
-        /// counts as animated when its tag is present and not exactly "0",
-        /// the Thry 2.74.4 rule (P10-LK-007). An operand that is not one bare
+        /// Animated tag (Y3). A property counts as animated when its tag
+        /// is present and not exactly "0", the Thry 2.74.4 rule
+        /// (P10-LK-007). A 9.3 source reads the tag through
+        /// HasNonZeroAnimatedTag and a 10.0 source through
+        /// HasVendorAnimatedTag. An operand that is not one bare
         /// identifier sits outside the accepted forms, so the clause
         /// refuses.
         /// </summary>

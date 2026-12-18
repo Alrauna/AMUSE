@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 5,
+  "schemaVersion": 6,
   "name": "Safe",
   "description": "Keeps every unproven triangle on its original material. It accepts no anisotropy difference, and it allows no slot or depth-test exception.",
   "features": {
@@ -22,6 +22,9 @@
     "allowDepthTestChange": false,
     "ignoreOutOfRangeMaterialSlots": false,
     "acceptDesktopAnisotropyDifferences": false,
-    "acceptMobileAnisotropyDifferences": false
+    "acceptMobileAnisotropyDifferences": false,
+    "extraMemoryMegabytes": 0,
+    "allowAddedShaderWork": false,
+    "allowDrawOrderChange": false
   }
 }

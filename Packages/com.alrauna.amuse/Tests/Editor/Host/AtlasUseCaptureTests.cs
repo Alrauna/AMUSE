@@ -550,14 +550,33 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(outcome.Detail, Does.Contain("GEOM_TYPE_BRANCH"));
         }
 
+        /// <summary>
+        /// Turns off every allowed keyword that no placeholder free
+        /// set of the row holds. A set keyword stays on, because a
+        /// set with no keyword on refuses the use
+        /// (<see cref="AtlasUseRefusal.KeywordSetUnset"/>).
+        /// </summary>
+        private static void DisableKeywordsOutsideSets(Material material)
+        {
+            var setKeywords = new HashSet<string>(
+                Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .PoiyomiReviewedMainColor
+                    .PlaceholderFreeKeywordSets.SelectMany(set => set),
+                StringComparer.Ordinal);
+            foreach (var keyword in AllowedKeywords)
+            {
+                if (!setKeywords.Contains(keyword))
+                {
+                    material.DisableKeyword(keyword);
+                }
+            }
+        }
+
         [Test]
         public void AllowedKeywordSubsetIsAdmitted()
         {
             var fixture = NewDefaultFixture();
-            foreach (var keyword in AllowedKeywords)
-            {
-                fixture.Material.DisableKeyword(keyword);
-            }
+            DisableKeywordsOutsideSets(fixture.Material);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));
 
@@ -569,11 +588,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             [ValueSource(nameof(AllowedKeywords))] string keyword)
         {
             var fixture = NewDefaultFixture();
-            foreach (var other in AllowedKeywords)
-            {
-                fixture.Material.DisableKeyword(other);
-            }
-
+            DisableKeywordsOutsideSets(fixture.Material);
             fixture.Material.EnableKeyword(keyword);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));

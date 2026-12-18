@@ -711,6 +711,32 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// One Information entry per avatar-scope merge refusal, with
+        /// the avatar root as its clickable context. The entry states
+        /// what stopped and what the avatar keeps, so a refusal is a
+        /// normal outcome and never a build failure. A
+        /// <see cref="MergeAvatarRefusal.None"/> is not a refusal, so
+        /// it throws.
+        /// </summary>
+        internal static void MergeRefusal(
+            GameObject avatarRoot, MergeAvatarRefusal refusal)
+        {
+            if (refusal == MergeAvatarRefusal.None)
+            {
+                throw new InvalidOperationException(
+                    "MergeAvatarRefusal.None is not a refusal.");
+            }
+
+            using (ErrorReport.WithContextObject(avatarRoot))
+            {
+                ErrorReport.ReportError(
+                    Localizer,
+                    ErrorSeverity.Information,
+                    AmuseReportStrings.MergeKey(refusal));
+            }
+        }
+
+        /// <summary>
         /// One Information entry per refused atlas use. The title names
         /// the slot, the renderer, and the material, because the build
         /// copy is gone after Play mode ends. The description ends with
@@ -908,10 +934,189 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
-        /// One Information entry per avatar whose material slots or 2D
-        /// texture bytes changed through AMUSE. It states both numbers
-        /// before and after, so the owner can weigh a split slot or an
-        /// atlas page against the performance rank.
+        /// One Information entry per avatar that reached the merge
+        /// analysis. It counts the merged slots out of every captured
+        /// slot, the groups, the memory they add, and the merged slots
+        /// whose saving needs d4rk. It counts the slots that did not
+        /// merge per cause, the most frequent cause first. Spec
+        /// section 6.11.
+        /// </summary>
+        internal static void MergeSummaryLine(
+            GameObject avatarRoot,
+            int slotCount,
+            int mergedUseCount,
+            IReadOnlyList<MergeGroupRecord> groups,
+            long addedBytes,
+            int d4rkDependentUseCount,
+            IReadOnlyList<MergeUseRefusalRecord> refusals)
+        {
+            ReportWithContexts(
+                "amuse.merge.Summary",
+                new object[]
+                {
+                    mergedUseCount.ToString(CultureInfo.InvariantCulture),
+                    slotCount.ToString(CultureInfo.InvariantCulture),
+                    CountPhrase(groups.Count, "merge group", "merge groups"),
+                    ByteSizePhrase(addedBytes),
+                    d4rkDependentUseCount.ToString(
+                        CultureInfo.InvariantCulture),
+                    MergeCauseCountLines(refusals),
+                },
+                avatarRoot);
+        }
+
+        /// <summary>
+        /// One Information entry per kept merge group: the shader row,
+        /// the mode, the stage, the route of each texture, the memory
+        /// it adds, and every slot. A generated group names the ID of
+        /// each slot. The avatar root and the member materials are
+        /// clickable. Spec section 6.11.
+        /// </summary>
+        internal static void MergeGroupLine(
+            GameObject avatarRoot, int groupIndex, MergeGroupRecord group)
+        {
+            if (group == null)
+            {
+                throw new ArgumentNullException(nameof(group));
+            }
+
+            var slotLines = new List<string>(group.Uses.Count);
+            var materials = new List<UnityEngine.Object>();
+            for (var id = 0; id < group.Uses.Count; id++)
+            {
+                var use = group.Uses[id];
+                slotLines.Add(
+                    (group.Stage == MergeStage.Generated
+                        ? "ID " + id.ToString(CultureInfo.InvariantCulture) +
+                          ": slot "
+                        : "Slot ") +
+                    use.Slot.ToString(CultureInfo.InvariantCulture) +
+                    " of renderer '" +
+                    (use.Renderer != null
+                        ? use.Renderer.gameObject.name
+                        : "a removed renderer") +
+                    "': " + MaterialPhrase(use.Material) + ".");
+                AddDistinct(materials, use.Material);
+            }
+
+            var contexts = new List<UnityEngine.Object>(materials)
+            {
+                avatarRoot,
+            };
+            ReportWithContexts(
+                "amuse.merge.Group",
+                new object[]
+                {
+                    groupIndex.ToString(CultureInfo.InvariantCulture),
+                    group.ShaderRowName,
+                    SlotCountPhrase(group.Uses.Count),
+                    AmuseReportStrings.Get(
+                        "amuse.merge.Mode." + group.Mode),
+                    AmuseReportStrings.Get(
+                        "amuse.merge.Stage." + group.Stage),
+                    TextureRoutesSentence(group.TextureRoutes),
+                    ByteSizePhrase(group.AddedBytes),
+                    string.Join("\n", slotLines),
+                },
+                contexts.ToArray());
+        }
+
+        /// <summary>
+        /// One Information entry per refused merge use. The title names
+        /// the slot, the renderer and the material. The description
+        /// names the cause and ends with the detail that names the
+        /// exact value. The material and the renderer are clickable.
+        /// </summary>
+        internal static void MergeUseLine(MergeUseRefusalRecord record)
+        {
+            if (record == null)
+            {
+                throw new ArgumentNullException(nameof(record));
+            }
+
+            ReportWithContexts(
+                "amuse.merge.UseRefused",
+                new object[]
+                {
+                    record.SlotIndex.ToString(CultureInfo.InvariantCulture),
+                    record.Renderer != null
+                        ? record.Renderer.gameObject.name
+                        : "a removed renderer",
+                    MaterialPhrase(record.Material),
+                    AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(record.Refusal) +
+                        ":short"),
+                    record.Detail.Length == 0 ? "" : " " + record.Detail,
+                },
+                record.Material,
+                record.Renderer);
+        }
+
+        internal static string TextureRoutesSentence(
+            IReadOnlyList<(string Property, MergeTextureRoute Route)> routes)
+        {
+            if (routes.Count == 0)
+            {
+                return "Every texture stays as it was.";
+            }
+
+            var parts = new List<string>(routes.Count);
+            foreach (var route in routes)
+            {
+                parts.Add(
+                    "'" + route.Property + "' " +
+                    AmuseReportStrings.Get(
+                        "amuse.merge.Route." + route.Route));
+            }
+
+            return "Textures: " + string.Join(", ", parts) + ".";
+        }
+
+        private static string MergeCauseCountLines(
+            IReadOnlyList<MergeUseRefusalRecord> refusals)
+        {
+            if (refusals.Count == 0)
+            {
+                return "";
+            }
+
+            var counts = new Dictionary<MergeUseRefusal, int>();
+            foreach (var refusal in refusals)
+            {
+                counts.TryGetValue(refusal.Refusal, out var count);
+                counts[refusal.Refusal] = count + 1;
+            }
+
+            var causes = new List<MergeUseRefusal>(counts.Keys);
+            causes.Sort((left, right) =>
+            {
+                var byCount = counts[right].CompareTo(counts[left]);
+                return byCount != 0
+                    ? byCount
+                    : ((int)left).CompareTo((int)right);
+            });
+
+            var lines = new List<string>(causes.Count);
+            foreach (var cause in causes)
+            {
+                lines.Add(
+                    "- " +
+                    counts[cause].ToString(CultureInfo.InvariantCulture) +
+                    ": " +
+                    AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(cause) + ":short"));
+            }
+
+            return "\n\nSlots that did not merge, by cause:\n" +
+                   string.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// One Information entry per avatar whose material slots or
+        /// texture bytes changed through AMUSE. The bytes cover 2D
+        /// textures and texture arrays. It states both numbers before
+        /// and after, so the owner can weigh a split slot, an atlas page
+        /// or a texture array against the performance rank.
         /// </summary>
         internal static void FootprintLine(
             GameObject avatarRoot,
@@ -926,8 +1131,8 @@ namespace Alrauna.Amuse.Editor.Build
                         CultureInfo.InvariantCulture),
                     after.MaterialSlotCount.ToString(
                         CultureInfo.InvariantCulture),
-                    ByteSizePhrase(before.Texture2DBytes),
-                    ByteSizePhrase(after.Texture2DBytes),
+                    ByteSizePhrase(before.TextureBytes),
+                    ByteSizePhrase(after.TextureBytes),
                 },
                 avatarRoot);
         }
