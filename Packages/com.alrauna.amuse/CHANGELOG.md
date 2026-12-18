@@ -2,6 +2,11 @@
 
 All notable changes to AMUSE are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- 2026-12-18. The atlas pass no longer merges reviewed Poiyomi 9.3 materials that turn on no keyword of a shader mode. Five modes have no off state: lighting, rim style, second rim style, stylized reflection, and stochastic sampling. A material can turn on none of their keywords, for example after an out-of-range mode value. Unity then draws the first keyword of the mode. AMUSE read the mode as off. So it could merge slots that draw differently, and it could leave a texture of the mode out of the page. Such a slot now keeps its material, and the build names the mode by its first keyword. A locked Poiyomi material in this state now also keeps its original slot. Its locked shader draws the mode as off, but the rebuilt material would draw the first keyword.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

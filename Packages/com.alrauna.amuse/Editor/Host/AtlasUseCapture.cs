@@ -323,6 +323,14 @@ namespace Alrauna.Amuse.Editor.Host
                 return;
             }
 
+            var unsetSet = FirstUnsetKeywordSet(material, table);
+            if (unsetSet != null)
+            {
+                refusal = AtlasUseRefusal.KeywordSetUnset;
+                detail = AtlasRefusalDetail.KeywordSetUnset(unsetSet);
+                return;
+            }
+
             var unheldValue = table.UnheldRequiredValue(material);
             if (unheldValue != null)
             {
@@ -1345,6 +1353,38 @@ namespace Alrauna.Amuse.Editor.Host
 
             disallowed.Sort(StringComparer.Ordinal);
             return disallowed;
+        }
+
+        /// <summary>
+        /// The first keyword of the first placeholder free set of the
+        /// row that the material leaves empty, or null when every set
+        /// holds a keyword. Unity draws the first keyword of an empty
+        /// set, while every route gate and dead family reads the set
+        /// as off. So the use refuses whatever its fallback tag says.
+        /// </summary>
+        private static string FirstUnsetKeywordSet(
+            Material material,
+            AtlasRouteTable table)
+        {
+            foreach (var set in table.PlaceholderFreeKeywordSets)
+            {
+                var anyEnabled = false;
+                foreach (var keyword in set)
+                {
+                    if (material.IsKeywordEnabled(keyword))
+                    {
+                        anyEnabled = true;
+                        break;
+                    }
+                }
+
+                if (!anyEnabled)
+                {
+                    return set[0];
+                }
+            }
+
+            return null;
         }
 
         private static HashSet<string> DeclaredKeywordsOf(

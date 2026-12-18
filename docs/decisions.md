@@ -18,6 +18,11 @@ Design specs, plans, investigations, and audits up to 2026-12-13 live in the tag
 - A new lilToon row follows the two-shape rule. Measure every digest from two real installed shapes: the shipped VPM bytes and a regenerated install with optional generator inputs such as LTCGI and AudioLink. The two shapes must agree on one digest per file.
 - Record each new measurement as a dated entry in this section: the release, the method, and the digests. Cite the entry in the row comment.
 
+## Shader keyword sets
+
+- 2026-12-18. Unity fact, measured on Unity 6000.0.67f1 in the Editor and in a Windows player asset bundle: when a material turns on no keyword of a `shader_feature` or `multi_compile` set that is declared without a `_` placeholder, Unity draws the variant of the first declared keyword of the set. Declaration order decides, not name order. A set with `_` draws the no-keyword branch. A locked Poiyomi shader defines only the keywords that were on, so a lock taken in that state compiles the no-keyword branch. A real Thry 2.74.4 lock of a Poiyomi 10.0.29 material confirmed the difference on 2026-12-18.
+- Rule: AMUSE never reads such a set as "every keyword off". A reviewed route row lists its placeholder free sets next to its route data (`AtlasRouteTable.PlaceholderFreeKeywordSets`), and a test re-derives the list from the attested source. An atlas use whose material turns on no keyword of a listed set refuses with `KeywordSetUnset`. The locked reproduction check refuses a removed keyword block of a listed set when the rebuilt material turns on no keyword of that set. Refusal, not reinterpretation, is the rule, because the unlocked and the locked render disagree in that state. A new row with a reviewed route must list its sets the same way.
+
 ## Version consent
 
 - 2026-12-13, restating the 0.2.0 behavior. Host version consent (Unity, NDMF, VRChat SDK) gates the whole build, and one dialog serves every feature. Shader version consent treats an unverified shader source with the rules of the nearest verified version, for alpha separation only. Atlasing admits exact shader rows only. Each new feature decides in its design whether shader version consent extends to it. The default is that it does not.

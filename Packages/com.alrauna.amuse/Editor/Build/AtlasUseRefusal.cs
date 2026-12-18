@@ -135,5 +135,13 @@ namespace Alrauna.Amuse.Editor.Build
         /// texture sampler.
         /// </summary>
         RouteSamplerMismatch,
+
+        /// <summary>
+        /// The material turns on no keyword of a keyword set that the
+        /// row declares without a <c>_</c> placeholder. Unity then
+        /// draws the first keyword of the set, while the route reads
+        /// every keyword of the set as off.
+        /// </summary>
+        KeywordSetUnset,
     }
 }
