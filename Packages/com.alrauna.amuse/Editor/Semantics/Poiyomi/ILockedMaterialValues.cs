@@ -83,8 +83,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// True when the material carries an Animated override tag for
-        /// the name and the tag text parses as an int other than 0
-        /// (Y3). The strict check of a zero-and-zero record reads it.
+        /// the name and the tag text is not exactly "0", as Thry 2.74.4
+        /// reads it (Y3). The strict check of a zero-and-zero record
+        /// reads it.
         /// </summary>
         bool HasNonZeroAnimatedTag(string propertyName);
     }
