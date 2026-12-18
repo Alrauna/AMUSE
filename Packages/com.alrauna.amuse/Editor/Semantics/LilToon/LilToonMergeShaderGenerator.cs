@@ -1603,15 +1603,15 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                         continue;
                     }
 
-                    var copied = Array.IndexOf(CopiedFiles, path) >= 0;
-                    if (copied)
-                    {
-                        rewritten.Add((file, path));
-                    }
-
-                    var target = copied
-                        ? GeneratedPrefix + path
-                        : includeFolder + "/" + path;
+                    var copied = Array.IndexOf(CopiedFiles, path) >= 0;
+                    if (copied)
+                    {
+                        rewritten.Add((file, path));
+                    }
+
+                    var target = copied
+                        ? GeneratedPrefix + path
+                        : includeFolder + "/" + path;
 
                     lines[index] = include.Groups["lead"].Value +
                         "#include \"" + target + "\"" +
