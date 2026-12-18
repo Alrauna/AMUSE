@@ -10,6 +10,7 @@ using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Runtime;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
@@ -1790,8 +1791,17 @@ namespace Alrauna.Amuse.Editor.DryRun
 
                 // The 9.3 opaque rule reads only a record that passed the
                 // 9.3 gate. A measured 10.0 record keeps the family but
-                // never takes the 9.3 verdict.
-                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi ||
+                // never takes the 9.3 verdict: an admitted 10.0 record
+                // takes the 10.0 verdict, and any other one takes none
+                // (2026-12-18 Poiyomi 10.0 alpha review).
+                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi)
+                {
+                    continue;
+                }
+
+                var tenZero =
+                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
+                if (!tenZero &&
                     UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
                         captured))
                 {
@@ -1809,10 +1819,14 @@ namespace Alrauna.Amuse.Editor.DryRun
                     continue;
                 }
 
+                // The bindings above resolve against the 9.3 request; the
+                // 10.0 request names the same properties (P10-AS-037).
                 if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
                         captured,
                         conversionBindings,
-                        PoiyomiOpaqueConversion.ConversionEvidenceRequest,
+                        tenZero
+                            ? Poiyomi100OpaqueConversion.ConversionEvidenceRequest
+                            : PoiyomiOpaqueConversion.ConversionEvidenceRequest,
                         out var derived,
                         out _,
                         UnityAnimationEvidenceCapture.TextureScaleOffsetSuffix,
@@ -1825,10 +1839,12 @@ namespace Alrauna.Amuse.Editor.DryRun
 
                 EffectiveRenderState.ReadEffectiveRenderState(
                     live, out var queue, out var renderType);
-                flags[slot] =
-                    PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
+                var eligibility = tenZero
+                    ? Poiyomi100OpaqueConversion.EvaluateVerifiedEligibility(
                         derived, queue, renderType, allowDepthTestChange)
-                        .Outcome ==
+                    : PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
+                        derived, queue, renderType, allowDepthTestChange);
+                flags[slot] = eligibility.Outcome ==
                     PoiyomiOpaqueConversionOutcome.AlreadyOpaque;
             }
 

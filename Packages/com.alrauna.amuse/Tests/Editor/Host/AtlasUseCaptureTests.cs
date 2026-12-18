@@ -1188,10 +1188,10 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 UnityMaterialSemantics.AnalyzeAlphaMaterial(
                     UnityMaterialSemantics.CaptureAlphaMaterials(
                         new[] { material })[0])
-                    .AlphaUnknownReason.Kind,
-                Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha),
+                    .Semantics.Alpha.IsComplete,
+                Is.True,
                 "fixture precondition: the unchanged bytes match the " +
-                "10.0 row");
+                "10.0.29 row, whose alpha the 10.0 frontend proves");
 
             var original = File.ReadAllBytes(path);
             var stamp = File.GetLastWriteTimeUtc(path);

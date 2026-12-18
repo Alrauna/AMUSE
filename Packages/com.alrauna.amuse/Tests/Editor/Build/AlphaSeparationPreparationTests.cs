@@ -3044,20 +3044,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        // --- Falsifier: conversion relevance keyed on the family alone. ---
+        // --- Falsifier: an admitted 10.0 slot kept off the relevance. ---
         /// <summary>
-        /// A measured Poiyomi 10.0 material shares the renderer with a
-        /// convertible lilToon cutout slot. The closed capture keeps the
-        /// 10.0 material with the Poiyomi family, so its slot can report
-        /// its own row reason. It never converts, so the 9.3 Poiyomi
-        /// conversion request must not join the renderer's conversion
-        /// relevance. An additive-layer curve on a Poiyomi-only
-        /// conversion property is then irrelevant to the lilToon slot,
-        /// which still converts (2026-12-17 Poiyomi 10.0 row
-        /// measurement).
+        /// An admitted Poiyomi 10.0.29 material shares the renderer with a
+        /// convertible lilToon cutout slot. The 10.0 slot proves opaque
+        /// through the 10.0 frontend and converts through the 10.0
+        /// conversion, which writes <c>_AddSrcBlend</c>. Its conversion
+        /// request must join the renderer's conversion relevance, so an
+        /// additive-layer curve on that property refuses the candidate
+        /// slots, as it does beside a 9.3 Poiyomi slot. A relevance that
+        /// skipped every measured 10.0 record would convert the 10.0 slot
+        /// under an animated blend factor it never read (2026-12-18
+        /// Poiyomi 10.0 alpha review).
         /// </summary>
         [Test]
-        public void ATenZeroPoiyomiSlotKeepsTheNineThreeConversionRequestOffItsSiblings()
+        public void AnAdmittedTenZeroPoiyomiSlotJoinsTheConversionRelevance()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = new GameObject(
@@ -3123,30 +3124,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "fixture precondition: the curve stays outside the " +
                     "alpha request");
                 Assert.That(
-                    amuse.OpaqueCandidateTriangleCount, Is.EqualTo(1),
-                    "fixture precondition: only the lilToon cutout slot " +
-                    "proves an opaque candidate; the 10.0 slot is " +
-                    "all-Unknown");
+                    amuse.OpaqueCandidateTriangleCount, Is.EqualTo(2),
+                    "fixture precondition: the lilToon cutout slot and the " +
+                    "forced-opaque 10.0 slot both prove opaque");
                 Assert.That(
                     amuse.SlotRefusalCount(
                         AlphaSeparationSlotRefusal
                             .ConversionStateUnderAdditiveLayer),
-                    Is.Zero,
-                    "a Poiyomi-only curve must not refuse the lilToon " +
-                    "sibling through the 9.3 Poiyomi conversion request");
+                    Is.GreaterThan(0),
+                    "the 10.0 conversion reads _AddSrcBlend, so the curve " +
+                    "under an additive layer must refuse");
                 Assert.That(
-                    amuse.Separation, Is.Not.Null,
-                    "the lilToon cutout slot must prepare");
-                Assert.That(
-                    amuse.Separation.TryGetOpaque(cutout, out var opaque),
+                    amuse.Separation == null ||
+                    !amuse.Separation.TryGetOpaque(tenZero, out _),
                     Is.True,
-                    "the prepared record must carry the cutout " +
-                    "source-to-opaque mapping");
-                Assert.That(opaque, Is.Not.Null);
-                Assert.That(
-                    amuse.Separation.TryGetOpaque(tenZero, out _),
-                    Is.False,
-                    "the 10.0 material never converts");
+                    "the 10.0 material must not convert under the curve");
             }
             finally
             {

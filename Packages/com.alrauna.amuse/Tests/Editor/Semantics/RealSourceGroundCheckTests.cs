@@ -3,6 +3,7 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -368,7 +369,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         }
 
         [Test]
-        public void RealPoiyomiTenMaterialAnswersRowNotAdmittedForAlpha()
+        public void RealPoiyomiTenMaterialReachesOnlyTheTenZeroAlphaRules()
         {
             var tenXShader = Shader.Find(
                 PoiyomiSourceAttestation.PoiyomiToonShaderName);
@@ -420,25 +421,32 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     Does.Contain("generation"),
                     "the refusal must name the generation gate");
 
+                // The 10.0.29 row admits the 10.0 alpha frontend
+                // (2026-12-18 Poiyomi 10.0 alpha review), so the slot
+                // proves the forced-opaque default through the 10.0 rules.
                 var success = UnityMaterialSemantics
                     .TryCaptureClosedAlphaMaterials(
                         new[] { material },
                         new[] { CapturedAlphaMaterialFamily.Poiyomi },
-                        PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                        Poiyomi100MaterialSemantics.CaptureRequest,
                         AlphaPolicyBounds.Inert,
                         out var outcome,
                         RegisteredSourceIdentity.Resolve);
                 Assert.That(success, Is.True);
                 Assert.That(
                     outcome.Captured, Has.Count.EqualTo(1),
-                    "the production capture admits the measured source " +
-                    "so the slot reports the row reason");
+                    "the production capture admits the measured source");
+                Assert.That(
+                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
+                        outcome.Captured[0]),
+                    Is.True);
                 var analysis = UnityMaterialSemantics.AnalyzeAlphaMaterial(
                     outcome.Captured[0]);
-                Assert.That(analysis.Semantics.Alpha.IsComplete, Is.False);
+                Assert.That(analysis.Semantics.Alpha.IsComplete, Is.True);
                 Assert.That(
-                    analysis.AlphaUnknownReason?.Kind,
-                    Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha));
+                    analysis.Semantics.Alpha.GetCompleteValue()
+                        .GetConstantValue(),
+                    Is.EqualTo(1f));
             }
             finally
             {

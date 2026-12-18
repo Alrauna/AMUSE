@@ -268,10 +268,17 @@ namespace Alrauna.Amuse.Editor.Build
                 CapturedAlphaMaterialFamily>();
             foreach (var admitted in evidence.AdmittedMaterials)
             {
-                // A measured 10.0 Poiyomi record never converts, so the
-                // 9.3 Poiyomi conversion request must not join the
-                // relevance through it and refuse its siblings.
+                // A measured 10.0 Poiyomi record that no alpha review
+                // admitted never converts, so the 9.3 Poiyomi conversion
+                // request must not join the relevance through it and
+                // refuse its siblings. An admitted 10.0 record converts
+                // through the 10.0 conversion, whose request carries the
+                // same property names as the 9.3 one (2026-12-18 Poiyomi
+                // 10.0 alpha review, P10-AS-037), so it joins the Poiyomi
+                // bucket.
                 if (UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
+                        admitted) &&
+                    !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
                         admitted))
                 {
                     continue;

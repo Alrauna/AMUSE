@@ -7,6 +7,7 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEditor;
@@ -83,12 +84,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         // its material declares every 9.3 alpha schema property. A verify
         // that checks the row bytes and ignores the generation would run
         // the 9.3 alpha interpreter on it and prove opaque alpha from
-        // _AlphaForceOpaque. The 10.0 row is not admitted for alpha, so
-        // every entry answers all-Unknown with the row reason, including
-        // the transferred entry that skips the identity verify.
+        // _AlphaForceOpaque. The 10.0 proximity color multiplies the alpha
+        // after the forced value, which the 9.3 rules never read, so every
+        // entry, including the transferred one that skips the identity
+        // verify, must answer from the 10.0 rules (2026-12-18 Poiyomi 10.0
+        // alpha review).
         [TestCase("e9f30272e2d12c945851329f504df73d", false)]
         [TestCase("997f84ffc30f9ca439a796739ced421c", true)]
-        public void ATenZeroMaterialAnswersRowNotAdmittedForAlpha(
+        public void ATenZeroMaterialNeverReachesTheNineThreeAlphaRules(
             string tenZeroGuid,
             bool isTwoPass)
         {
@@ -97,6 +100,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 : CapturedAlphaMaterialFamily.Poiyomi;
             var material = NewRealPoiyomiMaterial(tenZeroGuid);
             material.SetFloat("_AlphaForceOpaque", 1f);
+            material.SetFloat("_AlphaForceOpaque2", 1f);
+            material.SetFloat("_FXProximityColor", 1f);
+            material.SetFloat("_FXProximityColorOverrideAlpha", 1f);
 
             var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
                 new[] { material });
@@ -111,10 +117,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 AssertAllUnknown(analysis.Semantics);
                 Assert.That(
                     analysis.AlphaUnknownReason?.Kind,
-                    Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha));
+                    Is.EqualTo(AlphaUnknownKind.UnsupportedFeature));
                 Assert.That(
-                    analysis.AlphaUnknownReason.ShaderName,
-                    Is.EqualTo(material.shader.name));
+                    analysis.AlphaUnknownReason.Property,
+                    Is.EqualTo("_FXProximityColorOverrideAlpha"));
             }
 
             Assert.That(
@@ -122,21 +128,21 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     captured[0].PoiyomiEvidence, out _),
                 Is.False,
                 "the 9.3 alpha identity gate must refuse a 10.0 row, so " +
-                "the opaque conversion and the base analysis refuse too");
+                "the 9.3 conversion and the base analysis refuse too");
             Assert.That(
                 PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material)
                     .IsSupportedMaterial,
                 Is.False);
 
             // The closed capture admits the attested source, so the slot
-            // reaches the analysis and reports the row reason.
+            // reaches the 10.0 analysis.
             Assert.That(
                 UnityMaterialSemantics.TryCaptureClosedAlphaMaterials(
                     new[] { material },
                     new[] { expectedFamily },
                     expectedFamily == CapturedAlphaMaterialFamily.Poiyomi
-                        ? PoiyomiMaterialSemantics.AlphaEvidenceRequest
-                        : PoiyomiMaterialSemantics
+                        ? Poiyomi100MaterialSemantics.CaptureRequest
+                        : Poiyomi100MaterialSemantics
                             .TwoPassAlphaEvidenceRequest,
                     AlphaPolicyBounds.Inert,
                     out var outcome,
@@ -146,8 +152,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             Assert.That(
                 UnityMaterialSemantics.AnalyzeAlphaMaterial(
                         outcome.Captured[0])
-                    .AlphaUnknownReason?.Kind,
-                Is.EqualTo(AlphaUnknownKind.RowNotAdmittedForAlpha));
+                    .AlphaUnknownReason?.Property,
+                Is.EqualTo("_FXProximityColorOverrideAlpha"));
         }
 
         [Test]

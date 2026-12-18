@@ -5,6 +5,7 @@ using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEditor;
 using UnityEngine;
 using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
@@ -224,8 +225,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                 var request = EmptyEvidenceRequest;
                 if (material != null && material.shader != null)
                 {
-                    var classified = ClassifyShaderName(
-                        material.shader.name);
+                    var classified = ClassifyMaterial(material);
                     families[index] = classified.family;
                     request = classified.alpha ?? EmptyEvidenceRequest;
                 }
@@ -274,10 +274,12 @@ namespace Alrauna.Amuse.Editor.Semantics
                 return false;
             }
 
-            var classified = ClassifyShaderName(material.shader.name);
+            var classified = ClassifyMaterial(material);
             family = classified.family;
             alphaRelevanceRequest = classified.alpha;
-            captureRequest = CaptureRequestForFamily(family);
+            captureRequest = UsesTenZeroRequests(material, family)
+                ? TenZeroCaptureRequestFor(family)
+                : CaptureRequestForFamily(family);
             return alphaRelevanceRequest != null;
         }
 
@@ -949,6 +951,57 @@ namespace Alrauna.Amuse.Editor.Semantics
             return ClassifyShaderName(material.shader.name).family;
         }
 
+        /// <summary>
+        /// The family by the shader name, and the alpha request by the
+        /// generation of the shader file. The Poiyomi 10.0 main shader
+        /// shares its name with the 9.3.64 release row, so the GUID of a
+        /// 10.0 file selects the 10.0 requests. The source hash still
+        /// decides admission at capture. Every other material keeps the
+        /// request of its name (2026-12-18 Poiyomi 10.0 alpha review,
+        /// docs/decisions.md "Attestation", P10-AS-001).
+        /// </summary>
+        private static (
+            CapturedAlphaMaterialFamily family,
+            MaterialEvidenceRequest alpha) ClassifyMaterial(
+            Material material)
+        {
+            var classified = ClassifyShaderName(material.shader.name);
+            if (!UsesTenZeroRequests(material, classified.family))
+            {
+                return classified;
+            }
+
+            return (
+                classified.family,
+                classified.family == CapturedAlphaMaterialFamily.PoiyomiTwoPass
+                    ? Poiyomi100MaterialSemantics.TwoPassAlphaEvidenceRequest
+                    : Poiyomi100MaterialSemantics.AlphaEvidenceRequest);
+        }
+
+        private static bool UsesTenZeroRequests(
+            Material material,
+            CapturedAlphaMaterialFamily family)
+        {
+            return (family == CapturedAlphaMaterialFamily.Poiyomi ||
+                    family == CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
+                material != null &&
+                Poiyomi100MaterialSemantics.UsesTenZeroRequests(
+                    material.shader);
+        }
+
+        /// <summary>
+        /// The closed capture schema of a 10.0 Poiyomi material: the main
+        /// shader adds the 10.0 conversion request, and the Two Pass
+        /// shader converts never.
+        /// </summary>
+        private static MaterialEvidenceRequest TenZeroCaptureRequestFor(
+            CapturedAlphaMaterialFamily family)
+        {
+            return family == CapturedAlphaMaterialFamily.PoiyomiTwoPass
+                ? Poiyomi100MaterialSemantics.TwoPassAlphaEvidenceRequest
+                : Poiyomi100MaterialSemantics.CaptureRequest;
+        }
+
         internal static MaterialEvidenceRequest AlphaRequestForFamily(
             CapturedAlphaMaterialFamily family)
         {
@@ -989,6 +1042,13 @@ namespace Alrauna.Amuse.Editor.Semantics
             Material material,
             CapturedAlphaMaterialFamily family)
         {
+            if (UsesTenZeroRequests(material, family))
+            {
+                return Poiyomi100MaterialSemantics.AlphaPredicateRequestFor(
+                    material,
+                    family == CapturedAlphaMaterialFamily.PoiyomiTwoPass);
+            }
+
             switch (family)
             {
                 case CapturedAlphaMaterialFamily.Poiyomi:
@@ -1095,12 +1155,14 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// 9.3 rules do not admit, such as a Poiyomi 10.0 row (2026-12-17
         /// Poiyomi 10.0 row measurement, docs/decisions.md
         /// "Attestation"). The closed capture keeps such a record so its
-        /// slot reports the row reason. It keeps any other Poiyomi-family
-        /// record only when <c>TryVerifyPoiyomiIdentity</c> passes, so
-        /// for a kept record "not outside" means "passed the 9.3 gate".
-        /// Every family-keyed reader of the 9.3 Poiyomi rules (the alpha
-        /// interpreter, the dry run's already-opaque read, and the
-        /// conversion relevance) checks this one predicate.
+        /// slot reports the row reason, or, for a row the 10.0 alpha
+        /// review admitted, so the 10.0 frontend reads it. It keeps any
+        /// other Poiyomi-family record only when
+        /// <c>TryVerifyPoiyomiIdentity</c> passes, so for a kept record
+        /// "not outside" means "passed the 9.3 gate". Every family-keyed
+        /// reader of the 9.3 Poiyomi rules (the alpha interpreter, the dry
+        /// run's already-opaque read, and the conversion relevance) checks
+        /// this one predicate.
         /// </summary>
         internal static bool IsPoiyomiOutsideNineThreeRules(
             CapturedAlphaMaterial captured)
@@ -1110,6 +1172,23 @@ namespace Alrauna.Amuse.Editor.Semantics
                         CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
                 PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
                     captured.PoiyomiEvidence);
+        }
+
+        /// <summary>
+        /// Whether a captured Poiyomi-family record passes the identity
+        /// gate of the 10.0 alpha frontend: its source matches a 10.0 row
+        /// that the 2026-12-18 Poiyomi 10.0 alpha review admitted. Every
+        /// such record is also outside the 9.3 rules, so the readers that
+        /// route by generation check this first and the 9.3 guard after.
+        /// </summary>
+        internal static bool IsPoiyomiTenZeroAlphaRecord(
+            CapturedAlphaMaterial captured)
+        {
+            return (captured.Family == CapturedAlphaMaterialFamily.Poiyomi ||
+                    captured.Family ==
+                        CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
+                Poiyomi100MaterialSemantics.TryVerifyTenZeroAlphaIdentity(
+                    captured.PoiyomiEvidence, out _);
         }
 
         /// <summary>
@@ -1139,13 +1218,18 @@ namespace Alrauna.Amuse.Editor.Semantics
                     // The admitted source rows (K1, docs/superpowers/specs/
                     // 2026-10-23-poiyomi-per-shader-attestation-design.md)
                     // attest each Poiyomi identity, so the Two Pass
-                    // original verifies through the same call. A measured
-                    // row that the alpha rules do not admit also attests
-                    // here: the analysis then answers all-Unknown with the
-                    // row reason, so the report names it.
+                    // original verifies through the same call. A 10.0 row
+                    // the 10.0 alpha review admitted attests through its
+                    // own gate. Any other measured row that the alpha rules
+                    // do not admit also attests here: the analysis then
+                    // answers all-Unknown with the row reason, so the
+                    // report names it.
                     return !verifyIdentity ||
                         PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
                             material.PoiyomiEvidence, out _) ||
+                        Poiyomi100MaterialSemantics
+                            .TryVerifyTenZeroAlphaIdentity(
+                                material.PoiyomiEvidence, out _) ||
                         PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
                             material.PoiyomiEvidence);
                 case CapturedAlphaMaterialFamily.LilToon:
@@ -1221,6 +1305,25 @@ namespace Alrauna.Amuse.Editor.Semantics
             {
                 case CapturedAlphaMaterialFamily.Poiyomi:
                 case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
+                    // The 10.0 frontend reads an admitted 10.0 row in both
+                    // entries, before the 9.3 generation gate. Its identity
+                    // gate reads the captured source evidence, so the
+                    // transferred entry routes by the same bytes
+                    // (2026-12-18 Poiyomi 10.0 alpha review,
+                    // docs/decisions.md "Attestation").
+                    if (IsPoiyomiTenZeroAlphaRecord(captured))
+                    {
+                        alpha = captured.Family ==
+                            CapturedAlphaMaterialFamily.PoiyomiTwoPass
+                            ? Poiyomi100MaterialSemantics
+                                .InterpretVerifiedTwoPassAlpha(
+                                    captured.Evidence, out unknownReason)
+                            : Poiyomi100MaterialSemantics
+                                .InterpretVerifiedAlpha(
+                                    captured.Evidence, out unknownReason);
+                        break;
+                    }
+
                     // The generation gate runs in both entries. The
                     // transferred entry skips the identity verify, but a
                     // measured 10.0 row must never reach the 9.3 alpha

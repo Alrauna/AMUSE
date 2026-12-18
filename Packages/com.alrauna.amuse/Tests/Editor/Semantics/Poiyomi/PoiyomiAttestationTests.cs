@@ -154,10 +154,16 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
             Assert.That(row.IsTwoPass, Is.EqualTo(expectedTwoPass));
             Assert.That(
-                row.AlphaSeparationAdmitted || row.LockedOriginalAdmitted ||
-                    row.AtlasRouteReviewed,
+                row.AlphaSeparationAdmitted, Is.True,
+                "the 2026-12-18 Poiyomi 10.0 alpha review read the " +
+                "installed 10.0.29 source");
+            Assert.That(
+                row.AdmitsNineThreeAlpha, Is.False,
+                "no 10.0 row reaches the 9.3 alpha rules");
+            Assert.That(
+                row.LockedOriginalAdmitted || row.AtlasRouteReviewed,
                 Is.False,
-                "no feature admits a 10.0 row before its own review");
+                "no other feature admits a 10.0 row before its own review");
         }
     }
 }

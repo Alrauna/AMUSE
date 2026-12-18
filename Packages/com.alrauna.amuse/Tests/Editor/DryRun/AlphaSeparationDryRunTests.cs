@@ -1902,14 +1902,15 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
 
         // --- Falsifier: an already-opaque read keyed on the family alone. ---
         // The closed capture keeps a measured Poiyomi 10.0 material with
-        // the Poiyomi family, so the slot can report its own row reason.
-        // A read that checks only the family runs the 9.3 opaque rule on
-        // it. Both materials below carry every canonical 9.3 opacity
-        // fact. The 9.3 material is the no-op guard: the same inputs
-        // classify as already opaque. The 10.0 material must not
-        // (2026-12-17 Poiyomi 10.0 row measurement).
+        // the Poiyomi family. A read that checks only the family runs the
+        // 9.3 opaque rule on it, and a read that keeps every measured 10.0
+        // record off the opaque rules never answers it. Both materials
+        // below carry every canonical opacity fact. The 9.3 material is
+        // the no-op guard. The admitted 10.0.29 material takes the 10.0
+        // verdict through the 10.0 conversion (2026-12-18 Poiyomi 10.0
+        // alpha review).
         [Test]
-        public void ATenZeroPoiyomiSlotNeverGetsTheNineThreeAlreadyOpaqueVerdict()
+        public void ATenZeroPoiyomiSlotTakesTheTenZeroAlreadyOpaqueVerdict()
         {
             Assert.That(
                 DeriveAlreadyOpaqueFor(
@@ -1920,8 +1921,8 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             Assert.That(
                 DeriveAlreadyOpaqueFor(
                     PoiyomiSourceAttestation.TenZeroMainShaderGuid),
-                Is.EqualTo(new[] { false }),
-                "a 10.0 slot must never take the 9.3 already-opaque rule");
+                Is.EqualTo(new[] { true }),
+                "an admitted 10.0 slot takes the 10.0 already-opaque verdict");
         }
 
         /// <summary>

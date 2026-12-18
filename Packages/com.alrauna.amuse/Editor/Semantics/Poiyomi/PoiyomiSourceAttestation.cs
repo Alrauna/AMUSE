@@ -216,16 +216,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // row: a material locked with no keyword of a keyword set
             // that has no `_` entry passes the reproduction and renders
             // differently (P10-LK-020). The flip waits for a keyword-set
-            // guard. No 10.0.32 source is installed, so the 10.0.32 rows
-            // are also unreviewed. Every other feature flag stays false
-            // until its own review.
+            // guard. The 2026-12-18 Poiyomi 10.0 alpha review read the
+            // installed 10.0.29 source, so only the two 10.0.29 rows
+            // admit alpha separation, through the 10.0 frontend
+            // (Poiyomi100MaterialSemantics); no 9.3 alpha rule reads them.
+            // No 10.0.32 source is installed, so the 10.0.32 rows stay
+            // unreviewed for every feature (H4). Every other feature flag
+            // stays false until its own review.
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,
                 false,
                 TenZeroMainShaderGuid,
                 TenZero29MainNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
-                alphaSeparationAdmitted: false,
+                alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
                 atlasRouteReviewed: false),
             new PoiyomiAdmittedSource(
@@ -234,7 +238,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZeroTwoPassShaderGuid,
                 TenZero29TwoPassNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
-                alphaSeparationAdmitted: false,
+                alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
                 atlasRouteReviewed: false),
             new PoiyomiAdmittedSource(
