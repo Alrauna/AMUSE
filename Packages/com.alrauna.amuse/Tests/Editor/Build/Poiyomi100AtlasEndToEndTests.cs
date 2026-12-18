@@ -340,6 +340,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Action<Material> setup,
             params string[] companions)
         {
+            RunCase(twoPass, caseName, setup, companions, Array.Empty<string>());
+        }
+
+        /// <summary>
+        /// The case body with bound textures: each bound texture is one
+        /// shared source on both materials, its route keeps it bound at
+        /// another coordinate, and it must change the source frame too,
+        /// so a page that moved it would show.
+        /// </summary>
+        private void RunCase(
+            bool twoPass,
+            string caseName,
+            Action<Material> setup,
+            string[] companions,
+            string[] bound)
+        {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewAtlasOnlyRoot("AMUSE poiyomi 10 atlas " + caseName);
             AmusePlatformFinishState state = null;
@@ -348,10 +364,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 using var capture = new PoiyomiReviewedFixture();
                 var first = NewCaseMaterial(twoPass, caseName + " first", companions);
                 var second = NewCaseMaterial(twoPass, caseName + " second", companions);
-                var alternates = companions.ToDictionary(
-                    companion => companion,
-                    companion => ImportPatternTexture(
-                        caseName + " " + companion + " alternate",
+                foreach (var texture in bound)
+                {
+                    var shared = ImportPatternTexture(
+                        caseName + " " + texture, CompanionFirst, CompanionLast);
+                    first.SetTexture(texture, shared);
+                    second.SetTexture(texture, shared);
+                }
+
+                var alternates = companions.Concat(bound).ToDictionary(
+                    texture => texture,
+                    texture => ImportPatternTexture(
+                        caseName + " " + texture + " alternate",
                         Inverse(CompanionFirst),
                         Inverse(CompanionLast)));
                 // Asset imports can reset material keywords, so the
@@ -366,6 +390,16 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Assert.That(
                         route.UseOf(first, false), Is.EqualTo(AtlasRouteUse.Uv0),
                         "the first material must move " + companion);
+                }
+
+                foreach (var texture in bound)
+                {
+                    var route = AtlasRouteTable.Poiyomi100ReviewedMainColor
+                        .CompanionRoutes.Single(entry => entry.Property == texture);
+                    Assert.That(
+                        route.UseOf(first, false),
+                        Is.EqualTo(AtlasRouteUse.OtherCoordinates),
+                        "the first material must keep " + texture + " bound");
                 }
 
                 var firstUse = capture.CaptureSingle(first);
@@ -398,21 +432,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AssertFrameShowsTheSubject(secondBefore, caseName + " second source");
 
                 var insensitive = new List<string>();
-                foreach (var companion in companions)
+                foreach (var texture in companions.Concat(bound))
                 {
                     var probe = Track(new Material(first));
-                    probe.SetTexture(companion, alternates[companion]);
+                    probe.SetTexture(texture, alternates[texture]);
                     var change = LargestChannelDifference(
                         firstBefore, harness.Render(probe, firstMesh));
                     if (change <= 1)
                     {
-                        insensitive.Add(companion + " changed by " + change);
+                        insensitive.Add(texture + " changed by " + change);
                     }
                 }
 
                 Assert.That(
                     insensitive, Is.Empty,
-                    "each companion must change the source frame");
+                    "each companion and bound texture must change the" +
+                    " source frame");
 
                 var context = AvatarProcessor.ProcessAvatar(
                     root, AtlasEndToEndTests.AtlasEndToEndPlatform.Instance);
@@ -522,6 +557,94 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     material.EnableKeyword("POI_BLACKLIGHTMASKING");
                 },
                 "_BumpMap");
+        }
+
+        /// <summary>
+        /// Q4 emission (P10-AT-110, P10-AT-112): the emission map and
+        /// mask of the first slot move at selector 0 with the sampler
+        /// of the main texture, with center out and the curve off.
+        /// </summary>
+        [Test]
+        public void EmissionSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "emission",
+                material =>
+                {
+                    material.SetFloat("_EnableEmission", 1f);
+                    material.EnableKeyword("_EMISSION");
+                    material.SetFloat("_EmissionStrength", 0.5f);
+                    material.SetColor("_EmissionColor", Color.white);
+                },
+                "_EmissionMap",
+                "_EmissionMask");
+        }
+
+        /// <summary>
+        /// Q8 hextile (P10-AT-120, P10-AT-121): with every stochastic
+        /// flag at 0, hextile mode samples plainly, so the main page and
+        /// the bump page render as the source did.
+        /// </summary>
+        [Test]
+        public void HextileModeSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "hextile",
+                material =>
+                {
+                    WrappedLighting(material);
+                    material.SetFloat("_StochasticMode", 1f);
+                    material.DisableKeyword("_STOCHASTICMODE_DELIOT_HEITZ");
+                    material.EnableKeyword("_STOCHASTICMODE_HEXTILE");
+                },
+                "_BumpMap");
+        }
+
+        /// <summary>
+        /// Q3 matcap (P10-AT-134, P10-AT-136): the mask moves at
+        /// selector 0, and the matcap texture stays bound at its view
+        /// coordinate, one shared source on both materials.
+        /// </summary>
+        [Test]
+        public void MatcapSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "matcap",
+                material =>
+                {
+                    material.SetFloat("_MatcapEnable", 1f);
+                    material.EnableKeyword("POI_MATCAP0");
+                },
+                new[] { "_MatcapMask" },
+                new[] { "_Matcap" });
+        }
+
+        /// <summary>
+        /// Q3 rim lighting (P10-AT-143): the mask and the color texture
+        /// of the Poiyomi rim style move at selector 0.
+        /// </summary>
+        [Test]
+        public void RimLightingSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "rim",
+                material =>
+                {
+                    material.SetFloat("_EnableRimLighting", 1f);
+                    material.EnableKeyword("_GLOSSYREFLECTIONS_OFF");
+                    material.SetFloat("_RimStrength", 1f);
+                    material.SetFloat("_RimBrightness", 0.4f);
+                },
+                "_RimMask",
+                "_RimTex");
         }
     }
 }
