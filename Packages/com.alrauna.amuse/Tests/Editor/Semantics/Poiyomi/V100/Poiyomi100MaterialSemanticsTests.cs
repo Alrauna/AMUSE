@@ -137,7 +137,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 relevance,
                 Is.SameAs(PoiyomiMaterialSemantics.AlphaEvidenceRequest));
-            Assert.That(capture.CaptureKeywords, Is.False);
+            // The 9.3 keyword gates read the captured keywords, and an
+            // uncaptured keyword list refuses them.
+            Assert.That(capture.CaptureKeywords, Is.True);
             Assert.That(
                 UnityMaterialSemantics.AlphaPredicateRequestFor(
                     material, family),
