@@ -46,8 +46,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// True when the material carries an Animated override tag for
-        /// the name and the tag text parses as an int other than 0
-        /// (Y3). Strict mode reads it for an isNotAnimated clause.
+        /// the name and the tag text is not exactly "0", as Thry 2.74.4
+        /// reads it (Y3). Strict mode reads it for an isNotAnimated
+        /// clause.
         /// </summary>
         bool HasNonZeroAnimatedTag(string propertyName);
     }
@@ -197,7 +198,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// Answers one isNotAnimated clause. RemovalEvidence mode holds,
         /// because the removal proves the clause held at lock time
         /// (A6.2). Strict mode reads the real Animated tag (Y3). The
-        /// clause holds when the tag is not a nonzero number. An
+        /// clause holds when the tag is absent or exactly "0". An
         /// operand that is not one bare identifier sits outside the
         /// accepted forms, so strict mode refuses it.
         /// </summary>

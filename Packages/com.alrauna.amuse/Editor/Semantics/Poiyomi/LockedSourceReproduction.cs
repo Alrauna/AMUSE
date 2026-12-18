@@ -70,6 +70,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         private const string IfndefRemovedDetail =
             "A removed inverse keyword block needs its keyword present on the material.";
 
+        private const string KeywordSetEmptyDetail =
+            "A removed keyword block belongs to a keyword set that the material leaves empty.";
+
         private const string ConditionDetail =
             "A removed condition block does not hold on the material.";
 
@@ -426,6 +429,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     if (ContainsName(reproduced.Keywords, block.ConditionOrKeyword))
                     {
                         return IfdefRemovedDetail;
+                    }
+
+                    // Keyword off does not mean code off when the
+                    // keyword belongs to a set without a '_'
+                    // placeholder. A material with no keyword of the
+                    // set draws the first keyword of the set, while
+                    // the lock compiled the no-keyword branch.
+                    if (InEmptyPlaceholderFreeSet(
+                            block.ConditionOrKeyword, reproduced.Keywords))
+                    {
+                        return KeywordSetEmptyDetail;
                     }
                 }
                 else if (block.Kind == LockedBlockKind.Ifndef)
@@ -923,6 +937,40 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 {
                     return true;
                 }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the keyword belongs to a placeholder free keyword
+        /// set of the reviewed 9.3 rows, and the names hold no keyword
+        /// of that set. Every admitted locked original names a 9.3
+        /// source. A test re-derives the sets from the reviewed bundled
+        /// rows. The release rows hold the same sets, because K5
+        /// requires their text from SubShader onward to equal the
+        /// bundled files, so a release row source uses the same list.
+        /// </summary>
+        private static bool InEmptyPlaceholderFreeSet(
+            string keyword, IReadOnlyList<string> names)
+        {
+            foreach (var set in AtlasRouteTable.PoiyomiReviewedMainColor
+                         .PlaceholderFreeKeywordSets)
+            {
+                if (!ContainsName(set, keyword))
+                {
+                    continue;
+                }
+
+                foreach (var member in set)
+                {
+                    if (ContainsName(names, member))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
             }
 
             return false;

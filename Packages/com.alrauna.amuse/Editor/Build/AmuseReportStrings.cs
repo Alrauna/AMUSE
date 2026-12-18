@@ -1382,6 +1382,18 @@ namespace Alrauna.Amuse.Editor.Build
                 "the outline texture the filter, wrap, and anisotropy " +
                 "settings of the main texture.",
 
+            ["amuse.atlas.KeywordSetUnset"] =
+                "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
+            ["amuse.atlas.KeywordSetUnset:description"] =
+                "The material turns on no keyword of a shader mode. " +
+                "Unity then draws the first keyword of the mode. The " +
+                "atlas route reads the mode as off, so it cannot " +
+                "follow the shader. The slot keeps its original " +
+                "bindings.{5}",
+            ["amuse.atlas.KeywordSetUnset:hint"] =
+                "Pick the mode again in the shader inspector. Then the " +
+                "material turns on one keyword of the mode.",
+
             // --- Atlas refusal short causes ---
             // The inspector view and the summary line name a cause
             // with these lower case phrases.
@@ -1463,6 +1475,8 @@ namespace Alrauna.Amuse.Editor.Build
                 "a route texture size does not fit the main texture size",
             ["amuse.atlas.RouteSamplerMismatch:short"] =
                 "the outline texture sampler differs from the main texture sampler",
+            ["amuse.atlas.KeywordSetUnset:short"] =
+                "a shader mode has no keyword on",
 
             // --- Atlas summary ---
             ["amuse.atlas.Summary"] =

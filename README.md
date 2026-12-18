@@ -91,6 +91,7 @@ The other causes refuse one slot:
 - A property block targets the member texture, its transform, or a condition property.
 - The shader matches no attested row, the material is locked, or the attested row has no route table.
 - A feature keyword or a required value is outside the route.
+- On a reviewed Poiyomi row, the material turns on no keyword of a shader mode that has no off state. Unity then draws the first keyword of the mode.
 - The main texture is missing. The main texture or a companion texture is not 2D, not an asset on disk, or in a format or wrap mode the page cannot copy. A companion size is not the main size divided by one power of two.
 - On an outline row, a companion reads the main texture sampler, and the outline texture sampler differs from the main texture sampler.
 - The tiling or offset is not identity.

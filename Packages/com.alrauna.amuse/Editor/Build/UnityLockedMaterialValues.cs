@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -189,19 +188,16 @@ namespace Alrauna.Amuse.Editor.Build
         /// Reads the Animated override tag of one property (Y3). The
         /// tag name is the property name plus the Animated suffix. The
         /// read uses the serialized tag map like every override tag
-        /// read (A5.10). True means the tag text parses as an int
-        /// other than 0 in the invariant culture. A missing or
-        /// unparseable tag means not animated, so the read answers
-        /// false.
+        /// read (A5.10). True means the tag is present and its text is
+        /// not exactly "0", which is the Thry 2.74.4 rule
+        /// (ShaderOptimizer.cs:703-706). Thry writes nonzero floats as
+        /// text such as "0.5", and it counts "true", "00" and "-0" as
+        /// animated too. A missing tag means not animated.
         /// </summary>
         public bool HasNonZeroAnimatedTag(string propertyName)
         {
             var text = OverrideTagOrNull(propertyName + AnimatedTagSuffix);
-            return int.TryParse(
-                text,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var parsed) && parsed != 0;
+            return text != null && text != "0";
         }
 
         /// <summary>

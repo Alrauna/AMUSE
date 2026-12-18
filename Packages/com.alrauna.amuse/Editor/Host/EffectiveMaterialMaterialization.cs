@@ -70,7 +70,7 @@ namespace Alrauna.Amuse.Editor.Host
                         TouchesSchema(schema, perIndex[index]));
                 if (schema != null && touches)
                 {
-                    var clone = UnityEngine.Object.Instantiate(material);
+                    var clone = CloneWithSourceKeywords(material);
                     createdClones.Add(clone);
                     ApplyBlock(clone, schema, wide);
                     ApplyBlock(clone, schema, perIndex[index]);
@@ -134,7 +134,7 @@ namespace Alrauna.Amuse.Editor.Host
 
                     if (wideTouches || slotTouches)
                     {
-                        effective = UnityEngine.Object.Instantiate(material);
+                        effective = CloneWithSourceKeywords(material);
                         createdClones.Add(effective);
                         if (wideTouches)
                         {
@@ -154,6 +154,24 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return materializedAny ? result : admittedMaterials;
+        }
+
+        /// <summary>
+        /// Instantiates a capture clone that draws with the source's
+        /// keyword set. Unity re-derives toggle keywords from their floats
+        /// at an instantiated material's first property access, so a
+        /// keyword the source carries against its toggle float (for
+        /// example DISTORT with _EnableDissolve at 0) would turn off on the
+        /// clone while the source still draws with it. One access forces
+        /// that re-derivation, and the source set is then written back;
+        /// later reads and writes keep it.
+        /// </summary>
+        private static Material CloneWithSourceKeywords(Material material)
+        {
+            var clone = UnityEngine.Object.Instantiate(material);
+            clone.HasProperty("_MainTex");
+            clone.shaderKeywords = material.shaderKeywords;
+            return clone;
         }
 
         private static int SingleOccupiedSlot(
