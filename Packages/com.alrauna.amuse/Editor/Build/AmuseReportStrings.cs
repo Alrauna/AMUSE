@@ -829,6 +829,152 @@ namespace Alrauna.Amuse.Editor.Build
                 "renamed properties of this locked material, then run " +
                 "the build again.",
 
+            // --- Merge avatar refusals ---
+            ["amuse.merge.ExtraMemoryOutOfRange"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.ExtraMemoryOutOfRange:description"] =
+                "Extra Memory must be from 0 to 500 MB. Every " +
+                "material slot keeps its material.",
+            ["amuse.merge.ExtraMemoryOutOfRange:hint"] =
+                "Set Extra Memory to a value from 0 to 500 MB.",
+
+            ["amuse.merge.UnsupportedBuildTarget"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.UnsupportedBuildTarget:description"] =
+                "Material merging runs only for Windows builds. Every " +
+                "material slot keeps its material.",
+            ["amuse.merge.UnsupportedBuildTarget:hint"] =
+                "Build for Windows to use material merging.",
+
+            ["amuse.merge.AnimationGraphUnavailable"] =
+                "AMUSE did not merge the materials of this avatar.",
+            ["amuse.merge.AnimationGraphUnavailable:description"] =
+                "AMUSE could not read the animation graph of the " +
+                "avatar. Every material slot keeps its material.",
+            ["amuse.merge.AnimationGraphUnavailable:hint"] =
+                "Check the console for the animation graph error, " +
+                "then build again.",
+
+            // --- Merge summary, groups and refused uses ---
+            ["amuse.merge.Summary"] =
+                "AMUSE merged {0} out of {1} material slots.",
+            ["amuse.merge.Summary:description"] =
+                "AMUSE built {2}. The groups add {3} of memory. " +
+                "Merged slots that save a draw call only when d4rk " +
+                "merges their meshes: {4}.{5}",
+            ["amuse.merge.Summary:hint"] =
+                "Each group has its own entry. Each slot that did not " +
+                "merge has its own entry with the exact cause.",
+
+            ["amuse.merge.Group"] =
+                "AMUSE built merge group {0} for the shader row '{1}'.",
+            ["amuse.merge.Group:description"] =
+                "The group draws {2} with one material. {3} {4} {5} " +
+                "The group adds {6} of memory.\n\nSlots:\n{7}",
+            ["amuse.merge.Group:hint"] =
+                "Nothing is wrong. Each merged slot keeps its values and " +
+                "its fallback. With Allow Draw Order Change on, opaque " +
+                "slots that did not draw next to each other can now " +
+                "draw in another order. Overlapping parts at equal " +
+                "depth can then look different. Turn the setting off " +
+                "if you see that.",
+
+            ["amuse.merge.Mode.WithinRenderer"] =
+                "AMUSE joined the slots into one part of their mesh.",
+            ["amuse.merge.Mode.SharedForD4rk"] =
+                "The slots share one material, and d4rk merges their " +
+                "meshes.",
+            ["amuse.merge.Stage.Canonical"] =
+                "Their materials render alike, so the group uses one " +
+                "of them unchanged.",
+            ["amuse.merge.Stage.Generated"] =
+                "A generated shader reads the values of each ID.",
+            ["amuse.merge.Route.Shared"] = "is shared",
+            ["amuse.merge.Route.AtlasPage"] = "is on an atlas page",
+            ["amuse.merge.Route.ArrayLayer"] = "is in a texture array",
+
+            ["amuse.merge.UseRefused"] =
+                "AMUSE did not merge material slot {0} of renderer " +
+                "'{1}' ({2}).",
+            ["amuse.merge.UseRefused:description"] =
+                "The cause: {3}. The slot keeps its material.{4}",
+            ["amuse.merge.UseRefused:hint"] =
+                "The last sentence names the value that stopped the " +
+                "merge. Change that value if you want AMUSE to merge " +
+                "this slot.",
+
+            // --- Merge use refusal short causes ---
+            // The summary line and each refused use line name a cause
+            // with these lower case phrases.
+            ["amuse.mergeUse.AnimationGraphUnavailable:short"] =
+                "the animation graph could not be read",
+            ["amuse.mergeUse.UnsupportedRenderer:short"] =
+                "the renderer is not a mesh renderer or a skinned mesh " +
+                "renderer",
+            ["amuse.mergeUse.MissingMesh:short"] =
+                "the renderer has no mesh",
+            ["amuse.mergeUse.MissingMaterial:short"] =
+                "the slot has no material",
+            ["amuse.mergeUse.NonTriangleTopology:short"] =
+                "the mesh part of the slot is not made of triangles",
+            ["amuse.mergeUse.SlotSharesSubmesh:short"] =
+                "the slot draws a mesh part that another slot draws too",
+            ["amuse.mergeUse.AnimatedRendererShape:short"] =
+                "an animation changes the mesh or the slot count",
+            ["amuse.mergeUse.UnattestedShader:short"] =
+                "the shader is not a supported version",
+            ["amuse.mergeUse.NoMergeModel:short"] =
+                "AMUSE cannot merge this kind of shader",
+            ["amuse.mergeUse.PropertyBlockOnDifferingProperty:short"] =
+                "a property block sets a value that differs between " +
+                "the slots",
+            ["amuse.mergeUse.UnrecognizedRendererBinding:short"] =
+                "an animation changes a renderer value that AMUSE " +
+                "does not know",
+            ["amuse.mergeUse.ParticleSystemUsesSlot:short"] =
+                "a particle system emits from the renderer",
+            ["amuse.mergeUse.RenderStateDiffers:short"] =
+                "the render state differs from the other slots",
+            ["amuse.mergeUse.KeywordsDiffer:short"] =
+                "the shader keywords differ from the other slots",
+            ["amuse.mergeUse.PassStateDiffers:short"] =
+                "the enabled shader passes differ from the other slots",
+            ["amuse.mergeUse.FallbackValueDiffers:short"] =
+                "a value the shader fallback reads differs from the " +
+                "other slots",
+            ["amuse.mergeUse.DrawOrderNotContiguous:short"] =
+                "merging would change the draw order",
+            ["amuse.mergeUse.BlendedAcrossRenderers:short"] =
+                "the slot blends with a slot on another renderer",
+            ["amuse.mergeUse.IdChannelInUse:short"] =
+                "the mesh already holds data where AMUSE writes the " +
+                "material ID",
+            ["amuse.mergeUse.IdChannelReadByMaterial:short"] =
+                "a material reads the channel that holds the material ID",
+            ["amuse.mergeUse.SharedMeshAssignmentDiffers:short"] =
+                "another renderer uses the same mesh and merges it " +
+                "differently",
+            ["amuse.mergeUse.TextureNotMergeable:short"] =
+                "a texture cannot reach every slot of the group",
+            ["amuse.mergeUse.AnimatedPropertyNotAdmitted:short"] =
+                "an animation changes a value that AMUSE cannot merge",
+            ["amuse.mergeUse.SwapGroupNotClosed:short"] =
+                "a clip swaps some of these slots but not the others",
+            ["amuse.mergeUse.TableLimit:short"] =
+                "the group has too many materials or too many values",
+            ["amuse.mergeUse.ExtraMemoryBudget:short"] =
+                "the group needs more memory than Extra Memory allows",
+            ["amuse.mergeUse.SourceAcquisitionFailed:short"] =
+                "AMUSE could not read a source texture of the group",
+            ["amuse.mergeUse.IdChannelDisabledByD4rk:short"] =
+                "d4rk writes the channel that holds the material ID",
+            ["amuse.mergeUse.ShaderRewrittenByD4rk:short"] =
+                "d4rk rewrites every shader, the merge shaders too",
+            ["amuse.mergeUse.IdChannelWouldChangeD4rkMerge:short"] =
+                "the material ID could stop d4rk from merging a mesh",
+            ["amuse.mergeUse.RendererPathShared:short"] =
+                "another renderer of the avatar has the same path",
+
             // --- Atlas refusals ---
             ["amuse.atlas.UnsupportedBuildTarget"] =
                 "AMUSE did not atlas this avatar.",
@@ -1349,14 +1495,16 @@ namespace Alrauna.Amuse.Editor.Build
                 "AMUSE changed the avatar from {0} to {1} material slots.",
             ["amuse.footprint.Summary:description"] =
                 "The mesh renderers of the avatar held {0} material " +
-                "slots before AMUSE and {1} after. The 2D textures of " +
-                "their assigned materials used {2} before AMUSE and " +
-                "{3} after. AMUSE counts each texture once. A texture " +
-                "that only an animation assigns does not count.",
+                "slots before AMUSE and {1} after. The 2D textures and " +
+                "texture arrays of their assigned materials used {2} " +
+                "before AMUSE and {3} after. AMUSE counts each texture " +
+                "once. A texture that only an animation assigns does " +
+                "not count.",
             ["amuse.footprint.Summary:hint"] =
                 "Each alpha separation split adds one material slot. " +
-                "Atlas pages add texture memory. VRChat ranks the " +
-                "avatar by its own rules. Compare these numbers with " +
+                "Atlas pages and texture arrays add texture memory. " +
+                "VRChat ranks the avatar by its own rules. Compare " +
+                "these numbers with " +
                 "the performance rank that the VRChat SDK shows.",
 
             // --- Atlas page sets ---
@@ -1449,6 +1597,29 @@ namespace Alrauna.Amuse.Editor.Build
         {
             return Prefix + "atlas." + cause;
         }
+
+        /// <summary>
+        /// The report key for one avatar-scope merge refusal. The
+        /// refusal vocabulary maps one-to-one, and
+        /// <see cref="MergeAvatarRefusal.None"/> never names a fact
+        /// because the report helper rejects it outright.
+        /// </summary>
+        internal static string MergeKey(MergeAvatarRefusal cause)
+        {
+            return Prefix + "merge." + cause;
+        }
+
+        /// <summary>
+        /// The report key stem of one use-scope merge refusal. The
+        /// summary line and the refused use line read its short cause
+        /// phrase. <see cref="MergeUseRefusal.None"/> never names a
+        /// fact, because the refusal record rejects it.
+        /// </summary>
+        internal static string MergeUseKey(MergeUseRefusal cause)
+        {
+            return Prefix + "mergeUse." + cause;
+        }
+
         /// <summary>
         /// The report key for one texture capture refusal family. The slot
         /// resolution carries the refusal records; a report names the exact

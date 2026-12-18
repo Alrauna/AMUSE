@@ -102,6 +102,73 @@ namespace Alrauna.Amuse.Editor.Build
         internal HashSet<UnityEngine.Object> AmuseOwnedObjects { get; } =
             new HashSet<UnityEngine.Object>();
 
+        /// <summary>True once the merge pass ran for this build. The
+        /// pass throws on a second run, so the flag is the once-only
+        /// guard of the seventh pass.</summary>
+        internal bool HasMergeExecuted { get; set; }
+
+        /// <summary>True when the merge pass passed every avatar-scope
+        /// gate and reached its analysis point.</summary>
+        internal bool ReachedMergeAnalysis { get; set; }
+
+        /// <summary>
+        /// The avatar-scope merge refusal, or
+        /// <see cref="Build.MergeAvatarRefusal.None"/> while no merge
+        /// gate has refused. The use-scope refusals sit in
+        /// <see cref="MergeUseRefusals"/>.
+        /// </summary>
+        internal MergeAvatarRefusal MergeAvatarRefusal { get; set; }
+
+        /// <summary>
+        /// Why the shared-material mode for d4rk is off, or
+        /// <see cref="Build.D4rkSharingLimit.None"/> when no limit
+        /// applies.
+        /// </summary>
+        internal D4rkSharingLimit D4rkSharingLimit { get; set; }
+
+        /// <summary>
+        /// Every use refusal the merge pass recorded, in record order.
+        /// The merge report emits one line per entry.
+        /// </summary>
+        internal IReadOnlyList<MergeUseRefusalRecord> MergeUseRefusals =>
+            mergeUseRefusals;
+
+        private readonly List<MergeUseRefusalRecord> mergeUseRefusals =
+            new List<MergeUseRefusalRecord>();
+
+        /// <summary>
+        /// Records one use-scope merge refusal. The record itself
+        /// rejects <see cref="MergeUseRefusal.None"/>.
+        /// </summary>
+        internal void RecordMergeUseRefusal(MergeUseRefusalRecord r)
+        {
+            if (r == null)
+            {
+                throw new ArgumentNullException(nameof(r));
+            }
+
+            mergeUseRefusals.Add(r);
+        }
+
+        /// <summary>
+        /// Every merge group the merge pass built and kept, in plan
+        /// order. The merge report emits one line per entry.
+        /// </summary>
+        internal List<MergeGroupRecord> MergeGroups { get; } =
+            new List<MergeGroupRecord>();
+
+        /// <summary>How many renderer slots the merge capture saw.</summary>
+        internal int MergeSlotCount { get; set; }
+
+        /// <summary>How many uses the merge pass moved into a kept group.</summary>
+        internal int MergedUseCount { get; set; }
+
+        /// <summary>The bytes the kept groups add against the Extra Memory budget.</summary>
+        internal long MergeAddedBytes { get; set; }
+
+        /// <summary>How many merged uses save a draw call only when d4rk merges their meshes.</summary>
+        internal int D4rkDependentUseCount { get; set; }
+
         /// <summary>
         /// True when the barrier passed every shared avatar-scope
         /// gate: the lifecycle verdict, the opt-in component on the
@@ -113,11 +180,12 @@ namespace Alrauna.Amuse.Editor.Build
         internal bool SharedGatesPassed { get; set; }
 
         /// <summary>
-        /// The material slots and 2D texture bytes of the avatar as
+        /// The material slots and texture bytes of the avatar as
         /// AMUSE found it. The barrier captures it once when the shared
         /// gates pass, before any AMUSE mutation. It stays null when
-        /// the shared gates did not pass. The atlas pass compares it
-        /// with the final state for the footprint report.
+        /// the shared gates did not pass. The merge pass, the last
+        /// AMUSE pass, compares it with the final state for the
+        /// footprint report.
         /// </summary>
         internal AvatarFootprint FootprintBefore { get; set; }
 
@@ -413,13 +481,23 @@ namespace Alrauna.Amuse.Editor.Build
             // pass reads them. It runs behind the shared gate verdict
             // the barrier recorded, so it repeats no shared gate.
             sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
+
+            // The merge pass is the seventh and last pass,
+            // extension-free and after the atlas pass (spec 6.1): it
+            // reads the final references of alpha separation and
+            // atlasing, so it can merge the opaque slots that alpha
+            // separation added and win back their draw call. It runs
+            // behind the shared gate verdict the barrier recorded, so
+            // it repeats no shared gate. As the last pass it reports
+            // the footprint of the whole AMUSE run.
+            sequence.Run(MergePass.PassName, MergePass.Execute);
         }
 
         /// <summary>
         /// Test-only override for the shared build-target read. Null in
-        /// production. The barrier pass, the atlas pass, and the apply
-        /// staleness guard are the consumers; every other editor read
-        /// site keeps the real setting.
+        /// production. The barrier pass, the atlas pass, the merge
+        /// pass, and the apply staleness guard are the consumers;
+        /// every other editor read site keeps the real setting.
         /// </summary>
         internal static Func<BuildTarget> ActiveBuildTargetForTests = null;
 
@@ -429,9 +507,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// otherwise the real active build target. Tests set and
         /// restore the override so EditMode runs never switch the
         /// editor's own build target. Internal because the barrier
-        /// pass and the atlas pass capture through it and the apply
-        /// staleness guard re-selects through it, all across the
-        /// class boundary.
+        /// pass, the atlas pass, and the merge pass capture through it
+        /// and the apply staleness guard re-selects through it, all
+        /// across the class boundary.
         /// </summary>
         internal static BuildTarget ActiveBuildTarget()
         {

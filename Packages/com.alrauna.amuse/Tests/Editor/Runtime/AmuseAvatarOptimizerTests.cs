@@ -138,6 +138,50 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
 
+        [Test]
+        public void ANewComponentHasMaterialMergingOffAndTheNormalBudget()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                Assert.That(component.MaterialMergingEnabled, Is.False);
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
+                Assert.That(component.AllowAddedShaderWork, Is.False);
+                Assert.That(component.AllowDrawOrderChange, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void AComponentSavedBeforeMergingExistedReadsMergingOff()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                // A payload saved before merging existed carries none of
+                // the four merge fields. Its atlas switch is on, so the
+                // load is observable.
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                var legacyJson =
+                    "{\"MonoBehaviour\":{\"_atlasingEnabled\":true}}";
+                EditorJsonUtility.FromJsonOverwrite(legacyJson, component);
+                Assert.That(component.AtlasingEnabled, Is.True,
+                    "the legacy payload must load");
+                Assert.That(component.MaterialMergingEnabled, Is.False);
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
+                Assert.That(component.AllowAddedShaderWork, Is.False);
+                Assert.That(component.AllowDrawOrderChange, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         private static IEnumerable<TestCaseData> SwitchFieldRows()
         {
             // The reveal toggle stores on the component, so the engine
@@ -260,6 +304,35 @@ namespace Alrauna.Amuse.Tests.Editor
                     Is.EqualTo(8192));
                 Assert.That(component.ProtectedMipLevelCount,
                     Is.EqualTo(1));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ResetRestoresTheNormalExtraMemoryBudget()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                var serializedObject = new SerializedObject(component);
+                serializedObject.FindProperty("_extraMemoryMegabytes")
+                    .intValue = 100;
+                serializedObject.ApplyModifiedProperties();
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(100));
+
+                // Unity's context-menu Reset is a private magic method. The
+                // test calls it through reflection like the inspector does.
+                var reset = typeof(AmuseAvatarOptimizer).GetMethod(
+                    "Reset", BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.That(reset, Is.Not.Null,
+                    "AmuseAvatarOptimizer.Reset method pin");
+                reset.Invoke(component, null);
+
+                Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
             }
             finally
             {

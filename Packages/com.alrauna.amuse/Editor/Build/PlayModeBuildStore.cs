@@ -333,7 +333,11 @@ namespace Alrauna.Amuse.Editor.Build
                 component.AllowDepthTestChange ? "1" : "0",
                 component.AtlasingEnabled ? "1" : "0",
                 component.MaximumAtlasPageSize,
-                component.ProtectedMipLevelCount);
+                component.ProtectedMipLevelCount,
+                component.MaterialMergingEnabled ? "1" : "0",
+                component.ExtraMemoryMegabytes,
+                component.AllowAddedShaderWork ? "1" : "0",
+                component.AllowDrawOrderChange ? "1" : "0");
         }
 
         public static void Save(PlayModeBuildRecord record)
