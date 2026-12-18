@@ -24,6 +24,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 VendorOptInGate.ProductionOrderDispatch,
                 Is.EqualTo("AMUSE_PRODUCTION_ORDER_DISPATCH"));
+            Assert.That(
+                VendorOptInGate.MergeMeasurement,
+                Is.EqualTo("AMUSE_MERGE_MEASUREMENT"));
         }
 
         [Test]

@@ -15,7 +15,7 @@ AMUSE (Alrauna's Material Understanding & Simplification Engine) is a nondestruc
 
 ## Layout
 
-- `AmusePlatformFinishPlugin.Configure()` registers the six `PlatformFinish` passes and states the order and the reason for each.
+- `AmusePlatformFinishPlugin.Configure()` registers the seven `PlatformFinish` passes and states the order and the reason for each.
 - `Editor/Build/` owns the NDMF lifecycle, gates, consent, and mutation. `Editor/Host/` captures evidence from live Unity objects. `Editor/Analysis/` is the pure proof core and never mutates Unity state. `Editor/Semantics/` attests shader identity first, then answers alpha semantics; its conversion recipes mutate only AMUSE-owned transients. `Editor/DryRun/` is the read-only preview. `Runtime/` holds `AmuseAvatarOptimizer`, which is `INDMFEditorOnly`.
 - `Packages/com.alrauna.amuse.research` is read-only Census tooling. It never ships in the product or the VPM listing.
 - C# must compile on Unity 2022.3 (the package floor, the gate admits 2022.3.22f1 and newer) and on 6000.0.67f1 (dev and CI). One public type per file, named like the file. Prefer `internal`. Namespaces mirror folders.

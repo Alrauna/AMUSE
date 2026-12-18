@@ -64,6 +64,106 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void TheMergePassRunsLastInPlatformFinish()
+        {
+            var names = ResolvedPlatformFinishPassNames();
+
+            Assert.That(names, Has.Count.GreaterThanOrEqualTo(2),
+                "fixture precondition: the resolver must list the" +
+                " AMUSE passes");
+            Assert.That(names[names.Count - 2],
+                Is.EqualTo(AtlasPass.PassName));
+            Assert.That(names[names.Count - 1],
+                Is.EqualTo(MergePass.PassName),
+                "the merge pass must be the last AMUSE pass, after the" +
+                " atlas pass");
+        }
+
+        /// <summary>
+        /// The display names of the AMUSE plugin's PlatformFinish
+        /// passes, in the order the NDMF resolver orders them. The
+        /// resolver is internal to NDMF, so the test reaches it by
+        /// reflection and resolves the production AMUSE plugin alone.
+        /// The resolver needs a platform. The test gives it a dedicated
+        /// platform, because a test platform must never claim the
+        /// VRChat avatar name (<see cref="PlatformProviderAuditTests"/>),
+        /// and the real VRChat platform needs the VRChat SDK. The
+        /// production plugin runs on the VRChat avatar platform only,
+        /// so on the dedicated platform the resolver keeps each AMUSE
+        /// pass in its resolved slot as a stub whose display name is
+        /// the original one behind an "Incompatible: " prefix. NDMF
+        /// orders the passes before it replaces the incompatible ones,
+        /// so the stub order is the production order.
+        /// </summary>
+        private static List<string> ResolvedPlatformFinishPassNames()
+        {
+            const string incompatiblePrefix = "Incompatible: ";
+            var ndmf = typeof(BuildContext).Assembly;
+            var resolverType = ndmf.GetType(
+                "nadena.dev.ndmf.PluginResolver", throwOnError: true);
+            var resolver = System.Activator.CreateInstance(
+                resolverType,
+                BindingFlags.Instance | BindingFlags.Public |
+                    BindingFlags.NonPublic,
+                null,
+                new object[]
+                {
+                    new[] { typeof(AmusePlatformFinishPlugin) },
+                    PassOrderTestPlatform.Instance,
+                    false,
+                },
+                null);
+            var phases = (System.Collections.IEnumerable)resolverType
+                .GetProperty(
+                    "Passes",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(resolver);
+
+            var names = new List<string>();
+            foreach (var entry in phases)
+            {
+                var tuple = (System.Runtime.CompilerServices.ITuple)entry;
+                if (!Equals(tuple[0], BuildPhase.PlatformFinish))
+                {
+                    continue;
+                }
+
+                foreach (var pass in (System.Collections.IEnumerable)tuple[1])
+                {
+                    var description = (string)pass.GetType()
+                        .GetProperty(
+                            "Description",
+                            BindingFlags.Instance |
+                                BindingFlags.NonPublic)
+                        .GetValue(pass);
+                    if (description.StartsWith(incompatiblePrefix))
+                    {
+                        description = description.Substring(
+                            incompatiblePrefix.Length);
+                    }
+
+                    if (description.StartsWith("AMUSE "))
+                    {
+                        names.Add(description);
+                    }
+                }
+            }
+
+            return names;
+        }
+
+        private sealed class PassOrderTestPlatform : INDMFPlatformProvider
+        {
+            internal static readonly PassOrderTestPlatform Instance =
+                new PassOrderTestPlatform();
+
+            public string QualifiedName =>
+                "com.alrauna.amuse.tests.pass-order";
+
+            public string DisplayName => "AMUSE pass order test";
+        }
+
+        [Test]
         public void PlatformFinishBarrierRunsAfterAnonymousOptimizingProducer()
         {
             using var armed = SyntheticPluginScope.Arm();
@@ -9514,6 +9614,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sequence.Run(
                     AtlasPass.PassName,
                     AtlasPass.Execute);
+
+                // Production pass seven: the merge pass runs last and
+                // reports the footprint.
+                sequence.Run(
+                    MergePass.PassName,
+                    MergePass.Execute);
             }
         }
 

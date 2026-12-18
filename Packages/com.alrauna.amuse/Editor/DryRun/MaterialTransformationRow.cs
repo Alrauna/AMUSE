@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 
 namespace Alrauna.Amuse.Editor.DryRun
@@ -355,6 +356,89 @@ namespace Alrauna.Amuse.Editor.DryRun
         internal static string AtlasNotAtlasedHeader(int count)
         {
             return "Not atlased ("
+                + count.ToString(CultureInfo.InvariantCulture) + ")";
+        }
+
+        internal static string MergeDisclosureSentence()
+        {
+            return "This view runs the merge analysis of a build on the "
+                + "avatar in the scene. A build can differ, because other "
+                + "tools and the earlier AMUSE steps change the avatar "
+                + "first. The d4rkAvatarOptimizer "
+                + "settings of a build can also differ. The build console "
+                + "lists the final merge results.";
+        }
+
+        internal static string MergeOffSentence()
+        {
+            return "Material Merging is off. Turn it on to see results.";
+        }
+
+        internal static string MergePlayModeSentence()
+        {
+            return "The merge view does not run in Play mode.";
+        }
+
+        internal static string MergeErroredSentence()
+        {
+            return "The merge view could not be computed. Press Refresh to "
+                + "try again.";
+        }
+
+        internal static string MergeSummarySentence(
+            int merged, int total, int groups, long addedBytes)
+        {
+            return merged.ToString(CultureInfo.InvariantCulture)
+                + " out of " + total.ToString(CultureInfo.InvariantCulture)
+                + " material slots merge into "
+                + CountPhrase(groups, "group", "groups") + ". The groups add "
+                + AmuseReports.ByteSizePhrase(addedBytes) + " of memory.";
+        }
+
+        /// <summary>
+        /// The mode of a planned group, in the present tense, because
+        /// the view runs before a build.
+        /// </summary>
+        internal static string MergeModeSentence(MergeGroupMode mode)
+        {
+            switch (mode)
+            {
+                case MergeGroupMode.WithinRenderer:
+                    return "AMUSE joins the slots into one part of their mesh.";
+                case MergeGroupMode.SharedForD4rk:
+                    return "The slots share one material, and "
+                        + "d4rkAvatarOptimizer merges their meshes.";
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(mode), mode, null);
+            }
+        }
+
+        /// <summary>The stage of a planned group, in the present tense.</summary>
+        internal static string MergeStageSentence(MergeStage stage)
+        {
+            switch (stage)
+            {
+                case MergeStage.Canonical:
+                    return "Their materials render alike, so the group uses "
+                        + "one of them unchanged.";
+                case MergeStage.Generated:
+                    return "A generated shader reads the values of each ID.";
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(stage), stage, null);
+            }
+        }
+
+        internal static string MergeD4rkDependentSentence()
+        {
+            return "This group saves draw calls only when "
+                + "d4rkAvatarOptimizer merges the meshes.";
+        }
+
+        internal static string MergeNotMergedHeader(int count)
+        {
+            return "Not merged ("
                 + count.ToString(CultureInfo.InvariantCulture) + ")";
         }
 
