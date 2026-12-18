@@ -73,6 +73,9 @@ Desktop.ini
 # Agent scratch: local specs, plans, and review packages. Never committed.
 .superpowers/
 
+# Scratch fixtures and build output of the gated merge measurement test.
+Assets/AmuseMergeMeasurement*
+
 # Vendor packages are a permanent part of this dev environment. The test
 # suites run against the installed vendor set of Packages/vpm-manifest.json.
 # Never commit them. Packages/.gitignore already ignores them. These cover Assets-side residue.

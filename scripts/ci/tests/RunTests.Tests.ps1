@@ -26,6 +26,20 @@ Describe 'Test runner' {
             return $path
         }
 
+        # Writes one ##utp test start or test end line in the shape of a
+        # Unity 6000.0 Editor log.
+        function New-UtpLine([string]$phase, [string]$name) {
+            return "##utp:{""type"":""TestStatus"",""phase"":""$phase"",""time"":1764518401000,""version"":2,""processId"":321,""name"":""$name"",""state"":""Inconclusive""}"
+        }
+
+        # The one test on the list of tests that compile a broken shader on
+        # purpose, and two shader error lines of the shape it logs.
+        $listedShaderTest = 'Alrauna.Amuse.Tests.Editor.Build.MergeShaderStoreTests.AShaderWithCompileErrorsThrows'
+        $expectedShaderLines = @(
+            "Shader error in 'Hidden/AMUSE/Merged/123/Toon': undeclared identifier 'amuseUndeclared' at line 12 (on d3d11)"
+            "Shader error in 'Hidden/AMUSE/Merged/123/Toon': 'vert': function must return a value at line 20 (on d3d11)"
+        )
+
         # Reads the value that follows one flag in an argument list. Returns
         # nothing when the flag is absent.
         function Get-ArgumentValue([string[]]$arguments, [string]$flag) {
@@ -157,7 +171,7 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             '</test-run>'
         )
         $timedXmlPath = Write-FixtureFile 'timed-results.xml' $xmlTimedRun
-        $greenFacts = @{ Shader = 0; Compile = 0; Licensing = 0; Windows = @{} }
+        $greenFacts = @{ Shader = 0; Compile = 0; ExpectedShader = 0; Licensing = 0; Windows = @{} }
     }
 
     AfterAll {
@@ -277,13 +291,15 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             $facts.Licensing | Should -Be 3
         }
 
-        It 'GetLogFactsReturnsAHashTableWithThreeInt32Counters' {
+        It 'GetLogFactsReturnsAHashTableWithFourInt32Counters' {
             $logPath = Write-FixtureFile 'shape.log' @('Shader error in A')
             $facts = Get-LogFacts $logPath
             $facts | Should -BeOfType [hashtable]
-            ((@($facts.Keys) | Sort-Object) -join ',') | Should -Be 'Compile,Licensing,Shader,Windows'
+            ((@($facts.Keys) | Sort-Object) -join ',') | Should -Be 'Compile,ExpectedShader,Licensing,Shader,Windows'
             $facts.Shader.GetType().FullName | Should -Be 'System.Int32'
+            $facts.ExpectedShader.GetType().FullName | Should -Be 'System.Int32'
             $facts.Compile | Should -Be 0
+            $facts.ExpectedShader | Should -Be 0
             $facts.Licensing | Should -Be 0
             $facts.Windows.Count | Should -Be 0
         }
@@ -409,6 +425,75 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             $facts = Get-LogFacts $logPath
             $facts.Windows[$name].Refreshes | Should -Be 0
         }
+
+        It 'GetLogFactsCountsAShaderErrorLineInTheWindowOfAListedTestAsExpected' {
+            # The plain name and a name with a parameter list both match.
+            foreach ($name in @($listedShaderTest, "$listedShaderTest(True)", "$listedShaderTest(False)")) {
+                $logPath = Write-FixtureFile 'listed-window.log' (@(
+                        New-UtpLine 'Begin' $name
+                    ) + $expectedShaderLines + @(
+                        New-UtpLine 'End' $name
+                    ))
+                $facts = Get-LogFacts $logPath
+                $facts.Shader | Should -Be 0
+                $facts.ExpectedShader | Should -Be 2
+                $facts.Compile | Should -Be 0
+            }
+        }
+
+        It 'GetLogFactsCountsAShaderErrorLineOutsideEveryWindowAsShader' {
+            # One line before the window of the listed test and one line
+            # after its end.
+            $logPath = Write-FixtureFile 'outside-window.log' @(
+                $expectedShaderLines[0]
+                New-UtpLine 'Begin' $listedShaderTest
+                New-UtpLine 'End' $listedShaderTest
+                $expectedShaderLines[1]
+            )
+            $facts = Get-LogFacts $logPath
+            $facts.Shader | Should -Be 2
+            $facts.ExpectedShader | Should -Be 0
+        }
+
+        It 'GetLogFactsCountsAShaderErrorLineInTheWindowOfAnUnlistedTestAsShader' {
+            $name = 'Alrauna.Amuse.Tests.Editor.Build.MergeShaderStoreTests.AValidShaderCompiles'
+            $logPath = Write-FixtureFile 'unlisted-window.log' (@(
+                    New-UtpLine 'Begin' $name
+                ) + $expectedShaderLines + @(
+                    New-UtpLine 'End' $name
+                ))
+            $facts = Get-LogFacts $logPath
+            $facts.Shader | Should -Be 2
+            $facts.ExpectedShader | Should -Be 0
+        }
+
+        It 'GetLogFactsDoesNotMatchALongerNameThatStartsWithAListedName' {
+            # Wrong implementation: a prefix match on the listed name.
+            foreach ($name in @("${listedShaderTest}Later", "$listedShaderTest.Inner", "Other.$listedShaderTest")) {
+                $logPath = Write-FixtureFile 'longer-name.log' (@(
+                        New-UtpLine 'Begin' $name
+                    ) + $expectedShaderLines + @(
+                        New-UtpLine 'End' $name
+                    ))
+                $facts = Get-LogFacts $logPath
+                $facts.Shader | Should -Be 2
+                $facts.ExpectedShader | Should -Be 0
+            }
+        }
+
+        It 'GetLogFactsCountsACompileErrorLineInTheWindowOfAListedTestAsCompile' {
+            $logPath = Write-FixtureFile 'listed-compile.log' @(
+                New-UtpLine 'Begin' $listedShaderTest
+                $expectedShaderLines[0]
+                'Assets\Thing.cs(3,7): error CS0246: The type or namespace name could not be found'
+                'Shader error in a script: error CS0103 counts as a compile error line'
+                New-UtpLine 'End' $listedShaderTest
+            )
+            $facts = Get-LogFacts $logPath
+            $facts.Compile | Should -Be 2
+            $facts.ExpectedShader | Should -Be 2
+            $facts.Shader | Should -Be 0
+        }
     }
 
     Context 'Test run verdict' {
@@ -420,6 +505,30 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         It 'CompleteTestRunThrowsOnShaderErrorLinesWithAllTestsPassing' {
             { Complete-TestRun $passingXmlPath $assembly 0 @{ Shader = 1; Compile = 0; Licensing = 0; Windows = @{} } } |
                 Should -Throw '*shader or compile errors*'
+        }
+
+        It 'CompleteTestRunPassesTheLogCheckWhenOnlyListedTestsLogShaderErrors' {
+            Mock Say { }
+            $logPath = Write-FixtureFile 'expected-only.log' (@(
+                    New-UtpLine 'Begin' "$listedShaderTest(True)"
+                ) + $expectedShaderLines + @(
+                    New-UtpLine 'End' "$listedShaderTest(True)"
+                ))
+            { Complete-TestRun $passingXmlPath $assembly 0 (Get-LogFacts $logPath) } | Should -Not -Throw
+        }
+
+        It 'CompleteTestRunThrowsOnOneCountedShaderErrorLineBesideExpectedOnes' {
+            # Wrong implementation: the log check skips every shader error
+            # line once a listed test logged one.
+            Mock Say { }
+            $logPath = Write-FixtureFile 'expected-and-counted.log' (@(
+                    New-UtpLine 'Begin' $listedShaderTest
+                ) + $expectedShaderLines + @(
+                    New-UtpLine 'End' $listedShaderTest
+                    'Shader error in lilToon: parse error'
+                ))
+            { Complete-TestRun $passingXmlPath $assembly 0 (Get-LogFacts $logPath) } |
+                Should -Throw 'The log holds shader or compile errors.'
         }
 
         It 'ASkipForAGateThatTheRunSetFailsTheRun' {

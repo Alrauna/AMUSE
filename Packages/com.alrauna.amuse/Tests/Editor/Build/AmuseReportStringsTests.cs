@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEngine;
 using Alrauna.Amuse.Editor.Analysis;
@@ -76,6 +78,198 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Throws.InvalidOperationException,
                 "None is not a refusal, so the report helper must" +
                 " reject it");
+        }
+
+        [Test]
+        public void EveryMergeAvatarRefusalCauseHasPlainEnglishStrings()
+        {
+            foreach (MergeAvatarRefusal cause in
+                Enum.GetValues(typeof(MergeAvatarRefusal)))
+            {
+                if (cause == MergeAvatarRefusal.None)
+                {
+                    continue;
+                }
+
+                var key = AmuseReportStrings.MergeKey(cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key), Is.True,
+                    "missing title for " + cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key + ":description"), Is.True,
+                    "missing description for " + cause);
+                Assert.That(
+                    AmuseReportStrings.Has(key + ":hint"), Is.True,
+                    "missing hint for " + cause);
+            }
+        }
+
+        [Test]
+        public void MergeRefusalThrowsOnNone()
+        {
+            Assert.That(
+                () => AmuseReports.MergeRefusal(
+                    null, MergeAvatarRefusal.None),
+                Throws.InvalidOperationException,
+                "None is not a refusal, so the report helper must" +
+                " reject it");
+        }
+
+        /// <summary>
+        /// Catches a new merge use refusal without its cause phrase,
+        /// which would print an empty cause in the summary and in the
+        /// refused use line.
+        /// </summary>
+        [Test]
+        public void EveryMergeUseRefusalCauseHasAShortCausePhrase()
+        {
+            foreach (MergeUseRefusal cause in
+                Enum.GetValues(typeof(MergeUseRefusal)))
+            {
+                if (cause == MergeUseRefusal.None)
+                {
+                    continue;
+                }
+
+                Assert.That(
+                    AmuseReportStrings.Get(
+                        AmuseReportStrings.MergeUseKey(cause) + ":short"),
+                    Is.Not.Empty,
+                    "missing short cause phrase for " + cause);
+            }
+        }
+
+        /// <summary>
+        /// Catches a summary that drops the merged count, the slot
+        /// count, or the count of merged slots whose saving needs d4rk,
+        /// or that leaves a placeholder unfilled.
+        /// </summary>
+        [Test]
+        public void TheSummaryLineNamesMergedUsesAndUsesThatDependOnD4rk()
+        {
+            var message = OnlyMessage(() => AmuseReports.MergeSummaryLine(
+                null,
+                7,
+                5,
+                new List<MergeGroupRecord>(),
+                0,
+                3,
+                new[]
+                {
+                    new MergeUseRefusalRecord(
+                        null, 2, null, MergeUseRefusal.TableLimit, ""),
+                }));
+
+            Assert.That(message, Does.Contain(
+                "AMUSE merged 5 out of 7 material slots."));
+            Assert.That(message, Does.Contain(
+                "AMUSE built 0 merge groups. The groups add 0.0 MB" +
+                " (0 bytes) of memory."));
+            Assert.That(message, Does.Contain(
+                "Merged slots that save a draw call only when d4rk " +
+                "merges their meshes: 3."));
+            Assert.That(message, Does.Contain(
+                "- 1: " + AmuseReportStrings.Get(
+                    AmuseReportStrings.MergeUseKey(
+                        MergeUseRefusal.TableLimit) + ":short")));
+            Assert.That(message, Does.Not.Contain("{"));
+        }
+
+        /// <summary>
+        /// Catches a refused use line that drops the detail or puts
+        /// text after it, so the reader no longer finds the exact value
+        /// at the end.
+        /// </summary>
+        [Test]
+        public void AUseLineEndsWithTheExactValueThatStoppedIt()
+        {
+            const string detail = "The property '_Color' is (1, 0, 0, 1).";
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 4, null,
+                    MergeUseRefusal.FallbackValueDiffers, detail)));
+
+            Assert.That(message, Does.Contain(
+                "AMUSE did not merge material slot 4"));
+            Assert.That(message, Does.EndWith(
+                "The cause: " + AmuseReportStrings.Get(
+                    AmuseReportStrings.MergeUseKey(
+                        MergeUseRefusal.FallbackValueDiffers) + ":short") +
+                ". The slot keeps its material. " + detail));
+        }
+
+        /// <summary>
+        /// Catches a budget refusal that states only one unit, or
+        /// swaps the value and the limit.
+        /// </summary>
+        [Test]
+        public void ABudgetRefusalStatesValueAndLimitInMegabytesAndBytes()
+        {
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 0, null, MergeUseRefusal.ExtraMemoryBudget,
+                    MergeBudget.RefusalDetail(9_437_184, 8_388_608))));
+
+            Assert.That(message, Does.Contain(
+                "With this merge the merged slots would add 9.0 MB" +
+                " (9437184 bytes). Extra Memory allows 8.0 MB" +
+                " (8388608 bytes)."));
+        }
+
+        /// <summary>
+        /// Catches a shared path refusal that prints an empty or raw
+        /// cause, so the owner cannot tell why both renderers kept
+        /// their slots.
+        /// </summary>
+        [Test]
+        public void ASharedPathLineNamesTheOtherRendererAsTheCause()
+        {
+            const string detail = "Another renderer of the avatar has the path 'body'.";
+            var message = OnlyMessage(() => AmuseReports.MergeUseLine(
+                new MergeUseRefusalRecord(
+                    null, 1, null, MergeUseRefusal.RendererPathShared, detail)));
+
+            Assert.That(message, Does.EndWith(
+                "The cause: another renderer of the avatar has the same" +
+                " path. The slot keeps its material. " + detail));
+        }
+
+        /// <summary>
+        /// Catches a group hint that promises unchanged pixels under
+        /// Allow Draw Order Change, and a footprint line that hides the
+        /// texture arrays a merge adds. The changed texts stay simple
+        /// English.
+        /// </summary>
+        [Test]
+        public void TheGroupHintAndTheFootprintLineNameWhatTheyCover()
+        {
+            var hint = AmuseReportStrings.Get("amuse.merge.Group:hint");
+            var footprint = AmuseReportStrings.Get("amuse.footprint.Summary:description");
+
+            Assert.That(hint, Does.Not.Contain("renders as it did before"));
+            Assert.That(hint, Does.Contain("With Allow Draw Order Change on"));
+            Assert.That(hint, Does.Contain("equal depth can then look different"));
+            Assert.That(footprint, Does.Contain("2D textures and texture arrays"));
+            foreach (var text in new[]
+                     {
+                         hint,
+                         footprint,
+                         AmuseReportStrings.Get("amuse.footprint.Summary:hint"),
+                         AmuseReportStrings.Get(
+                             AmuseReportStrings.MergeUseKey(
+                                 MergeUseRefusal.RendererPathShared) + ":short"),
+                     })
+            {
+                Assert.That(text, Does.Not.Contain(";"));
+                Assert.That(text, Does.Not.Contain("n't"));
+            }
+        }
+
+        private static string OnlyMessage(Action report)
+        {
+            var entries = ErrorReport.CaptureErrors(report);
+            Assert.That(entries, Has.Count.EqualTo(1));
+            return entries[0].TheError.ToMessage();
         }
 
         [Test]

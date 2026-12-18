@@ -116,9 +116,16 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             var keepAlive = new HashSet<UnityEngine.Object>();
-            RegisterReplacements(state, outputs, keepAlive);
-            Cleanup(
-                state, outputs, replaced, keepAlive, curveReferenced);
+            RegisterReplacements(outputs, keepAlive);
+            if (outputs.Count > 0)
+            {
+                ReplacedObjectCleanup.DestroyUnreferencedOwned(
+                    state,
+                    outputs[0].AvatarRoot,
+                    replaced,
+                    keepAlive,
+                    curveReferenced);
+            }
         }
 
         /// <summary>
@@ -165,7 +172,6 @@ namespace Alrauna.Amuse.Editor.Build
         /// the first page material encounter is that first use.
         /// </summary>
         private static void RegisterReplacements(
-            AmusePlatformFinishState state,
             IReadOnlyList<AtlasRendererOutput> outputs,
             HashSet<UnityEngine.Object> keepAlive)
         {
@@ -180,9 +186,8 @@ namespace Alrauna.Amuse.Editor.Build
 
                 if (output.NewMesh != null)
                 {
-                    Register(
-                        registry, state, output.Mesh, output.NewMesh,
-                        keepAlive);
+                    ReplacedObjectCleanup.Register(
+                        registry, output.Mesh, output.NewMesh, keepAlive);
                 }
 
                 for (var slot = 0; slot < output.NewSlots.Length; slot++)
@@ -198,90 +203,10 @@ namespace Alrauna.Amuse.Editor.Build
                         continue;
                     }
 
-                    Register(
-                        registry, state, output.Slots[slot],
+                    ReplacedObjectCleanup.Register(
+                        registry, output.Slots[slot],
                         output.NewSlots[slot], keepAlive);
                 }
-            }
-        }
-
-        /// <summary>
-        /// Registers one replacement. A registry without resolve
-        /// support returns no reference for the new object. That
-        /// capability gap keeps the replaced owned object alive, so a
-        /// later error report can still name it. A registry that
-        /// throws is a defect and reaches the build uncaught.
-        /// </summary>
-        private static void Register(
-            IObjectRegistry registry,
-            AmusePlatformFinishState state,
-            UnityEngine.Object oldObject,
-            UnityEngine.Object newObject,
-            HashSet<UnityEngine.Object> keepAlive)
-        {
-            ObjectRegistry.RegisterReplacedObject(
-                oldObject, newObject);
-            var resolved = registry != null
-                ? registry.GetReference(newObject, false)
-                : ObjectRegistry.GetReference(newObject);
-            if (resolved == null)
-            {
-                keepAlive.Add(oldObject);
-            }
-        }
-
-        /// <summary>
-        /// Destroys each replaced object the state owns, that no
-        /// renderer references, and that no committed object
-        /// reference curve names. The renderer scan covers the whole
-        /// avatar, because a shared clone can outlive the slot that
-        /// first referenced it. The curve set follows the controller
-        /// ruling: an object curve keyframe keeps its object alive,
-        /// because a destroyed keyframe would serialize as a missing
-        /// reference.
-        /// </summary>
-        private static void Cleanup(
-            AmusePlatformFinishState state,
-            IReadOnlyList<AtlasRendererOutput> outputs,
-            List<UnityEngine.Object> replaced,
-            HashSet<UnityEngine.Object> keepAlive,
-            IReadOnlyCollection<UnityEngine.Object> curveReferenced)
-        {
-            if (replaced.Count == 0 || outputs.Count == 0)
-            {
-                return;
-            }
-
-            var referenced = new HashSet<UnityEngine.Object>();
-            foreach (var renderer in outputs[0].AvatarRoot
-                .GetComponentsInChildren<Renderer>(true))
-            {
-                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
-                if (mesh != null)
-                {
-                    referenced.Add(mesh);
-                }
-
-                foreach (var material in renderer.sharedMaterials)
-                {
-                    if (material != null)
-                    {
-                        referenced.Add(material);
-                    }
-                }
-            }
-
-            foreach (var candidate in replaced)
-            {
-                if (candidate == null || keepAlive.Contains(candidate) ||
-                    referenced.Contains(candidate) ||
-                    curveReferenced.Contains(candidate) ||
-                    !state.AmuseOwnedObjects.Contains(candidate))
-                {
-                    continue;
-                }
-
-                UnityEngine.Object.DestroyImmediate(candidate);
             }
         }
 

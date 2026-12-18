@@ -1,10 +1,11 @@
 using System;
+using Alrauna.Amuse.Runtime;
 using Newtonsoft.Json.Linq;
 
 namespace Alrauna.Amuse.Editor.Presets
 {
     /// <summary>
-    /// Parses preset text against the closed version 5 schema. The
+    /// Parses preset text against the closed version 6 schema. The
     /// parser refuses instead of guessing: an unknown key, a missing
     /// key, a wrong type, or an out-of-range value answers a named
     /// refusal and no preset, because a file must never half-apply.
@@ -15,7 +16,7 @@ namespace Alrauna.Amuse.Editor.Presets
     /// </summary>
     internal static class PresetParser
     {
-        internal const int CurrentSchemaVersion = 5;
+        internal const int CurrentSchemaVersion = 6;
 
         private static readonly string[] FileKeys =
             { "schemaVersion", "name", "description", "features", "settings" };
@@ -40,6 +41,9 @@ namespace Alrauna.Amuse.Editor.Presets
             "ignoreOutOfRangeMaterialSlots",
             "acceptDesktopAnisotropyDifferences",
             "acceptMobileAnisotropyDifferences",
+            "extraMemoryMegabytes",
+            "allowAddedShaderWork",
+            "allowDrawOrderChange",
         };
 
         internal static bool TryParse(
@@ -155,7 +159,16 @@ namespace Alrauna.Amuse.Editor.Presets
                     JTokenType.Boolean, ref refusal, out var acceptDesktop)
                 || !TryRead<bool>(
                     settings, "acceptMobileAnisotropyDifferences",
-                    JTokenType.Boolean, ref refusal, out var acceptMobile))
+                    JTokenType.Boolean, ref refusal, out var acceptMobile)
+                || !TryReadExtraMemory(
+                    settings, "extraMemoryMegabytes",
+                    ref refusal, out var extraMemory)
+                || !TryRead<bool>(
+                    settings, "allowAddedShaderWork",
+                    JTokenType.Boolean, ref refusal, out var addedShaderWork)
+                || !TryRead<bool>(
+                    settings, "allowDrawOrderChange",
+                    JTokenType.Boolean, ref refusal, out var drawOrderChange))
             {
                 return false;
             }
@@ -179,7 +192,8 @@ namespace Alrauna.Amuse.Editor.Presets
                 preserveCoverage, cutoutPreserveCoverage,
                 alphaClamp, polygonClamp, polygonCoverage,
                 depthTest, ignoreOutOfRange,
-                acceptDesktop, acceptMobile);
+                acceptDesktop, acceptMobile,
+                extraMemory, addedShaderWork, drawOrderChange);
             return true;
         }
 
@@ -302,6 +316,26 @@ namespace Alrauna.Amuse.Editor.Presets
             }
             var powerOfTwo = value >= 2 && (value & (value - 1)) == 0;
             if (value != -1 && (!powerOfTwo || value > 8192))
+            {
+                refusal = PresetLoadRefusal.ValueOutOfRange;
+                return false;
+            }
+            return true;
+        }
+
+        private static bool TryReadExtraMemory(
+            JObject obj,
+            string key,
+            ref PresetLoadRefusal refusal,
+            out int value)
+        {
+            if (!TryRead<int>(
+                    obj, key, JTokenType.Integer, ref refusal, out value))
+            {
+                return false;
+            }
+            if (value < 0
+                || value > AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes)
             {
                 refusal = PresetLoadRefusal.ValueOutOfRange;
                 return false;

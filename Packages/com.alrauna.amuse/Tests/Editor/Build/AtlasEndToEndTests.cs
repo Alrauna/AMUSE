@@ -136,10 +136,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// The production pass sequence on the dedicated platform: the
         /// structural graph check, one animator scope around the
         /// bindings capture, the production barrier, and apply, then
-        /// the extension free window close and atlas pass, each in the
-        /// production order. A probe before the atlas pass records the
-        /// alpha separation outputs the atlas path replaces. A probe
-        /// after it records the live object registry.
+        /// the extension free window close, atlas pass, and merge
+        /// pass, each in the production order. A probe before the
+        /// atlas pass records the alpha separation outputs the atlas
+        /// path replaces. A probe after it records the live object
+        /// registry. The merge pass runs last because it reports the
+        /// footprint.
         /// </summary>
         [RunsOnPlatforms(EndToEndPlatformName)]
         public sealed class AtlasEndToEndPlugin : Plugin<AtlasEndToEndPlugin>
@@ -188,6 +190,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sequence.Run("AMUSE test pre atlas probe", ProbeBeforeAtlas);
                 sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
                 sequence.Run("AMUSE test post atlas probe", ProbeAfterAtlas);
+                sequence.Run(MergePass.PassName, MergePass.Execute);
             }
 
             private static void ProbeBeforeAtlas(BuildContext context)
@@ -434,9 +437,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Renders one quad through an orthographic camera into a 128
         /// by 128 target. The quad spans the unit square, so the camera
-        /// sits at its center and maps one texel row per rendered row.
+        /// sits at its center. At the default
+        /// <paramref name="orthographicSize"/> of 0.5 the quad fills
+        /// the target. A larger size draws it smaller, as a far view.
         /// </summary>
-        private static Color32[] RenderQuad(MeshRenderer renderer)
+        internal static Color32[] RenderQuad(Renderer renderer, float orthographicSize = 0.5f)
         {
             var cameraObject = new GameObject(
                 "AMUSE atlas render camera");
@@ -446,7 +451,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 var camera = cameraObject.AddComponent<Camera>();
                 camera.orthographic = true;
-                camera.orthographicSize = 0.5f;
+                camera.orthographicSize = orthographicSize;
                 camera.transform.position = new Vector3(0.5f, 0.5f, -5f);
                 camera.nearClipPlane = 0.1f;
                 camera.farClipPlane = 10f;
@@ -499,7 +504,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// The largest per channel difference of two renders, in units
         /// of one of 255.
         /// </summary>
-        private static int LargestChannelDifference(
+        internal static int LargestChannelDifference(
             Color32[] before,
             Color32[] after)
         {
@@ -1291,6 +1296,48 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        /// <summary>
+        /// --- Falsifier 13 (I1): a row gate that gathers lilToon source
+        /// evidence for an in-memory shader that borrows a row name.
+        /// Its empty asset path makes the package lookup throw, so the
+        /// build would stop instead of refusing the use. ---
+        /// </summary>
+        [Test]
+        public void AnInMemoryShaderWithALilToonRowNameRefusesAsUnattested()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var borrowed = Track(ShaderUtil.CreateShaderAsset(
+                    "Shader \"" + LilToonSourceAttestation.CutoutShaderName +
+                    "\" { Properties { _lilToonVersion (\"v\", Float) = 45 }" +
+                    " SubShader { Pass { } } }"));
+                var material = Track(new Material(borrowed));
+                var renderer = AlphaSeparationTestLifecycle.AddRenderer(
+                    root,
+                    "body",
+                    Track(AlphaSeparationTestLifecycle.SingleTriangleMesh()),
+                    material);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "the build must complete without a throw");
+                Assert.That(renderer.sharedMaterials[0], Is.SameAs(material));
+                Assert.That(
+                    state.AtlasUseRefusals.Select(record => record.Cause),
+                    Is.EqualTo(new[] { AtlasUseRefusal.UnattestedShader }));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void InjectedInvariantFailureReachesTheBuild()
         {
@@ -1983,16 +2030,63 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(message, Does.Contain(
                     "2 material slots before AMUSE and 2 after"));
                 Assert.That(message, Does.Contain(
-                    "(" + before.Texture2DBytes + " bytes)"));
+                    "(" + before.TextureBytes + " bytes)"));
                 Assert.That(message, Does.Contain(
-                    "(" + after.Texture2DBytes + " bytes)"));
+                    "(" + after.TextureBytes + " bytes)"));
                 Assert.That(
-                    after.Texture2DBytes - before.Texture2DBytes,
+                    after.TextureBytes - before.TextureBytes,
                     Is.EqualTo(pageBytes - sourceBytes),
                     "the byte change must be the page minus the sources");
             }
             finally
             {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 12: a footprint line that only the atlas path
+        /// prints. Alpha separation alone splits one slot and atlasing
+        /// is off, so the merge pass, the last AMUSE pass, must still
+        /// print exactly one footprint line. ---
+        /// </summary>
+        [Test]
+        public void TheFootprintLineStillPrintsOnceWhenOnlyAlphaSeparationChangedTheAvatar()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE footprint alpha only");
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var (renderer, _, _, _) = NewSplitFixture(root);
+
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(
+                    () => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(renderer.sharedMaterials,
+                    Has.Length.EqualTo(3),
+                    "fixture precondition: alpha separation must split" +
+                    " one submesh and append one slot");
+                Assert.That(state.ReachedAtlasAnalysis, Is.False,
+                    "fixture precondition: atlasing must not run");
+                Assert.That(
+                    EntriesWithKey(reports, "amuse.footprint.Summary"),
+                    Has.Count.EqualTo(1),
+                    "an avatar that only alpha separation changed must" +
+                    " report exactly one footprint line");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                AlphaSeparationSplitTests.DeleteSplitFolder();
                 DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }
