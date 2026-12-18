@@ -21,6 +21,9 @@ All notable changes to AMUSE are documented in this file.
 - 2026-12-17. Preset files use schema version 6. They carry `extraMemoryMegabytes`, `allowAddedShaderWork`, and `allowDrawOrderChange`. A schema 5 file refuses. The README states how to migrate it.
 - 2026-12-17. The footprint line moved to the merge pass, so it also counts the slots that merging removes. It also counts texture arrays.
 
+### Fixed
+- 2026-12-18. AMUSE no longer refuses an avatar whose animator controllers use the face tracking blendshapes set behaviour of VRChat SDK 3.10.6 and newer. This is safe because the behaviour changes only blendshape weights, and no AMUSE proof reads them.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
