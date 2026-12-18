@@ -439,7 +439,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     // set draws the first keyword of the set, while
                     // the lock compiled the no-keyword branch.
                     if (InEmptyPlaceholderFreeSet(
-                            block.ConditionOrKeyword, reproduced.Keywords))
+                            block.ConditionOrKeyword,
+                            reproduced.Keywords,
+                            source.Generation))
                     {
                         return KeywordSetEmptyDetail;
                     }
@@ -947,18 +949,24 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// Whether the keyword belongs to a placeholder free keyword
-        /// set of the reviewed 9.3 rows, and the names hold no keyword
-        /// of that set. Every admitted locked original names a 9.3
-        /// source. A test re-derives the sets from the reviewed bundled
-        /// rows. The release rows hold the same sets, because K5
-        /// requires their text from SubShader onward to equal the
-        /// bundled files, so a release row source uses the same list.
+        /// set of the source's generation, and the names hold no
+        /// keyword of that set. A 9.3 source reads the list of the
+        /// reviewed 9.3 table, and a 10.0 source the list of the
+        /// reviewed 10.0.29 table (P10-AT-080, P10-LK-020). The tables
+        /// hold the only copy, and a test re-derives each list from
+        /// its installed source. The 9.3 release rows hold the bundled
+        /// sets, because K5 requires their text from SubShader onward
+        /// to equal the bundled files.
         /// </summary>
         private static bool InEmptyPlaceholderFreeSet(
-            string keyword, IReadOnlyList<string> names)
+            string keyword,
+            IReadOnlyList<string> names,
+            PoiyomiShaderGeneration generation)
         {
-            foreach (var set in AtlasRouteTable.PoiyomiReviewedMainColor
-                         .PlaceholderFreeKeywordSets)
+            var table = generation == PoiyomiShaderGeneration.V100
+                ? AtlasRouteTable.Poiyomi100ReviewedMainColor
+                : AtlasRouteTable.PoiyomiReviewedMainColor;
+            foreach (var set in table.PlaceholderFreeKeywordSets)
             {
                 if (!ContainsName(set, keyword))
                 {

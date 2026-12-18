@@ -4,7 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -36,6 +38,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         private const string ConditionUnsupportedDetail =
             "A removed condition block uses a condition outside the accepted forms.";
+
+        private const string KeywordSetEmptyDetail =
+            "A removed keyword block belongs to a keyword set that the material leaves empty.";
 
         private const string PipelineCoreInclude =
             "#include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl\"";
@@ -308,6 +313,66 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             finally
             {
                 UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        // --- Falsifier 9: the 9.3 keyword-set list read for a 10.0 source (H12). ---
+        // A removed ifdef block of a keyword set without a `_` entry
+        // refuses when the material leaves the set empty (A6.1,
+        // P10-LK-020). The 10.0.29 list (P10-AT-080) and the 9.3 list
+        // hold the same five sets today, only in another order, and
+        // the check reads membership only. So the case is a test seam:
+        // it swaps one entry of the 10.0 list for a 10.0-only keyword
+        // and restores it after. A wrong implementation that reads the
+        // 9.3 list for every generation misses the 10.0-only entry and
+        // accepts the pair.
+        [Test]
+        public void ATenZeroSourceReadsTheTenZeroKeywordSetList()
+        {
+            const string tenZeroOnly = "_AMUSE_TEN_ZERO_ONLY_RIMSTYLE";
+            var rim = Poiyomi100AtlasRoutes.PlaceholderFreeKeywordSets
+                .Single(set => set.Contains("_RIMSTYLE_POIYOMI"));
+            var saved = rim[0];
+            rim[0] = tenZeroOnly;
+            try
+            {
+                Assert.That(
+                    AtlasRouteTable.Poiyomi100ReviewedMainColor
+                        .PlaceholderFreeKeywordSets.Any(set => set.Contains(tenZeroOnly)),
+                    Is.True,
+                    "fixture precondition: the 10.0 table reads the swapped entry");
+                Assert.That(
+                    AtlasRouteTable.PoiyomiReviewedMainColor
+                        .PlaceholderFreeKeywordSets.Any(set => set.Contains(tenZeroOnly)),
+                    Is.False,
+                    "fixture precondition: the 9.3 list never holds the entry");
+
+                var properties = Array.Empty<LockedSourceProperty>();
+                var source = TenZeroSource(
+                    States(),
+                    null,
+                    new LockedBlockRecord(
+                        LockedBlockKind.Ifdef, LockedBlockOutcome.Removed, tenZeroOnly, false, 10));
+                var empty = new FakeValues().WithKeywords("_OTHER_ON");
+                var held = new FakeValues().WithKeywords("_RIMSTYLE_UTS2");
+
+                Assert.That(
+                    LockedSourceReproduction.CheckConsistency(source, properties, held),
+                    Is.Null,
+                    "no-op guard: another keyword of the set is on");
+                Assert.That(
+                    LockedSourceReproduction.CheckConsistency(
+                        NineThreeCopy(source), properties, empty),
+                    Is.Null,
+                    "no-op guard: a 9.3 source keeps the 9.3 list");
+                Assert.That(
+                    LockedSourceReproduction.CheckConsistency(source, properties, empty),
+                    Is.EqualTo(KeywordSetEmptyDetail),
+                    "a 10.0 source reads the 10.0 keyword-set list");
+            }
+            finally
+            {
+                rim[0] = saved;
             }
         }
 

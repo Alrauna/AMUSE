@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -61,6 +62,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         // A Two Pass walk of the 10.0 file runs for minutes, so the
         // default test timeout would cut it.
         private const int RoundTripTimeoutMs = 3600000;
+
+        // The P10-LK-020 shape: the rim lighting toggle and its style set.
+        private const string RimToggleProperty = "_EnableRimLighting";
+        private const string RimToggleKeyword = "_GLOSSYREFLECTIONS_OFF";
+        private const string RimStyleProperty = "_RimStyle";
+
+        private static readonly string[] RimStyleSet =
+        {
+            "_RIMSTYLE_POIYOMI",
+            "_RIMSTYLE_UTS2",
+            "_RIMSTYLE_LILTOON",
+        };
+
+        private const string KeywordSetEmptyDetail =
+            "A removed keyword block belongs to a keyword set that the material leaves empty.";
 
         [TestCase(false, TestName = "RealThryLockOfATenZeroMaterialRoundTrips(Main)")]
         [TestCase(true, TestName = "RealThryLockOfATenZeroMaterialRoundTrips(TwoPass)")]
@@ -182,6 +198,117 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 // The material goes before its cache entry, because a
                 // deleted cache entry breaks a material that holds it.
+                AssetDatabase.DeleteAsset(FixtureFolder);
+                if (!string.IsNullOrEmpty(generatedPath))
+                {
+                    AssetDatabase.DeleteAsset(
+                        Path.GetDirectoryName(generatedPath)
+                            .Replace('\\', '/'));
+                }
+            }
+        }
+
+        // P10-LK-020, the A6.1 case on 10.0.29. With rim lighting on and
+        // the out-of-range style 9, Thry's FixKeywords clears the whole
+        // rim style set before the lock. The lock compiles the no-keyword
+        // branch and removes the `_RIMSTYLE_POIYOMI` blocks, while an
+        // unlocked clone with no keyword of that set draws
+        // `_RIMSTYLE_POIYOMI` (INV1). On 2026-12-18 the reproduction
+        // accepted this pair and the renders differed by up to 23/255
+        // on 5710 of 16384 pixels. The keyword-set check of the 10.0
+        // generation must refuse it.
+        [Test]
+        [Timeout(RoundTripTimeoutMs)]
+        public void RealThryLockOfATenZeroMaterialWithAnEmptyRimSetRefuses()
+        {
+            VendorOptInGate.Require(VendorOptInGate.RealThryLock, GateDisclosure);
+            var tool = RealVendorLockTestSupport.VendorToolOrNull();
+            if (tool == null)
+            {
+                Assert.Ignore(
+                    "the thryeditor package is not installed in this"
+                    + " project. Install thryeditor to run these tests");
+            }
+
+            RealVendorLockTestSupport.ResolveRealTool(
+                tool, out var lockMethod, out _, out var progressBarNone);
+            var original = LoadTenZeroShader(false);
+            var originalText = File.ReadAllText(AssetDatabase.GetAssetPath(original));
+
+            Assert.That(
+                AssetDatabase.IsValidFolder(FixtureFolder), Is.False,
+                "the fixture folder already exists");
+            RealVendorLockTestSupport.EnsureFolder("Assets", FixtureFolderName);
+            var material = new Material(original) { name = "RealLock100EmptyRimSet" };
+            material.SetFloat(LightVolumesProperty, 0f);
+            material.SetFloat(RimToggleProperty, 1f);
+            material.EnableKeyword(RimToggleKeyword);
+            material.SetFloat(RimStyleProperty, 9f);
+            foreach (var keyword in RimStyleSet)
+            {
+                material.DisableKeyword(keyword);
+            }
+
+            AssetDatabase.CreateAsset(
+                material, FixtureFolder + "/" + material.name + ".mat");
+
+            Material clone = null;
+            string generatedPath = null;
+            try
+            {
+                var locked = (bool)lockMethod.Invoke(null, new object[]
+                {
+                    new List<Material> { material },
+                    progressBarNone,
+                });
+                Assert.That(locked, Is.True, "the vendor lock call returned false");
+                Assert.That(
+                    LockedMaterialIdentity.RecognizedLockedIdentity(material),
+                    Is.True,
+                    "the locked identity of the real lock is not recognized");
+                generatedPath = AssetDatabase.GetAssetPath(material.shader);
+                Assert.That(
+                    material.shaderKeywords, Does.Contain(RimToggleKeyword),
+                    "fixture precondition: rim lighting stays on");
+                Assert.That(
+                    material.shaderKeywords.Intersect(RimStyleSet), Is.Empty,
+                    "fixture precondition: the lock left the rim style set empty");
+
+                LockedSourceAlignmentMemo.Clear();
+                var properties = LockedSourceAlignmentMemo.PropertiesOf(
+                    original, originalText);
+                var aligned = LockedSourceAlignmentMemo.GetOrAlign(
+                    material.shader, original, properties);
+                Assert.That(aligned.Succeeded, Is.True, aligned.RefusalDetail);
+                Assert.That(
+                    aligned.Source.Generation,
+                    Is.EqualTo(PoiyomiShaderGeneration.V100));
+                Assert.That(
+                    aligned.Source.Blocks,
+                    Has.Some.Matches<LockedBlockRecord>(block =>
+                        block.Kind == LockedBlockKind.Ifdef &&
+                        block.Outcome == LockedBlockOutcome.Removed &&
+                        block.ConditionOrKeyword == RimStyleSet[0]),
+                    "fixture precondition: the lock removed the first rim style blocks");
+
+                clone = UnityEngine.Object.Instantiate(material);
+                clone.name = material.name;
+                var restored = TransientUnlockAvailability
+                    .CreateProductionRestore()(clone, material);
+                Assert.That(
+                    restored.Outcome,
+                    Is.EqualTo(TransientUnlockRestoreOutcome.Failed),
+                    "the reproduction must refuse the empty rim style set");
+                Assert.That(restored.Detail, Is.EqualTo(KeywordSetEmptyDetail));
+            }
+            finally
+            {
+                if (clone != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(clone);
+                }
+
+                LockedSourceAlignmentMemo.Clear();
                 AssetDatabase.DeleteAsset(FixtureFolder);
                 if (!string.IsNullOrEmpty(generatedPath))
                 {
