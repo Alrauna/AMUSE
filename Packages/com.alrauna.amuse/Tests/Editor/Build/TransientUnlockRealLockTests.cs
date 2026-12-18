@@ -27,11 +27,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// <summary>
     /// The gated end-to-end proof for the transient unlock window on a
     /// real locked original (stage 4 task 4.5, plan of 2026-11-09). One
-    /// test per bundled 9.3 Poiyomi row. Each test locks a real material
-    /// with the installed vendor lock tool, runs one full build in the
-    /// production pass order, and pins the window facts: the pair opens
-    /// on the real locked original, the apply runs on the swapped world,
-    /// and the close reverts every slot to the locked original.
+    /// test per bundled 9.3 Poiyomi row, and one per installed 10.0.29
+    /// row (2026-12-18 Poiyomi 10.0 lock review). Each test locks a
+    /// real material with the installed vendor lock tool, runs one full
+    /// build in the production pass order, and pins the window facts:
+    /// the pair opens on the real locked original, the apply runs on the
+    /// swapped world, and the close reverts every slot to the locked
+    /// original.
     /// <para>
     /// Gate. Every test starts with the opt-in gate
     /// <see cref="VendorOptInGate.RealThryLock"/>. The lock writes
@@ -78,6 +80,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private const string ToonRowLabel = "Toon";
 
         private const string TwoPassRowLabel = "Two Pass";
+
+        private const string TenZeroToonRowLabel = "10.0.29 Toon";
+
+        private const string TenZeroTwoPassRowLabel = "10.0.29 Two Pass";
 
         // The gate disclosure. It names what the tests do, the disposable
         // dev project requirement, the vendor usage counter call, and the
@@ -133,6 +139,29 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             yield return RunRealUnlockEndToEnd(
                 PoiyomiSourceAttestation.TwoPassCanonicalShaderGuid,
                 TwoPassRowLabel,
+                TwoPassMaterialName,
+                assertConversion: false);
+        }
+
+        // The 10.0.29 Toon row. The installed 10.0 main shader. The 10.0
+        // frontend converts the same force-opaque Fade state.
+        [UnityTest]
+        public IEnumerator RealLockedTenZeroToonRowUnlocksAppliesAndRevertsThroughOneBuild()
+        {
+            yield return RunRealUnlockEndToEnd(
+                PoiyomiSourceAttestation.TenZeroMainShaderGuid,
+                TenZeroToonRowLabel,
+                ToonMaterialName,
+                assertConversion: true);
+        }
+
+        // The 10.0.29 Two Pass row. The installed 10.0 Two Pass shader.
+        [UnityTest]
+        public IEnumerator RealLockedTenZeroTwoPassRowUnlocksAppliesAndRevertsThroughOneBuild()
+        {
+            yield return RunRealUnlockEndToEnd(
+                PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid,
+                TenZeroTwoPassRowLabel,
                 TwoPassMaterialName,
                 assertConversion: false);
         }
@@ -587,7 +616,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             if (string.IsNullOrEmpty(assetPath))
             {
                 Assert.Ignore(
-                    "the bundled 9.3 shader asset of the " + rowLabel
+                    "the shader asset of the " + rowLabel
                     + " row does not resolve from its pinned row GUID."
                     + " Install the Poiyomi package to run these tests");
             }
@@ -596,7 +625,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             if (shader == null)
             {
                 Assert.Ignore(
-                    "the bundled 9.3 shader asset of the " + rowLabel
+                    "the shader asset of the " + rowLabel
                     + " row does not load at its resolved path. Install"
                     + " the Poiyomi package to run these tests");
             }

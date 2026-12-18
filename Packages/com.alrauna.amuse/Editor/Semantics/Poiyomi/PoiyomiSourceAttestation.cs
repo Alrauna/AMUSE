@@ -214,11 +214,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // The 10.0 rows. The 2026-12-18 Poiyomi 10.0 lock review
             // read the installed 10.0.29 source and the Thry 2.74.4 lock
             // of it, and the reproduction routes 10.0 rows to the 10.0
-            // rules. The locked-original flag stays false on every 10.0
-            // row: a material locked with no keyword of a keyword set
-            // that has no `_` entry passes the reproduction and renders
-            // differently (P10-LK-020). The flip waits for a keyword-set
-            // guard. The 2026-12-18 Poiyomi 10.0 alpha review read the
+            // rules, the keyword-set check included. A gated real lock
+            // of the P10-LK-020 pair (an empty rim style set) refuses
+            // since that check, so the two 10.0.29 rows admit locked
+            // originals. The 2026-12-18 Poiyomi 10.0 alpha review read the
             // installed 10.0.29 source, so only the two 10.0.29 rows
             // admit alpha separation, through the 10.0 frontend
             // (Poiyomi100MaterialSemantics); no 9.3 alpha rule reads them.
@@ -235,7 +234,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZero29MainNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
-                lockedOriginalAdmitted: false,
+                lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiTwoPassShaderName,
@@ -244,7 +243,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZero29TwoPassNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
-                lockedOriginalAdmitted: false,
+                lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,

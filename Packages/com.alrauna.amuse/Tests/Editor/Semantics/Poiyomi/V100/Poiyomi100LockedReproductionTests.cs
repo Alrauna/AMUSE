@@ -573,12 +573,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "no-op guard: the 9.3 rule misreads the display text");
         }
 
-        // The review keeps every 10.0 row refused for locked originals:
-        // a material locked with an empty keyword set that has no `_`
-        // entry passes the reproduction and renders differently
-        // (P10-LK-020). Every 10.0 original still takes the 10.0 rules.
+        // The 2026-12-18 Poiyomi 10.0 lock review admits the 10.0.29
+        // rows, after the gated real lock of the P10-LK-020 pair refused
+        // through the 10.0 keyword-set check. The 10.0.32 rows wait for
+        // their own lock run. Every 10.0 original takes the 10.0 rules.
         [Test]
-        public void NoTenZeroRowAdmitsLockedOriginalsYet()
+        public void OnlyTheTenZero29RowsAdmitLockedOriginals()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
@@ -586,9 +586,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(tenZero.Count, Is.EqualTo(4), "fixture precondition");
             foreach (var row in tenZero)
             {
+                var reviewed =
+                    row.NormalizedSourceHash == TenZero29MainHash ||
+                    row.NormalizedSourceHash == TenZero29TwoPassHash;
                 Assert.That(
                     LockedMaterialIdentity.AttestsLockedOriginal(row.ShaderName, EvidenceOf(row)),
-                    Is.False,
+                    Is.EqualTo(reviewed),
                     row.ShaderName + " " + row.NormalizedSourceHash);
                 Assert.That(
                     PoiyomiSourceAttestation.LockedSourceGeneration(

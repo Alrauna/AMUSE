@@ -1224,6 +1224,11 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 Is.True,
                 "fixture precondition: the unchanged bytes match the " +
                 "10.0.29 row, whose alpha the 10.0 frontend proves");
+            Assert.That(
+                LockedMaterialIdentity.OriginalShaderAttested(locked),
+                Is.True,
+                "fixture precondition: the 10.0.29 row admits locked " +
+                "originals");
 
             var original = File.ReadAllBytes(path);
             var stamp = File.GetLastWriteTimeUtc(path);

@@ -166,8 +166,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "installed 10.0.29 source");
             Assert.That(
                 row.LockedOriginalAdmitted,
-                Is.False,
-                "no other feature admits a 10.0 row before its own review");
+                Is.True,
+                "the 2026-12-18 Poiyomi 10.0 lock review read the installed " +
+                "10.0.29 source and its real Thry 2.74.4 lock");
         }
     }
 }

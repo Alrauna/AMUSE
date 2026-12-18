@@ -17,10 +17,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// "Attestation"). Each case locks a real 10.0 material with the
     /// installed Thry lock, rebuilds an unlocked clone through the
     /// production restore, and compares the clone with the values the
-    /// locked material renders. The production attestation still
-    /// refuses the 10.0 rows (P10-LK-020), so the case pins that
-    /// refusal and drives the restore directly, as the swap-in does
-    /// after its own gate.
+    /// locked material renders. The case pins that the production
+    /// attestation admits the 10.0.29 rows, and drives the restore
+    /// directly, as the swap-in does after its own gate. A third case
+    /// pins the refusal of the P10-LK-020 pair.
     /// <para>
     /// Gate. The lock writes vendor-owned cache data under
     /// <c>Assets/_LockedShaderCache</c> and calls the vendor usage
@@ -145,9 +145,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(
                     LockedMaterialIdentity.OriginalShaderAttested(material),
-                    Is.False,
-                    "the 10.0 rows do not admit locked originals until a"
-                    + " keyword-set guard exists (P10-LK-020)");
+                    Is.True,
+                    "the 10.0.29 rows admit locked originals");
 
                 LockedSourceAlignmentMemo.Clear();
                 var properties = LockedSourceAlignmentMemo.PropertiesOf(
@@ -199,12 +198,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 // The material goes before its cache entry, because a
                 // deleted cache entry breaks a material that holds it.
                 AssetDatabase.DeleteAsset(FixtureFolder);
-                if (!string.IsNullOrEmpty(generatedPath))
-                {
-                    AssetDatabase.DeleteAsset(
-                        Path.GetDirectoryName(generatedPath)
-                            .Replace('\\', '/'));
-                }
+                DeleteCacheEntry(generatedPath);
             }
         }
 
@@ -273,6 +267,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(
                     material.shaderKeywords.Intersect(RimStyleSet), Is.Empty,
                     "fixture precondition: the lock left the rim style set empty");
+                Assert.That(
+                    LockedMaterialIdentity.OriginalShaderAttested(material),
+                    Is.True,
+                    "the 10.0.29 rows admit locked originals, so the"
+                    + " reproduction alone must refuse the pair");
 
                 LockedSourceAlignmentMemo.Clear();
                 var properties = LockedSourceAlignmentMemo.PropertiesOf(
@@ -310,12 +309,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 LockedSourceAlignmentMemo.Clear();
                 AssetDatabase.DeleteAsset(FixtureFolder);
-                if (!string.IsNullOrEmpty(generatedPath))
-                {
-                    AssetDatabase.DeleteAsset(
-                        Path.GetDirectoryName(generatedPath)
-                            .Replace('\\', '/'));
-                }
+                DeleteCacheEntry(generatedPath);
+            }
+        }
+
+        // Deletes the cache entry of one lock, and its shader folder when
+        // the entry was its last content, so the cache holds only what it
+        // held before the case. The real-lock suites of the 9.3 rows
+        // refuse to start on any other cache content.
+        private static void DeleteCacheEntry(string generatedPath)
+        {
+            if (string.IsNullOrEmpty(generatedPath))
+            {
+                return;
+            }
+
+            var entry = Path.GetDirectoryName(generatedPath).Replace('\\', '/');
+            AssetDatabase.DeleteAsset(entry);
+            var shaderFolder = Path.GetDirectoryName(entry).Replace('\\', '/');
+            if (shaderFolder.StartsWith(
+                    RealVendorLockTestSupport.CacheRoot + "/", StringComparison.Ordinal) &&
+                Directory.Exists(shaderFolder) &&
+                !Directory.EnumerateFileSystemEntries(shaderFolder).Any())
+            {
+                AssetDatabase.DeleteAsset(shaderFolder);
             }
         }
 

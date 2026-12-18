@@ -214,9 +214,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         // --- Falsifier 4 (PF5): a locked 10.0 material. ------------------
-        // The locked-original flag is false on every 10.0 row (H6). A
-        // material that carries the lock flag must refuse in both gates,
-        // whatever its alpha.
+        // A material that carries the lock flag on the unlocked shader is
+        // no admitted locked original: a locked original reaches alpha
+        // only through the swap-in, as an unlocked clone. Even with the
+        // 10.0.29 rows admitting locked originals, it must refuse in both
+        // gates, whatever its alpha.
         [Test]
         public void ALockedTenZeroMaterialRefusesTheTenZeroGate()
         {
@@ -239,13 +241,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 analysis.AlphaUnknownReason?.Kind,
                 Is.EqualTo(AlphaUnknownKind.UnattestedShader));
-            Assert.That(
-                PoiyomiSourceAttestation.AdmittedSources()
-                    .Where(row =>
-                        row.Generation == PoiyomiShaderGeneration.V100)
-                    .Any(row => row.LockedOriginalAdmitted),
-                Is.False,
-                "no 10.0 row admits a locked original (H6)");
         }
 
         // The field lookup of a captured record scopes its textures by the
