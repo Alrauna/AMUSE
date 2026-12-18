@@ -268,6 +268,15 @@ namespace Alrauna.Amuse.Editor.Build
                 CapturedAlphaMaterialFamily>();
             foreach (var admitted in evidence.AdmittedMaterials)
             {
+                // A measured 10.0 Poiyomi record never converts, so the
+                // 9.3 Poiyomi conversion request must not join the
+                // relevance through it and refuse its siblings.
+                if (UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
+                        admitted))
+                {
+                    continue;
+                }
+
                 if (AlphaSeparationMaterialConverter
                     .ConversionRequestForFamily(admitted.Family) != null &&
                     !conversionCapableFamilies.Contains(admitted.Family))

@@ -1759,7 +1759,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         /// state carries every canonical opacity fact. Every other family
         /// keeps the verdict ladder's own answer.
         /// </summary>
-        private static bool[] DeriveAlreadyOpaqueBySlot(
+        internal static bool[] DeriveAlreadyOpaqueBySlot(
             RuntimeStateResolution.ResolvedRuntimeStates resolved,
             CapturedAnimationEvidence evidence,
             IReadOnlyList<Material> admittedLive,
@@ -1788,7 +1788,12 @@ namespace Alrauna.Amuse.Editor.DryRun
                     continue;
                 }
 
-                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi)
+                // The 9.3 opaque rule reads only a record that passed the
+                // 9.3 gate. A measured 10.0 record keeps the family but
+                // never takes the 9.3 verdict.
+                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi ||
+                    UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
+                        captured))
                 {
                     continue;
                 }

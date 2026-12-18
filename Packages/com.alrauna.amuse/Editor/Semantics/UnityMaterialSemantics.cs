@@ -1090,6 +1090,29 @@ namespace Alrauna.Amuse.Editor.Semantics
         }
 
         /// <summary>
+        /// Whether a captured Poiyomi-family record must stay off every
+        /// 9.3 Poiyomi rule: its source matches a measured row that the
+        /// 9.3 rules do not admit, such as a Poiyomi 10.0 row (2026-12-17
+        /// Poiyomi 10.0 row measurement, docs/decisions.md
+        /// "Attestation"). The closed capture keeps such a record so its
+        /// slot reports the row reason. It keeps any other Poiyomi-family
+        /// record only when <c>TryVerifyPoiyomiIdentity</c> passes, so
+        /// for a kept record "not outside" means "passed the 9.3 gate".
+        /// Every family-keyed reader of the 9.3 Poiyomi rules (the alpha
+        /// interpreter, the dry run's already-opaque read, and the
+        /// conversion relevance) checks this one predicate.
+        /// </summary>
+        internal static bool IsPoiyomiOutsideNineThreeRules(
+            CapturedAlphaMaterial captured)
+        {
+            return (captured.Family == CapturedAlphaMaterialFamily.Poiyomi ||
+                    captured.Family ==
+                        CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
+                PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
+                    captured.PoiyomiEvidence);
+        }
+
+        /// <summary>
         /// The one identity-verify gate for a captured regular-family
         /// material. The flag keeps one meaning in every arm: true runs
         /// the family verify, and false skips it. A skip still demands
@@ -1203,8 +1226,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     // measured 10.0 row must never reach the 9.3 alpha
                     // interpreter (2026-12-17 Poiyomi 10.0 row
                     // measurement, docs/decisions.md "Attestation").
-                    if (PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
-                            captured.PoiyomiEvidence))
+                    if (IsPoiyomiOutsideNineThreeRules(captured))
                     {
                         return new CapturedAlphaSemantics(
                             AllUnknown(),

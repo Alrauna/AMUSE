@@ -1900,6 +1900,87 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 Does.Contain(NoteKind.LockedMaterialNotReproducible));
         }
 
+        // --- Falsifier: an already-opaque read keyed on the family alone. ---
+        // The closed capture keeps a measured Poiyomi 10.0 material with
+        // the Poiyomi family, so the slot can report its own row reason.
+        // A read that checks only the family runs the 9.3 opaque rule on
+        // it. Both materials below carry every canonical 9.3 opacity
+        // fact. The 9.3 material is the no-op guard: the same inputs
+        // classify as already opaque. The 10.0 material must not
+        // (2026-12-17 Poiyomi 10.0 row measurement).
+        [Test]
+        public void ATenZeroPoiyomiSlotNeverGetsTheNineThreeAlreadyOpaqueVerdict()
+        {
+            Assert.That(
+                DeriveAlreadyOpaqueFor(
+                    PoiyomiSourceAttestation.CanonicalShaderGuid),
+                Is.EqualTo(new[] { true }),
+                "no-op guard: the bundled 9.3 material in the canonical " +
+                "opaque state classifies as already opaque");
+            Assert.That(
+                DeriveAlreadyOpaqueFor(
+                    PoiyomiSourceAttestation.TenZeroMainShaderGuid),
+                Is.EqualTo(new[] { false }),
+                "a 10.0 slot must never take the 9.3 already-opaque rule");
+        }
+
+        /// <summary>
+        /// Runs the production capture over one material on the shader
+        /// that the GUID loads, in the canonical 9.3 opaque state, and
+        /// returns the dry run's already-opaque flags for its one slot.
+        /// </summary>
+        private bool[] DeriveAlreadyOpaqueFor(string shaderGuid)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(shaderGuid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed shader must resolve " +
+                "by its GUID");
+            var material = _scope.Track(new Material(
+                AssetDatabase.LoadAssetAtPath<Shader>(path)));
+            foreach (var (property, value) in
+                     PoiyomiOpaqueConversion.CanonicalOpaqueProperties)
+            {
+                material.SetFloat(property, value);
+            }
+
+            material.renderQueue = 2000;
+            material.SetOverrideTag("RenderType", "Opaque");
+
+            var root = _scope.Track(
+                new GameObject("amuse-dry-run-already-opaque"));
+            var bindings = VRChatPlatformAnimatorBindings.Instance;
+            var graph = CommittedControllerGraph.Enumerate(root, bindings);
+            var evidence = UnityAnimationEvidenceCapture.Capture(
+                string.Empty,
+                new[] { material },
+                graph,
+                bindings,
+                AlphaPolicyBounds.Inert,
+                out var admittedLive);
+            var current = evidence.CurrentMaterialIndices
+                .Select(index => evidence.AdmittedMaterials[index])
+                .ToList();
+            Assert.That(
+                current.Single().Family,
+                Is.EqualTo(CapturedAlphaMaterialFamily.Poiyomi),
+                "fixture precondition: the capture keeps the material in " +
+                "the Poiyomi family");
+            var resolved = new RuntimeStateResolution.ResolvedRuntimeStates(
+                RendererAnalysisRefusal.None,
+                current,
+                Array.Empty<CapturedMaterialSlotEvidence>(),
+                Array.Empty<SlotResolutionResult>());
+            return AlphaSeparationDryRun.DeriveAlreadyOpaqueBySlot(
+                resolved,
+                evidence,
+                admittedLive,
+                Array.Empty<BlockStateEntry>(),
+                string.Empty,
+                typeof(SkinnedMeshRenderer).FullName,
+                false);
+        }
+
         // --- Locked mirror gate (A8.5) ---------------------------------------
 
         /// <summary>
