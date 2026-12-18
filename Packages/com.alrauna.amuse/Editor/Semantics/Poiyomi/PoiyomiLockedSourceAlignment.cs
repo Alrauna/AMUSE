@@ -95,6 +95,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         private const string MalformedPropertiesDetail =
             "The Properties text is not well formed.";
 
+        private const string GenerationEraDetail =
+            "The lock era never locked a shader of this generation.";
+
         // The base lookahead window after a block in surviving original
         // lines (A3.7). The window grows by itself on a tie.
         private const int LookaheadWindow = 8;
@@ -117,6 +120,35 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "Core.cginc",
             "Core.hlsl",
             "Common.hlsl"
+        };
+
+        // The two pipeline include operands of the 10.0 source. Thry
+        // 2.74.4 lists both in its default Unity include set, so the lock
+        // keeps them as include lines and never reads or inlines them.
+        // The 10.0 source names them only under its URP branch
+        // (P10-LK-002, 2026-12-18 Poiyomi 10.0 lock review,
+        // docs/decisions.md "Attestation"). The operand compares in full
+        // and without case folding, as the vendor set does.
+        private static readonly string[] TenZeroPipelineIncludes =
+        {
+            "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl",
+            "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+        };
+
+        // The lock eras that may align a source of each generation. The
+        // 10.0 review measured the lock of Thry 2.74.4, which is the
+        // Thry2743 era. No historical era was reviewed for 10.0, so none
+        // aligns a 10.0 source (P10-LK-001).
+        private static readonly PoiyomiLockEra[] NineThreeEras =
+        {
+            PoiyomiLockEra.Bundled9364,
+            PoiyomiLockEra.Thry274To2742,
+            PoiyomiLockEra.Thry2743
+        };
+
+        private static readonly PoiyomiLockEra[] TenZeroEras =
+        {
+            PoiyomiLockEra.Thry2743
         };
 
         // The installed optimizer never removes a guard whose keyword
@@ -177,27 +209,28 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// Runs every era of A2.2. The result succeeds only when at least
-        /// one era aligns and every aligning era gives the same facts.
-        /// When no era aligns, the refusal of the first canonical era
-        /// comes back.
+        /// Runs every era of A2.2 that may have locked a source of the
+        /// given generation. The result succeeds only when at least one
+        /// era aligns and every aligning era gives the same facts. When
+        /// no era aligns, the refusal of the first canonical era comes
+        /// back. The caller names the generation of the matched original
+        /// row, so no 9.3 rule reaches a 10.0 source by inheritance.
         /// </summary>
         internal static LockedSourceAlignmentResult Align(
             string originalText,
             string generatedText,
-            IReadOnlyList<LockedSourceProperty> properties)
+            IReadOnlyList<LockedSourceProperty> properties,
+            PoiyomiShaderGeneration generation)
         {
-            var eras = new[]
-            {
-                PoiyomiLockEra.Bundled9364,
-                PoiyomiLockEra.Thry274To2742,
-                PoiyomiLockEra.Thry2743
-            };
+            var eras = generation == PoiyomiShaderGeneration.V100
+                ? TenZeroEras
+                : NineThreeEras;
             LockedSourceAlignmentResult? firstFailure = null;
             AlignedLockedSource first = null;
             foreach (var era in eras)
             {
-                var result = AlignForEra(originalText, generatedText, properties, era);
+                var result = AlignForEra(
+                    originalText, generatedText, properties, era, generation);
                 if (!result.Succeeded)
                 {
                     if (firstFailure == null)
@@ -229,15 +262,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// Aligns one pair under one vendor era (A2.2). A refusal exits
-        /// through one fixed detail sentence and the 1-based original
-        /// line that caused it.
+        /// Aligns one pair under one vendor era (A2.2) for one source
+        /// generation. A refusal exits through one fixed detail sentence
+        /// and the 1-based original line that caused it. An era that
+        /// never locked a source of the generation refuses at once.
         /// </summary>
         internal static LockedSourceAlignmentResult AlignForEra(
             string originalText,
             string generatedText,
             IReadOnlyList<LockedSourceProperty> properties,
-            PoiyomiLockEra era)
+            PoiyomiLockEra era,
+            PoiyomiShaderGeneration generation)
         {
             if (originalText == null)
             {
@@ -254,9 +289,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 throw new ArgumentNullException(nameof(properties));
             }
 
+            if (Array.IndexOf(
+                    generation == PoiyomiShaderGeneration.V100
+                        ? TenZeroEras
+                        : NineThreeEras,
+                    era) < 0)
+            {
+                return new LockedSourceAlignmentResult(
+                    false, null, GenerationEraDetail, 0);
+            }
+
             try
             {
-                var source = AlignEraOrRefuse(originalText, generatedText, properties, era);
+                var source = AlignEraOrRefuse(
+                    originalText, generatedText, properties, era, generation);
                 return new LockedSourceAlignmentResult(true, source, null, 0);
             }
             catch (RefusalException refusal)
@@ -269,7 +315,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             string originalText,
             string generatedText,
             IReadOnlyList<LockedSourceProperty> properties,
-            PoiyomiLockEra era)
+            PoiyomiLockEra era,
+            PoiyomiShaderGeneration generation)
         {
             var originalLines = SplitLines(originalText);
             var generatedLines = SplitLines(generatedText);
@@ -301,6 +348,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 generatedLines,
                 properties,
                 era,
+                generation,
                 new HashSet<int>(originalScan.WindowIndices),
                 new HashSet<int>(generatedScan.WindowIndices));
             RunPreChecks(state);
@@ -352,7 +400,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     sawPass = true;
                 }
 
-                if (trimmed.StartsWith("#include", StringComparison.Ordinal) && !IsUnityInclude(trimmed))
+                if (trimmed.StartsWith("#include", StringComparison.Ordinal)
+                    && !IsUnityInclude(trimmed, state.Generation))
                 {
                     throw new RefusalException(IncludeDetail, line.Number);
                 }
@@ -381,21 +430,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             }
         }
 
-        private static bool IsUnityInclude(string trimmedLine)
+        private static bool IsUnityInclude(
+            string trimmedLine, PoiyomiShaderGeneration generation)
         {
-            var open = trimmedLine.IndexOf('"');
-            if (open < 0)
+            var name = IncludeOperand(trimmedLine);
+            if (name == null)
             {
                 return false;
             }
 
-            var close = trimmedLine.IndexOf('"', open + 1);
-            if (close < 0)
-            {
-                return false;
-            }
-
-            var name = trimmedLine.Substring(open + 1, close - open - 1);
             foreach (var allowed in UnityIncludes)
             {
                 if (string.Equals(name, allowed, StringComparison.OrdinalIgnoreCase))
@@ -404,7 +447,26 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 }
             }
 
-            return false;
+            return generation == PoiyomiShaderGeneration.V100
+                && Array.IndexOf(TenZeroPipelineIncludes, name) >= 0;
+        }
+
+        /// <summary>
+        /// The quoted operand of one include line, or null when the line
+        /// holds no closed quote pair.
+        /// </summary>
+        private static string IncludeOperand(string trimmedLine)
+        {
+            var open = trimmedLine.IndexOf('"');
+            if (open < 0)
+            {
+                return null;
+            }
+
+            var close = trimmedLine.IndexOf('"', open + 1);
+            return close < 0
+                ? null
+                : trimmedLine.Substring(open + 1, close - open - 1);
         }
 
         // --- A4.2: the suffix search ---------------------------------
@@ -1045,11 +1107,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// recognized include line counts, including unreachable lines.
         /// The literal quoted operand is compared without case folding,
         /// and the proved non inlining set is exactly UnityCG.cginc and
-        /// AutoLight.cginc. An input without includes satisfies closure.
-        /// Any other operand or a malformed include disables the guard
-        /// retention proof for the whole input.
+        /// AutoLight.cginc. A 10.0 source adds its two pipeline includes,
+        /// which the vendor default set keeps as include lines, so they
+        /// harvest no pragma (P10-LK-002). An input without includes
+        /// satisfies closure. Any other operand or a malformed include
+        /// disables the guard retention proof for the whole input.
         /// </summary>
-        private static bool HasProvedNonInliningIncludes(IReadOnlyList<LineRef> lines)
+        private static bool HasProvedNonInliningIncludes(
+            IReadOnlyList<LineRef> lines, PoiyomiShaderGeneration generation)
         {
             for (var i = 0; i < lines.Count; i++)
             {
@@ -1059,20 +1124,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     continue;
                 }
 
-                var open = trimmed.IndexOf('"');
-                if (open < 0)
+                var operand = IncludeOperand(trimmed);
+                if (operand == null)
                 {
                     return false;
                 }
 
-                var close = trimmed.IndexOf('"', open + 1);
-                if (close < 0)
-                {
-                    return false;
-                }
-
-                var operand = trimmed.Substring(open + 1, close - open - 1);
-                if (operand != "UnityCG.cginc" && operand != "AutoLight.cginc")
+                if (operand != "UnityCG.cginc" && operand != "AutoLight.cginc"
+                    && !(generation == PoiyomiShaderGeneration.V100
+                        && Array.IndexOf(TenZeroPipelineIncludes, operand) >= 0))
                 {
                     return false;
                 }
@@ -1722,7 +1782,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     // the renamed copy after it (fact 7, A3.6).
                     if (state.Suffix != null
                         && gen == edited
-                        && KeepsPlainAndRenamedCopy(line.Text, nameStart, name.Length)
+                        && KeepsPlainAndRenamedCopy(state.Generation, line.Text, name, nameStart)
                         && RenamedCopyFollows(state, edited, name))
                     {
                         state.GenIndex++;
@@ -1740,7 +1800,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     // Range types and multi line definitions keep only the
                     // renamed line (fact 7, A3.6).
                     if (state.Suffix != null
-                        && KeepsPlainAndRenamedCopy(line.Text, nameStart, name.Length)
+                        && KeepsPlainAndRenamedCopy(state.Generation, line.Text, name, nameStart)
                         && RenamedCopyFollows(state, edited, name))
                     {
                         state.GenIndex++;
@@ -1785,11 +1845,22 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// Reports whether the Properties definition is one line with a
         /// one word type. Only such a definition keeps the plain line and
         /// the renamed copy. A Range type and a multi line definition keep
-        /// only the renamed line (fact 7, A3.6).
+        /// only the renamed line (fact 7, A3.6). A 10.0 source reads the
+        /// vendor definition pattern itself, because its display texts
+        /// hold commas and parens inside the quotes (P10-LK-005).
         /// </summary>
-        private static bool KeepsPlainAndRenamedCopy(string lineText, int nameStart, int nameLength)
+        private static bool KeepsPlainAndRenamedCopy(
+            PoiyomiShaderGeneration generation,
+            string lineText,
+            string name,
+            int nameStart)
         {
-            var open = lineText.IndexOf('(', nameStart + nameLength);
+            if (generation == PoiyomiShaderGeneration.V100)
+            {
+                return IsVendorOneLineDefinition(lineText, name);
+            }
+
+            var open = lineText.IndexOf('(', nameStart + name.Length);
             if (open < 0)
             {
                 return false;
@@ -1852,6 +1923,84 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // One word means the type token takes the whole rest of the
             // display text. A Range form holds parentheses after it.
             return type.Substring(typeEnd).Trim().Length == 0;
+        }
+
+        /// <summary>
+        /// The Thry 2.74.4 test for a duplicated definition line: the
+        /// name, then a quoted display text without quotes, a comma, one
+        /// word type, a close paren, and the equals sign. It is the
+        /// pattern <c>(?&lt;!\w)NAME\s*\("[^"]+"\s*,\s*\w+\)\s*=</c> of
+        /// the vendor lock, read by hand.
+        /// </summary>
+        private static bool IsVendorOneLineDefinition(string lineText, string name)
+        {
+            var start = 0;
+            while (true)
+            {
+                var at = lineText.IndexOf(name, start, StringComparison.Ordinal);
+                if (at < 0)
+                {
+                    return false;
+                }
+
+                start = at + 1;
+                if (at > 0 && IsWordChar(lineText[at - 1]))
+                {
+                    continue;
+                }
+
+                var i = SkipSpaces(lineText, at + name.Length);
+                if (i >= lineText.Length || lineText[i] != '(')
+                {
+                    continue;
+                }
+
+                i = SkipSpaces(lineText, i + 1);
+                if (i >= lineText.Length || lineText[i] != '"')
+                {
+                    continue;
+                }
+
+                var close = lineText.IndexOf('"', i + 1);
+                if (close <= i + 1)
+                {
+                    continue;
+                }
+
+                i = SkipSpaces(lineText, close + 1);
+                if (i >= lineText.Length || lineText[i] != ',')
+                {
+                    continue;
+                }
+
+                i = SkipSpaces(lineText, i + 1);
+                var typeStart = i;
+                while (i < lineText.Length && IsWordChar(lineText[i]))
+                {
+                    i++;
+                }
+
+                if (i == typeStart || i >= lineText.Length || lineText[i] != ')')
+                {
+                    continue;
+                }
+
+                i = SkipSpaces(lineText, i + 1);
+                if (i < lineText.Length && lineText[i] == '=')
+                {
+                    return true;
+                }
+            }
+        }
+
+        private static int SkipSpaces(string text, int index)
+        {
+            while (index < text.Length && char.IsWhiteSpace(text[index]))
+            {
+                index++;
+            }
+
+            return index;
         }
 
         private static void MatchShaderLabLine(WalkState state, LineRef line)
@@ -3584,6 +3733,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             return new AlignedLockedSource(
                 state.Era,
+                state.Generation,
                 state.Suffix,
                 states,
                 new Dictionary<string, string>(state.RenamedNames),
@@ -4343,6 +4493,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 IReadOnlyList<LineRef> generatedLines,
                 IReadOnlyList<LockedSourceProperty> properties,
                 PoiyomiLockEra era,
+                PoiyomiShaderGeneration generation,
                 HashSet<int> originalPropertiesLines,
                 HashSet<int> generatedPropertiesLines)
             {
@@ -4350,6 +4501,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 OriginalLines = originalLines;
                 GeneratedLines = generatedLines;
                 Era = era;
+                Generation = generation;
                 Declared = new Dictionary<string, LockedSourceProperty>(StringComparer.Ordinal);
                 TextureNames = new HashSet<string>(StringComparer.Ordinal);
                 DerivedOf = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -4395,7 +4547,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     // immutable, so every trial clone shares them without
                     // a copy. The historical eras run no scan and keep no
                     // map.
-                    GuardRetentionProved = HasProvedNonInliningIncludes(originalLines);
+                    GuardRetentionProved = HasProvedNonInliningIncludes(
+                        originalLines, generation);
                     if (GuardRetentionProved)
                     {
                         PotentialPragmaIndex = BuildPotentialPragmaIndex(originalLines);
@@ -4413,6 +4566,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             internal IReadOnlyList<LineRef> GeneratedLines { get; }
 
             internal PoiyomiLockEra Era { get; }
+
+            /// <summary>
+            /// The generation of the matched original row. A 10.0 branch
+            /// of the walk keys on it (2026-12-18 Poiyomi 10.0 lock
+            /// review, docs/decisions.md "Attestation").
+            /// </summary>
+            internal PoiyomiShaderGeneration Generation { get; }
 
             internal string Suffix { get; set; }
 

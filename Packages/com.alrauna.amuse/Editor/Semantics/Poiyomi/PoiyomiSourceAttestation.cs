@@ -209,8 +209,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
-            // The 10.0 rows. No feature has reviewed them yet, so every
-            // feature flag is false and every feature refuses them.
+            // The 10.0 rows. The 2026-12-18 Poiyomi 10.0 lock review
+            // read the installed 10.0.29 source and the Thry 2.74.4 lock
+            // of it, and the reproduction routes 10.0 rows to the 10.0
+            // rules. The locked-original flag stays false on every 10.0
+            // row: a material locked with no keyword of a keyword set
+            // that has no `_` entry passes the reproduction and renders
+            // differently (P10-LK-020). The flip waits for a keyword-set
+            // guard. No 10.0.32 source is installed, so the 10.0.32 rows
+            // are also unreviewed. Every other feature flag stays false
+            // until its own review.
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,
                 false,
@@ -311,6 +319,32 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             isTwoPass = false;
             return false;
+        }
+
+        /// <summary>
+        /// The generation whose lock reproduction rules apply to one
+        /// resolved original: V100 when the name, the GUID, and the
+        /// normalized hash match a measured 10.0 row, else V93. The 9.3
+        /// answer is the rule set every other original already used.
+        /// It holds because a locked material reaches the reproduction
+        /// only after the locked-original attestation of
+        /// LockedMaterialIdentity passes its original, and that gate
+        /// admits only the 9.3 rows and the reviewed 10.0 rows. The
+        /// negative form keeps the test fixtures that stand in for a 9.3
+        /// original on the 9.3 rules
+        /// (2026-12-18 Poiyomi 10.0 lock review, docs/decisions.md
+        /// "Attestation").
+        /// </summary>
+        internal static PoiyomiShaderGeneration LockedSourceGeneration(
+            string shaderName,
+            string assetGuid,
+            string normalizedSourceHash)
+        {
+            return TryMatchAdmittedSource(
+                    shaderName, assetGuid, normalizedSourceHash, out var row) &&
+                row.Generation == PoiyomiShaderGeneration.V100
+                ? PoiyomiShaderGeneration.V100
+                : PoiyomiShaderGeneration.V93;
         }
 
         // The locked-original tag gate (K8.4, docs/superpowers/specs/

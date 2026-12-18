@@ -372,7 +372,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         [Test]
         public void ComparisonOperandsListsOnlyComparedProperties()
         {
-            var operands = PoiyomiLockCondition.ComparisonOperands("_A==0 && isNotAnimated(_B)");
+            var operands = PoiyomiLockCondition.ComparisonOperands(
+                "_A==0 && isNotAnimated(_B)", PoiyomiShaderGeneration.V93);
             Assert.That(operands, Is.EqualTo(new[] { "_A" }),
                 "Only the compared property enters the list.");
         }
@@ -382,7 +383,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             IPoiyomiLockConditionValues values,
             PoiyomiLockConditionMode mode = PoiyomiLockConditionMode.RemovalEvidence)
         {
-            return PoiyomiLockCondition.Evaluate(conditionText, values, mode);
+            return PoiyomiLockCondition.Evaluate(
+                conditionText, values, mode, PoiyomiShaderGeneration.V93);
         }
     }
 }

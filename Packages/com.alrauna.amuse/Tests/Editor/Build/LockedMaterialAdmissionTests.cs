@@ -277,6 +277,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             return new AlignedLockedSource(
                 PoiyomiLockEra.Bundled9364,
+                PoiyomiShaderGeneration.V93,
                 suffix,
                 states,
                 renamed ?? new Dictionary<string, string>(),

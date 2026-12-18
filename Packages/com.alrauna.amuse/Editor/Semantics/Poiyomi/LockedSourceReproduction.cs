@@ -146,14 +146,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 var outcome = PoiyomiLockCondition.Evaluate(
                     block.ConditionOrKeyword,
                     new LockValuesAdapter(locked, properties),
-                    PoiyomiLockConditionMode.RemovalEvidence);
+                    PoiyomiLockConditionMode.RemovalEvidence,
+                    source.Generation);
                 if (outcome == PoiyomiLockConditionOutcome.Unsupported)
                 {
                     return Refuse(ConditionUnsupportedDetail);
                 }
 
                 foreach (var name in PoiyomiLockCondition.ComparisonOperands(
-                    block.ConditionOrKeyword))
+                    block.ConditionOrKeyword, source.Generation))
                 {
                     if (fixedValues.ContainsKey(name)
                         || !source.States.TryGetValue(name, out var state)
@@ -170,7 +171,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     // live value applies when it holds every removed
                     // condition that reads the operand (A6.3,
                     // amendment of 2026-10-30).
-                    var compared = FixedEqualityValue(block.ConditionOrKeyword, name);
+                    var compared = FixedEqualityValue(
+                        block.ConditionOrKeyword, name, source.Generation);
                     fixedValues[name] = compared
                         ?? ChooseNonEqualityValue(
                             name, operand, source, locked, properties);
@@ -450,7 +452,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         new LockValuesAdapter(reproduced, properties),
                         block.ZeroAndZero
                             ? PoiyomiLockConditionMode.Strict
-                            : PoiyomiLockConditionMode.RemovalEvidence);
+                            : PoiyomiLockConditionMode.RemovalEvidence,
+                        source.Generation);
                     if (outcome == PoiyomiLockConditionOutcome.Unsupported)
                     {
                         return ConditionUnsupportedDetail;
@@ -983,7 +986,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 }
 
                 var operands = PoiyomiLockCondition.ComparisonOperands(
-                    block.ConditionOrKeyword);
+                    block.ConditionOrKeyword, source.Generation);
                 if (!ContainsName(operands, name))
                 {
                     continue;
@@ -992,7 +995,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 if (PoiyomiLockCondition.Evaluate(
                         block.ConditionOrKeyword,
                         adapter,
-                        PoiyomiLockConditionMode.RemovalEvidence)
+                        PoiyomiLockConditionMode.RemovalEvidence,
+                        source.Generation)
                     == PoiyomiLockConditionOutcome.False)
                 {
                     return false;
@@ -1074,16 +1078,25 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// Reads the number that one equality fixes for one unused
         /// operand (A6.3). The leaf must hold the property name on one
         /// side and one plain number on the other side. Any other shape
-        /// fixes no value, so the caller takes the declared default.
+        /// fixes no value, so the caller takes the declared default. In
+        /// a 10.0 source an equality under a `||` join fixes no value,
+        /// because the removal proves only that some branch held
+        /// (P10-LK-013, 2026-12-18 Poiyomi 10.0 lock review,
+        /// docs/decisions.md "Attestation").
         /// </summary>
-        private static float? FixedEqualityValue(string conditionText, string name)
+        private static float? FixedEqualityValue(
+            string conditionText,
+            string name,
+            PoiyomiShaderGeneration generation)
         {
             if (conditionText == null)
             {
                 return null;
             }
 
-            foreach (var leaf in SplitLeaves(conditionText, 0, conditionText.Length))
+            var conjunctionOnly = generation == PoiyomiShaderGeneration.V100;
+            foreach (var leaf in SplitLeaves(
+                conditionText, 0, conditionText.Length, conjunctionOnly))
             {
                 // A function call is no plain comparison (fact 10).
                 if (leaf.IndexOf('(') >= 0)
@@ -1118,8 +1131,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// Splits one condition at the top level joins of fact 9. The
         /// first join at depth zero wins, and no precedence applies.
+        /// With conjunctionOnly, a `||` join yields no leaf from either
+        /// side.
         /// </summary>
-        private static IEnumerable<string> SplitLeaves(string text, int start, int end)
+        private static IEnumerable<string> SplitLeaves(
+            string text, int start, int end, bool conjunctionOnly)
         {
             var depth = 0;
             for (var i = start; i < end - 1; i++)
@@ -1135,12 +1151,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 }
                 else if (depth == 0 && (c == '&' || c == '|') && text[i + 1] == c)
                 {
-                    foreach (var left in SplitLeaves(text, start, i))
+                    if (conjunctionOnly && c == '|')
+                    {
+                        yield break;
+                    }
+
+                    foreach (var left in SplitLeaves(text, start, i, conjunctionOnly))
                     {
                         yield return left;
                     }
 
-                    foreach (var right in SplitLeaves(text, i + 2, end))
+                    foreach (var right in SplitLeaves(text, i + 2, end, conjunctionOnly))
                     {
                         yield return right;
                     }

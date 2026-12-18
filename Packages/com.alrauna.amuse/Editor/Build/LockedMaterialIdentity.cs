@@ -290,11 +290,14 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             // The row's LockedOriginalAdmitted flag is the admission. The
-            // source gate itself is generation-blind, and the reproduction
-            // classes route by generation, so a 10.0 row stays refused
-            // here until its lock review flips the flag (2026-12-17
-            // Poiyomi 10.0 row measurement, docs/decisions.md
-            // "Attestation").
+            // source gate itself is generation-blind. The reproduction
+            // classes route by generation: the alignment memo reads the
+            // original's row generation, and the alignment, the lock
+            // conditions, and the plan apply the 10.0 rules to a 10.0
+            // row. A 10.0 row stays refused here until its flag flips.
+            // The 2026-12-18 Poiyomi 10.0 lock review kept the flag
+            // false, because the reproduction cannot yet see an empty
+            // keyword set (docs/decisions.md "Attestation").
             return PoiyomiSourceAttestation.TryVerifyPoiyomiSource(
                     resolved, out var row, out _) &&
                 row.LockedOriginalAdmitted;

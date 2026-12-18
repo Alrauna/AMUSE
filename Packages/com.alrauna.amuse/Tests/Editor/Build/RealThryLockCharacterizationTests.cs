@@ -201,7 +201,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 LockedSourceAlignmentMemo.PropertiesOf(
                     _fixture.Original, shippedText);
             var emulated = PoiyomiLockedSourceAlignment.Align(
-                shippedText, partnerText, shippedProperties);
+                shippedText, partnerText, shippedProperties,
+                PoiyomiShaderGeneration.V93);
             Assert.That(
                 emulated.Succeeded, Is.True,
                 RealVendorLockTestSupport.Dated("the emulated fixture pair refused the aligner",
@@ -304,7 +305,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             var lockedText = RealVendorLockTestSupport.ReadText(lockedPath);
             var real = PoiyomiLockedSourceAlignment.Align(
-                originalText, lockedText, properties);
+                originalText, lockedText, properties,
+                PoiyomiShaderGeneration.V93);
             Assert.That(
                 real.Succeeded, Is.True,
                 RealVendorLockTestSupport.Dated("the real lock output refused the production "
