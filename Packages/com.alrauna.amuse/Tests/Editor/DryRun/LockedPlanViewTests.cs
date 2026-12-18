@@ -195,6 +195,11 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 return NonZeroAnimatedTags.Contains(propertyName);
             }
 
+            public bool HasVendorAnimatedTag(string propertyName)
+            {
+                return NonZeroAnimatedTags.Contains(propertyName);
+            }
+
             public int RenderQueue => 0;
 
             public string RenderTypeTag => null;

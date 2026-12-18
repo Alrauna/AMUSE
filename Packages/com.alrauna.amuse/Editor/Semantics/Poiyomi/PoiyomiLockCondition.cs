@@ -50,6 +50,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// (Y3). Strict mode reads it for an isNotAnimated clause.
         /// </summary>
         bool HasNonZeroAnimatedTag(string propertyName);
+
+        /// <summary>
+        /// True when the material carries an Animated override tag whose
+        /// text is not exactly "0". This is the Thry 2.74.4 rule
+        /// (ShaderOptimizer.cs:703-706). The 10.0 lock conditions read it
+        /// (P10-LK-007, 2026-12-18 Poiyomi 10.0 lock review,
+        /// docs/decisions.md "Attestation").
+        /// </summary>
+        bool HasVendorAnimatedTag(string propertyName);
     }
 
     /// <summary>
@@ -220,14 +229,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         return PoiyomiLockConditionOutcome.True;
                     }
 
-                    return ReadAnimatedTag(text, nameEnd, end, values, false);
+                    return ReadAnimatedTag(
+                        text, nameEnd, end, values, generation, false);
                 }
 
                 if (generation == PoiyomiShaderGeneration.V100 &&
                     IsName(text, start, nameEnd, IsAnimatedName) &&
                     EndsAtBalancedCloseParen(text, nameEnd, end))
                 {
-                    return ReadAnimatedTag(text, nameEnd, end, values, true);
+                    return ReadAnimatedTag(
+                        text, nameEnd, end, values, generation, true);
                 }
 
                 // Any other function, or text after the close paren, sits
@@ -249,8 +260,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// Answers one isNotAnimated or isAnimated clause from the real
-        /// Animated tag (Y3). A property counts as animated when its tag
-        /// is a nonzero number. An operand that is not one bare
+        /// Animated tag (Y3). In a 9.3 source a property counts as animated
+        /// when its tag is a nonzero whole number. In a 10.0 source it
+        /// counts as animated when its tag is present and not exactly "0",
+        /// the Thry 2.74.4 rule (P10-LK-007). An operand that is not one bare
         /// identifier sits outside the accepted forms, so the clause
         /// refuses.
         /// </summary>
@@ -259,6 +272,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             int openIndex,
             int end,
             IPoiyomiLockConditionValues values,
+            PoiyomiShaderGeneration generation,
             bool wantAnimated)
         {
             // The close paren ends the leaf (EndsAtBalancedCloseParen).
@@ -273,8 +287,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             var propertyName = text.Substring(
                 operandStart, operandEnd - operandStart);
-            return Verdict(
-                values.HasNonZeroAnimatedTag(propertyName) == wantAnimated);
+            var animated = generation == PoiyomiShaderGeneration.V100
+                ? values.HasVendorAnimatedTag(propertyName)
+                : values.HasNonZeroAnimatedTag(propertyName);
+            return Verdict(animated == wantAnimated);
         }
 
         /// <summary>

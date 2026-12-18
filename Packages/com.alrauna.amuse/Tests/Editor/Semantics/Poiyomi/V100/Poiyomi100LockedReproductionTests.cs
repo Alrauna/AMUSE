@@ -254,6 +254,63 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Is.EqualTo(ConditionDetail));
         }
 
+        // --- Falsifier 8: an Animated tag that is not a whole number reads as not animated. ---
+        // Thry 2.74.4 counts any tag other than "0" as animated
+        // (ShaderOptimizer.cs:703-706). With the light volumes tag
+        // "true" the first group of the real 10.0.29 condition is false
+        // for the vendor, and the specular value 1 makes the second
+        // false, so the vendor keeps the block. A wrong implementation
+        // that reads only whole numbers takes "true" as not animated,
+        // holds the first group, and accepts the clone. The test uses
+        // the production reader on a material of the installed shader.
+        [TestCase("true")]
+        [TestCase("1.0")]
+        [TestCase("00")]
+        [TestCase("-0")]
+        public void AnAnimatedTagThatIsNotAWholeNumberCountsAsAnimated(string tag)
+        {
+            const string volumes = "_LightingEnableLightVolumes";
+            const string specular = "_LightingLightVolumesSpecular";
+            var condition = InstalledConditions(
+                    PoiyomiSourceAttestation.TenZeroMainShaderGuid, TenZero29MainHash)
+                .First(text => text.Contains("isNotAnimated(" + specular + ")")
+                    && text.Contains("isNotAnimated(" + volumes + ")") && text.Contains("||"));
+            var properties = new[]
+            {
+                Prop(volumes, ShaderPropertyType.Float, 1f),
+                Prop(specular, ShaderPropertyType.Float),
+            };
+            var source = TenZeroSource(
+                States((volumes, LockedPropertyState.Live), (specular, LockedPropertyState.Live)),
+                null,
+                RemovedIfex(condition, 10));
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroMainShaderGuid));
+            var material = new Material(shader);
+            try
+            {
+                material.SetFloat(volumes, 0f);
+                material.SetFloat(specular, 1f);
+                material.SetOverrideTag(volumes + "Animated", "0");
+                Assert.That(
+                    LockedSourceReproduction.CheckConsistency(
+                        source, properties, new UnityLockedMaterialValues(material)),
+                    Is.Null,
+                    "no-op guard: the tag \"0\" is not animated, so the first group holds");
+
+                material.SetOverrideTag(volumes + "Animated", tag);
+                Assert.That(
+                    LockedSourceReproduction.CheckConsistency(
+                        source, properties, new UnityLockedMaterialValues(material)),
+                    Is.EqualTo(ConditionDetail),
+                    "the vendor counts the tag " + tag + " as animated");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
         // --- Falsifier 3: an equality under || fixes the operand. ---
         // The outline block holds because the outline is off. A wrong
         // implementation that takes the equality as the fixed value
@@ -538,6 +595,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             }
 
             public bool HasNonZeroAnimatedTag(string propertyName)
+            {
+                return false;
+            }
+
+            public bool HasVendorAnimatedTag(string propertyName)
             {
                 return false;
             }

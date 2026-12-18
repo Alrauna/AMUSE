@@ -1072,6 +1072,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             {
                 return values.HasNonZeroAnimatedTag(propertyName);
             }
+
+            public bool HasVendorAnimatedTag(string propertyName)
+            {
+                return values.HasVendorAnimatedTag(propertyName);
+            }
         }
 
         /// <summary>
@@ -1256,6 +1261,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             public bool HasNonZeroAnimatedTag(string propertyName)
             {
                 return values.HasNonZeroAnimatedTag(propertyName);
+            }
+
+            public bool HasVendorAnimatedTag(string propertyName)
+            {
+                return values.HasVendorAnimatedTag(propertyName);
             }
 
             public bool TryGetNumber(string propertyName, out float value)

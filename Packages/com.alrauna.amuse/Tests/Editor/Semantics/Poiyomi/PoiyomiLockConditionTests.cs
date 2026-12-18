@@ -66,6 +66,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             {
                 return animatedTags.Contains(propertyName);
             }
+
+            public bool HasVendorAnimatedTag(string propertyName)
+            {
+                return animatedTags.Contains(propertyName);
+            }
         }
 
         /// <summary>

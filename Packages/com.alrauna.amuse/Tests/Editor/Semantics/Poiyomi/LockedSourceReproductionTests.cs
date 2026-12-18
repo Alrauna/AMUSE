@@ -179,6 +179,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     && value;
             }
 
+            // A nonzero whole number tag is also animated under the vendor rule.
+            public bool HasVendorAnimatedTag(string propertyName)
+            {
+                return HasNonZeroAnimatedTag(propertyName);
+            }
+
             internal FakeValues WithoutTexture(string name)
             {
                 textures.Remove(name);

@@ -121,5 +121,11 @@ namespace Alrauna.Amuse.Editor.DryRun
         {
             return locked.HasNonZeroAnimatedTag(propertyName);
         }
+
+        /// <summary>The vendor Animated rule, read on the locked material.</summary>
+        public bool HasVendorAnimatedTag(string propertyName)
+        {
+            return locked.HasVendorAnimatedTag(propertyName);
+        }
     }
 }

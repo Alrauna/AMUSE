@@ -205,6 +205,16 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         /// <summary>
+        /// The Thry 2.74.4 Animated rule: the override tag is present and
+        /// its text is not exactly "0" (ShaderOptimizer.cs:703-706).
+        /// </summary>
+        public bool HasVendorAnimatedTag(string propertyName)
+        {
+            var text = OverrideTagOrNull(propertyName + AnimatedTagSuffix);
+            return text != null && text != "0";
+        }
+
+        /// <summary>
         /// The material's own override tag. The read uses the serialized
         /// tag map, because A5.10 moves the override tag, not a tag the
         /// shader itself declares.
