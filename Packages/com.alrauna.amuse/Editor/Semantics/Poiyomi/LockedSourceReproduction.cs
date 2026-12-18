@@ -946,10 +946,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// Whether the keyword belongs to a placeholder free keyword
         /// set of the reviewed 9.3 rows, and the names hold no keyword
         /// of that set. Every admitted locked original names a 9.3
-        /// source. The reviewed rows are the only ones a test re-derives
-        /// the sets for, so a release row source uses the same list.
-        /// A set that the release source declared with a placeholder
-        /// would only add a refusal, which fails closed.
+        /// source. A test re-derives the sets from the reviewed bundled
+        /// rows. The release rows hold the same sets, because K5
+        /// requires their text from SubShader onward to equal the
+        /// bundled files, so a release row source uses the same list.
         /// </summary>
         private static bool InEmptyPlaceholderFreeSet(
             string keyword, IReadOnlyList<string> names)
