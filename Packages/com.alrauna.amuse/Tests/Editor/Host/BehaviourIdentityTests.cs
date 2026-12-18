@@ -123,6 +123,16 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 Is.True);
         }
 
+        [Test]
+        public void VrchatFaceTrackingBlendshapesSetIsAllowlisted()
+        {
+            Assert.That(BehaviourIdentity.IsAllowed(
+                "com.vrchat.avatars@3.11.0-beta.2|VRCSDK3A|" +
+                "VRC.SDK3.Avatars.Components." +
+                "VRCAnimatorFaceTrackingBlendshapesSet"),
+                Is.True);
+        }
+
         /// <summary>
         /// The prefix arm admits either VRChat SDK package, never only the
         /// avatars package: a base-package-owned behaviour passes the same
@@ -143,6 +153,20 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(BehaviourIdentity.IsAllowed(
                 "some.package@1.0.0|SomeAsm|" +
                 "VRC.SDK3.Avatars.Components.VRCAnimatorLayerControl"),
+                Is.False,
+                "a third-party type must not ride on the VRChat allowlist");
+        }
+
+        // --- Falsifier 1: an allowlist that matches the face tracking
+        // full name without checking the owning package lets a
+        // third-party mimic of the SDK type through. ---
+        [Test]
+        public void FaceTrackingMimicOutsideTheVrchatPackageIsNotAllowed()
+        {
+            Assert.That(BehaviourIdentity.IsAllowed(
+                "some.package@1.0.0|SomeAsm|" +
+                "VRC.SDK3.Avatars.Components." +
+                "VRCAnimatorFaceTrackingBlendshapesSet"),
                 Is.False,
                 "a third-party type must not ride on the VRChat allowlist");
         }
