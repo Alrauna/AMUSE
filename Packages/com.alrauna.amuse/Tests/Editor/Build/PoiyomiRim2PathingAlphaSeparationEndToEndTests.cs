@@ -252,11 +252,68 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 KeywordOnlyFeature("POIBS_ENABLE", "_BSSEnabled", 1f));
         }
 
+        // Keyword-off guards: the same fixture with the keyword off and the
+        // toggle at 0 still moves, so falsifiers 12, 13, 16 and 17 reach
+        // the keyword gate rather than some other refusal.
+
+        [Test]
+        public void DissolveKeywordOffStillMoves()
+        {
+            AssertMovesToTheOpaqueClone(KeywordOnlyFeature(
+                "DISTORT", "_EnableDissolve", 0f, keywordOn: false));
+        }
+
+        [Test]
+        public void BeatSaberKeywordOffStillMoves()
+        {
+            AssertMovesToTheOpaqueClone(KeywordOnlyFeature(
+                "POIBS_ENABLE", "_BSSEnabled", 0f, keywordOn: false));
+        }
+
+        // --- Falsifiers 16 and 17: the keyword under a property block -----
+        //
+        // A renderer property block that touches a texture entry makes the
+        // capture read an Object.Instantiate clone. The clone's first
+        // property read re-derives toggle keywords from their floats, so a
+        // keyword whose toggle float is 0 turns off on the clone while the
+        // source still draws with it. A wrong implementation reads the
+        // clone's keywords and moves the triangle.
+
+        [Test]
+        public void DissolveUnderKeywordAloneWithAPropertyBlockKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("DISTORT", "_EnableDissolve", 0f),
+                SetEmissionMapScaleOffsetBlock);
+        }
+
+        [Test]
+        public void BeatSaberUnderKeywordAloneWithAPropertyBlockKeepsTheSource()
+        {
+            AssertNothingMoves(
+                KeywordOnlyFeature("POIBS_ENABLE", "_BSSEnabled", 0f),
+                SetEmissionMapScaleOffsetBlock);
+        }
+
+        private static void SetEmissionMapScaleOffsetBlock(Renderer renderer)
+        {
+            var block = new MaterialPropertyBlock();
+            block.SetVector("_EmissionMap_ST", new Vector4(1f, 1f, 0f, 0f));
+            renderer.SetPropertyBlock(block);
+        }
+
         private Material KeywordOnlyFeature(
-            string keyword, string toggle, float toggleValue)
+            string keyword, string toggle, float toggleValue,
+            bool keywordOn = true)
         {
             var material = MainMaterial(FadePreset);
             material.SetFloat(toggle, toggleValue);
+            if (!keywordOn)
+            {
+                material.DisableKeyword(keyword);
+                return material;
+            }
+
             material.EnableKeyword(keyword);
             Assert.That(
                 material.IsKeywordEnabled(keyword), Is.True,
@@ -393,9 +450,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return obj;
         }
 
-        private void AssertNothingMoves(Material material)
+        private void AssertNothingMoves(
+            Material material, Action<Renderer> prepare = null)
         {
-            Build(material, (state, renderer, mesh) =>
+            Build(material, prepare, (state, renderer, mesh) =>
             {
                 Assert.That(
                     state.AppliedOpaqueTriangleCount, Is.Zero,
@@ -410,7 +468,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private void AssertMovesToTheOpaqueClone(Material material)
         {
-            Build(material, (state, renderer, mesh) =>
+            Build(material, null, (state, renderer, mesh) =>
             {
                 Assert.That(
                     state.SemanticallyRefusedRendererCount, Is.Zero,
@@ -426,6 +484,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private void Build(
             Material material,
+            Action<Renderer> prepare,
             Action<AmusePlatformFinishState, SkinnedMeshRenderer, Mesh> check)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
@@ -439,6 +498,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     AlphaSeparationTestLifecycle.SingleTriangleMesh());
                 var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(
                     root, "body", mesh, material);
+                prepare?.Invoke(renderer);
 
                 BuildContext context;
                 using (new AlphaSeparationApplyTests.ProductionCaptureScope())
