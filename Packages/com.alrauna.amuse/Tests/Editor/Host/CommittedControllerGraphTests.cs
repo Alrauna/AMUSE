@@ -256,6 +256,39 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             }
         }
 
+        /// The VRChat SDK 3.11 face tracking blendshapes set behaviour
+        /// writes only blendshape weights, which no AMUSE proof reads. A
+        /// real SDK instance on a state must not refuse the avatar.
+        [Test]
+        public void FaceTrackingBlendshapesSetOnAStateEnumeratesWithoutRefusal(
+            [Values(false, true)] bool realBindings)
+        {
+            var root = new GameObject("face tracking behaviour");
+            var controller = new AnimatorController();
+            try
+            {
+                controller.AddLayer("L0");
+                var state = controller.layers[0].stateMachine.AddState("S0");
+                Assert.That(state.AddStateMachineBehaviour<
+                        VRC.SDK3.Avatars.Components
+                            .VRCAnimatorFaceTrackingBlendshapesSet>(),
+                    Is.Not.Null,
+                    "fixture face tracking behaviour must be attached");
+
+                var result = CommittedControllerGraph.Enumerate(
+                    root, Bindings(root, realBindings, controller));
+
+                Assert.That(result.Refusal,
+                    Is.EqualTo(AvatarAnimationRefusal.None));
+                Assert.That(result.Layers, Has.Count.EqualTo(1));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                DestroyController(controller);
+            }
+        }
+
         [Test]
         public void BehaviourOnNestedStateMachineCannotBypassAuthorization(
             [Values(false, true)] bool realBindings)

@@ -2,6 +2,11 @@
 
 All notable changes to AMUSE are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- 2026-12-18. AMUSE no longer refuses an avatar whose animator controllers use the VRChat SDK 3.11 face tracking blendshapes set behaviour. This is safe because the behaviour changes only blendshape weights, and no AMUSE proof reads them.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added

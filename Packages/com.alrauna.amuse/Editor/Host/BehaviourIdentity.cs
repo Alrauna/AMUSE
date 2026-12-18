@@ -7,9 +7,13 @@ namespace Alrauna.Amuse.Editor.Host
     {
         /// <summary>
         /// The VRChat SDK3 state behaviours whose documented effects never
-        /// read or write material, mesh, or renderer state. Each entry was
-        /// added under verification obligation 7 with a recorded
-        /// justification:
+        /// read or write material, mesh, or renderer state that an AMUSE
+        /// proof reads. The proofs read a renderer's material slots,
+        /// material properties, and the mesh data UV0, UV1-3, indices, and
+        /// bind-pose vertex positions. They never read blendshape weights,
+        /// which deform vertices only at runtime and leave UVs, indices,
+        /// and materials unchanged. Each entry was added under verification
+        /// obligation 7 with a recorded justification:
         ///
         /// - VRCAnimatorLayerControl and VRCPlayableLayerControl adjust
         ///   playable-layer weights. The capture model already treats every
@@ -29,6 +33,13 @@ namespace Alrauna.Amuse.Editor.Host
         ///   solver and treats every captured clip as potentially
         ///   reachable, so a parameter change cannot add a state the
         ///   model does not already consider.
+        /// - VRCAnimatorFaceTrackingBlendshapesSet (SDK 3.11) sets the
+        ///   weights of the descriptor's named face tracking blendshape
+        ///   sets from a constant or an animator parameter. Its serialized
+        ///   fields are strings, floats, a bool, and a source-type enum: it
+        ///   holds no material, renderer, mesh, or texture reference and no
+        ///   material property name. Blendshape weights are outside every
+        ///   proof, and both mesh rebuilds keep blendshape names and frames.
         /// The tracking, locomotion, pose-space, jump-gravity, and
         /// play-audio behaviours touch no animator output AMUSE reasons
         /// about. Synced-layer overrides, animation events, and
@@ -46,6 +57,7 @@ namespace Alrauna.Amuse.Editor.Host
                 "VRC.SDK3.Avatars.Components.VRCAnimatorJumpAndGravity",
                 "VRC.SDK3.Avatars.Components.VRCAnimatorPlayAudio",
                 "VRC.SDK3.Avatars.Components.VRCAvatarParameterDriver",
+                "VRC.SDK3.Avatars.Components.VRCAnimatorFaceTrackingBlendshapesSet",
             };
 
         internal static string Of(Type type)
