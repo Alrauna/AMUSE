@@ -217,7 +217,7 @@ if ($MyInvocation.InvocationName -ne '.') {
             finally { Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue }
         }
         $logFacts = Get-LogFacts $logPath
-        Say "- shader error lines: $($logFacts.Shader), compile error lines: $($logFacts.Compile)"
+        Say "- shader error lines: $($logFacts.Shader), compile error lines: $($logFacts.Compile), expected shader error lines in listed tests: $($logFacts.ExpectedShader)"
         Say "- log lines about licensing: $($logFacts.Licensing)"
         Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
         Complete-TestRun $resultsPath $Assembly $testExit $logFacts $OptIn
