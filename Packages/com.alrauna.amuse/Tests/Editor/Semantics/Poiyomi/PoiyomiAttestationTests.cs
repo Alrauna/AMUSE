@@ -161,7 +161,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 row.AdmitsNineThreeAlpha, Is.False,
                 "no 10.0 row reaches the 9.3 alpha rules");
             Assert.That(
-                row.LockedOriginalAdmitted || row.AtlasRouteReviewed,
+                row.AtlasRouteReviewed, Is.True,
+                "the 2026-12-18 Poiyomi 10.0 atlas review read the " +
+                "installed 10.0.29 source");
+            Assert.That(
+                row.LockedOriginalAdmitted,
                 Is.False,
                 "no other feature admits a 10.0 row before its own review");
         }

@@ -73,7 +73,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         [Test]
         public void BundledRowsCarryTheReviewedFlag()
         {
-            foreach (var row in PoiyomiSourceAttestation.AdmittedSources())
+            foreach (var row in PoiyomiSourceAttestation.AdmittedSources()
+                         .Where(row =>
+                             row.Generation == PoiyomiShaderGeneration.V93))
             {
                 var bundled =
                     row.ShaderName.StartsWith(
@@ -81,7 +83,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                         StringComparison.Ordinal);
                 Assert.That(
                     row.AtlasRouteReviewed, Is.EqualTo(bundled),
-                    "the row '" + row.ShaderName + "' carries the" +
+                    "the 9.3 row '" + row.ShaderName + "' carries the" +
                     " reviewed flag exactly when the review of" +
                     " 2026-11-23 read its source");
             }
@@ -184,6 +186,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var row = PoiyomiSourceAttestation.AdmittedSources().Single(
                 candidate => candidate.AtlasRouteReviewed &&
+                             candidate.Generation == PoiyomiShaderGeneration.V93 &&
                              candidate.IsTwoPass == twoPass);
             var path = AssetDatabase.GUIDToAssetPath(row.AssetGuid);
             Assert.That(

@@ -1163,18 +1163,36 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             return root;
         }
 
-        // --- Falsifier 1: a gate that checks the hash only. A 10.0 material never gets the plain 9.3.64 route table. ---
+        // --- Falsifier 1: a gate that checks the hash only. A 10.0 material never gets a 9.3 route table. ---
+        // The 2026-12-18 Poiyomi 10.0 atlas review admits the installed
+        // 10.0.29 rows through their own table.
         [TestCase(TenZeroMainGuid)]
         [TestCase(TenZeroTwoPassGuid)]
-        public void ATenZeroMaterialRefusesAtlasingWithNoRouteTable(
+        public void ATenZeroMaterialTakesOnlyTheTenZeroRouteTable(
             string guid)
         {
             var root = NewTenZeroRoot(
                 LoadInstalledTenZeroShader(guid), "ten_zero_atlas");
+            var material = root
+                .GetComponentInChildren<SkinnedMeshRenderer>()
+                .sharedMaterial;
 
-            var outcome = SingleOutcome(CaptureUses(root));
-
-            AssertRefused(outcome, AtlasUseRefusal.NoRouteTable);
+            Assert.That(
+                AtlasUseCapture.AttestRow(material, out _, out var table),
+                Is.EqualTo(AtlasUseRefusal.None));
+            Assert.That(
+                table,
+                Is.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .Poiyomi100ReviewedMainColor));
+            Assert.That(
+                table,
+                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .PoiyomiMainColor));
+            Assert.That(
+                table,
+                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .PoiyomiReviewedMainColor));
+            AssertAdmitted(SingleOutcome(CaptureUses(root)));
         }
 
         // --- Review Focus 2: an unmeasured 10.0 byte stream. ---
@@ -1194,11 +1212,10 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 .sharedMaterial;
             var locked = NewTenZeroLockedStandIn(shader.name);
 
-            // No-op guard: the unchanged bytes attest to the 10.0 row, so
-            // each refusal below comes from the changed byte alone.
-            AssertRefused(
-                SingleOutcome(CaptureUses(root)),
-                AtlasUseRefusal.NoRouteTable);
+            // No-op guard: the unchanged bytes attest to the 10.0.29 row,
+            // whose atlas route the 10.0 review admits, so each refusal
+            // below comes from the changed byte alone.
+            AssertAdmitted(SingleOutcome(CaptureUses(root)));
             Assert.That(
                 UnityMaterialSemantics.AnalyzeAlphaMaterial(
                     UnityMaterialSemantics.CaptureAlphaMaterials(

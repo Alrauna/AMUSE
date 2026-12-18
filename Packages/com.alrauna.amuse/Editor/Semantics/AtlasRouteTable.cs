@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
@@ -217,6 +218,32 @@ namespace Alrauna.Amuse.Editor.Semantics
                 null,
                 PoiyomiLiveValues.Model,
                 PoiyomiReviewedPlaceholderFreeKeywordSets);
+
+        /// <summary>
+        /// The reviewed Poiyomi 10.0.29 main color route. The two 10.0.29
+        /// rows share it. It reuses no 9.3 route entry: the member, the
+        /// keywords, the neutrals, the companions, the table rule and
+        /// the keyword sets come from the 2026-12-18 Poiyomi 10.0 atlas
+        /// review (<see cref="Poiyomi100AtlasRoutes"/>), and the live
+        /// value model from the 10.0 live-value review.
+        /// </summary>
+        internal static readonly AtlasRouteTable Poiyomi100ReviewedMainColor =
+            new AtlasRouteTable(
+                "_MainTex",
+                Poiyomi100AtlasRoutes.NeutralTextures,
+                Poiyomi100AtlasRoutes.AllowedKeywords,
+                Poiyomi100AtlasRoutes.ConditionProperties,
+                new (string, Vector4)[]
+                {
+                    ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
+                    ("_MainTexPan", new Vector4(0f, 0f, 0f, 0f)),
+                },
+                Poiyomi100AtlasRoutes.UnheldRequiredValue,
+                null,
+                Poiyomi100AtlasRoutes.Routes(),
+                null,
+                Poiyomi100LiveValues.Model,
+                Poiyomi100AtlasRoutes.PlaceholderFreeKeywordSets);
 
         /// <summary>
         /// The neutrals of the reviewed Poiyomi route: the old

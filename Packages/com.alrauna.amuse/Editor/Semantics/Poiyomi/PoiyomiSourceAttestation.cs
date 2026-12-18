@@ -65,9 +65,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         internal bool LockedOriginalAdmitted { get; }
 
         /// <summary>
-        /// Whether the keyword review of 2026-11-23 read the source
-        /// of this row. Only the two bundled 9.3 rows carry true, so
-        /// only they take the reviewed route table.
+        /// Whether an atlas route review of this row's generation read
+        /// the source of this row: the keyword review of 2026-11-23 for
+        /// the two bundled 9.3 rows, and the 2026-12-18 Poiyomi 10.0
+        /// atlas review for the two 10.0.29 rows. Only these rows take a
+        /// reviewed route table.
         /// </summary>
         internal bool AtlasRouteReviewed { get; }
 
@@ -220,6 +222,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // installed 10.0.29 source, so only the two 10.0.29 rows
             // admit alpha separation, through the 10.0 frontend
             // (Poiyomi100MaterialSemantics); no 9.3 alpha rule reads them.
+            // The 2026-12-18 Poiyomi 10.0 atlas review read the same
+            // source, so the two 10.0.29 rows take the 10.0 atlas route
+            // (Poiyomi100AtlasRoutes); no 9.3 route reads them.
             // No 10.0.32 source is installed, so the 10.0.32 rows stay
             // unreviewed for every feature (H4). Every other feature flag
             // stays false until its own review.
@@ -231,7 +236,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
-                atlasRouteReviewed: false),
+                atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiTwoPassShaderName,
                 true,
@@ -240,7 +245,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
-                atlasRouteReviewed: false),
+                atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,
                 false,

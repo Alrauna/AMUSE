@@ -873,12 +873,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 return known;
             }
 
-            if (!resolved.TryGetValue(condition, out var formula))
-            {
-                formula = ConditionNode.And(condition.Select(
-                    part => Resolve(part, new HashSet<string>())).ToArray());
-                resolved[condition] = formula;
-            }
+            var formula = FormulaOf(condition);
 
             var assignment = new Dictionary<string, bool>(StringComparer.Ordinal)
             {
@@ -890,6 +885,45 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             var answer = Satisfiable(formula, assignment, atoms, 0);
             answers[(condition, keyword)] = answer;
             return answer;
+        }
+
+        /// <summary>
+        /// Whether a line under the condition can compile while every
+        /// shader_feature keyword outside the enabled set is undefined,
+        /// as for an unlocked material. Every other atom stays free.
+        /// </summary>
+        internal bool CompilesWithOnly(
+            ConditionNode[] condition, ISet<string> enabled)
+        {
+            var formula = FormulaOf(condition);
+
+            var assignment = new Dictionary<string, bool>(StringComparer.Ordinal)
+            {
+                ["def:OPTIMIZER_ENABLED"] = false,
+            };
+            foreach (var keyword in ShaderFeatureKeywords)
+            {
+                if (!enabled.Contains(keyword))
+                {
+                    assignment["def:" + keyword] = false;
+                }
+            }
+
+            var atoms = new List<string>();
+            formula.CollectAtoms(atoms);
+            return Satisfiable(formula, assignment, atoms, 0);
+        }
+
+        private ConditionNode FormulaOf(ConditionNode[] condition)
+        {
+            if (!resolved.TryGetValue(condition, out var formula))
+            {
+                formula = ConditionNode.And(condition.Select(
+                    part => Resolve(part, new HashSet<string>())).ToArray());
+                resolved[condition] = formula;
+            }
+
+            return formula;
         }
 
         private static bool Satisfiable(

@@ -608,7 +608,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Assert.That(row.AlphaSeparationAdmitted, Is.EqualTo(i < 2));
                 Assert.That(row.AdmitsNineThreeAlpha, Is.False);
                 Assert.That(row.LockedOriginalAdmitted, Is.False);
-                Assert.That(row.AtlasRouteReviewed, Is.False);
+                Assert.That(row.AtlasRouteReviewed, Is.EqualTo(i < 2));
             }
         }
 

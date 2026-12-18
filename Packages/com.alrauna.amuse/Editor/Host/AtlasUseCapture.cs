@@ -1047,18 +1047,27 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>
         /// The route table of one attested Poiyomi row, or null when the
-        /// row's generation has no reviewed route table. The keyword
-        /// review of 2026-11-23 read the two bundled 9.3 rows only,
-        /// so a 9.3 release row keeps the plain route until a review
-        /// reads its source. A 10.0 row gets no 9.3 table at all: no 9.3
+        /// row has no reviewed route table. The keyword review of
+        /// 2026-11-23 read the two bundled 9.3 rows only, so a 9.3
+        /// release row keeps the plain route until a review reads its
+        /// source. A 10.0 row never gets a 9.3 table, because no 9.3
         /// rule applies to 10.0 by inheritance (2026-12-17 Poiyomi 10.0
-        /// row measurement, docs/decisions.md "Attestation"), so the
-        /// capture refuses it with NoRouteTable. The seam mirrors the
-        /// lilToon version gate above.
+        /// row measurement, docs/decisions.md "Attestation"). The
+        /// 2026-12-18 Poiyomi 10.0 atlas review read the 10.0.29 source,
+        /// so a 10.0 row with the reviewed flag takes the 10.0 table.
+        /// Every other 10.0 row refuses with NoRouteTable. The seam
+        /// mirrors the lilToon version gate above.
         /// </summary>
         internal static AtlasRouteTable PoiyomiTableOf(
             PoiyomiAdmittedSource row)
         {
+            if (row.Generation == PoiyomiShaderGeneration.V100)
+            {
+                return row.AtlasRouteReviewed
+                    ? AtlasRouteTable.Poiyomi100ReviewedMainColor
+                    : null;
+            }
+
             if (row.Generation != PoiyomiShaderGeneration.V93)
             {
                 return null;
