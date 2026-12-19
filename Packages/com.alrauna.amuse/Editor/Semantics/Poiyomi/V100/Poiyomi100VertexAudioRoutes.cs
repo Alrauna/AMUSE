@@ -105,7 +105,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// The first table rule of the group that the material breaks,
         /// as a sentence, or null.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(AudioLink))
             {
@@ -114,10 +115,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 
             return UnheldDebugVisualizer(material) ??
                    UnheldCoordinateAsData(
-                       material, AudioLinkDecal, "_ALDecalUV", "the decal") ??
+                       material, reads, AudioLinkDecal, "_ALDecalUV", "the decal") ??
                    UnheldCoordinateAsData(
-                       material, AudioLinkVolumeColor, "_ALVolumeColorUV", "the volume color") ??
-                   UnheldSpectrum(material);
+                       material, reads, AudioLinkVolumeColor, "_ALVolumeColorUV", "the volume color") ??
+                   UnheldSpectrum(material, reads);
         }
 
         /// <summary>
@@ -143,7 +144,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// selector must name another coordinate (P10-AT-009).
         /// </summary>
         private static string UnheldCoordinateAsData(
-            Material material, string keyword, string selectorProperty, string feature)
+            Material material, AtlasMeshChannelReads reads,
+            string keyword, string selectorProperty, string feature)
         {
             if (!material.IsKeywordEnabled(keyword))
             {
@@ -151,6 +153,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             var selector = material.GetFloat(selectorProperty);
+            reads.Record(selectorProperty, selector);
             return PoiyomiCompanionRoutes.IsOtherCoordinate(selector)
                 ? null
                 : "The property '" + selectorProperty + "' is " + Number(selector) +
@@ -164,7 +167,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// The shader tests the motion at 0.5; here any value other than
         /// exactly 0, NaN included, counts as on.
         /// </summary>
-        private static string UnheldSpectrum(Material material)
+        private static string UnheldSpectrum(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(VertexBasics) ||
                 material.GetFloat("_VertexSpectrumMotion") == 0f)
@@ -173,6 +177,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             var selector = material.GetFloat("_VertexSpectrumUV");
+            reads.Record("_VertexSpectrumUV", selector);
             return PoiyomiCompanionRoutes.IsOtherCoordinate(selector)
                 ? null
                 : "The property '_VertexSpectrumUV' is " + Number(selector) +
@@ -228,7 +233,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         : "The property '" + windProperty + "' is " + Number(wind) +
                           ". The route needs 0, because the wind reads the" +
                           " mask at a world position.";
-                });
+                },
+                selectorProperty);
         }
 
         /// <summary>
@@ -245,7 +251,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 new[] { (transformProperty, IdentityScaleOffset) },
                 new[] { selectorProperty, transformProperty },
                 PoiyomiCompanionRoutes.SelectorUse(selectorProperty, new[] { keyword }),
-                material => PoiyomiCompanionRoutes.UnheldSelector(material, selectorProperty));
+                material => PoiyomiCompanionRoutes.UnheldSelector(material, selectorProperty),
+                selectorProperty);
         }
     }
 }

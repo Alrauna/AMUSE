@@ -27,7 +27,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// The keywords of the group. Each adds reads that the routes
-        /// below cover, or, for LTCGI, only a read of UV1.
+        /// below cover. LTCGI passes UV1, but avatar mode defines
+        /// LTCGI_ALWAYS_LTC_DIFFUSE. The only consumer returns 1
+        /// (P10-AT-226, 2026-12-19 Poiyomi 10.0 mesh channels).
         /// </summary>
         internal static readonly string[] AllowedKeywords =
         {
@@ -191,6 +193,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     AtlasCompanionSampler.Member,
                     new[] { MochiePbr },
                     true),
+                alwaysSamplePlain: true,
                 new SecondRead(
                     new[] { "_PBRSplitMaskSample" },
                     "_MochieMetallicMasksUV",
@@ -208,8 +211,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// transform, its own pan and its own stochastic flag
         /// (:34286-34298, :34316-34328). The shader tests each switch
         /// at 0.5; here a value other than exactly 0, NaN included,
-        /// counts as on. The plain read skips only when every channel
-        /// splits, so the route counts it as always read.
+        /// counts as on. The UV0 rule conservatively includes the plain
+        /// read, but the bound map skips it when every channel splits.
         /// </summary>
         private static AtlasCompanionRoute PbrRgbMapRoute(string texture, string keyword)
         {
@@ -219,6 +222,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     AtlasCompanionSampler.Member,
                     new[] { keyword },
                     true),
+                alwaysSamplePlain: false,
                 RgbChannels
                     .Select(channel => new SecondRead(
                         new[]
@@ -252,7 +256,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 new[] { ("_RimEnviroMaskPan", ZeroVector) },
                 new[] { selectorProperty, "_RimEnviroMaskPan" },
                 PoiyomiCompanionRoutes.SelectorUse(selectorProperty, new[] { EnviroRim }),
-                material => PoiyomiCompanionRoutes.UnheldSelector(material, selectorProperty));
+                material => PoiyomiCompanionRoutes.UnheldSelector(material, selectorProperty),
+                selectorProperty);
         }
 
         /// <summary>
@@ -297,7 +302,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// plain UV0. A mixed use refuses on the selector that is not 0.
         /// </summary>
         private static AtlasCompanionRoute WithSecondReads(
-            AtlasCompanionRoute standard, params SecondRead[] reads)
+            AtlasCompanionRoute standard, bool alwaysSamplePlain, params SecondRead[] reads)
         {
             var selectorProperty = standard.Property + "UV";
             var stochasticProperty = standard.Property + "Stochastic";
@@ -361,6 +366,34 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     }
 
                     return null;
+                },
+                standard.CoordinateSelector,
+                customBoundReads: (material, channels) =>
+                {
+                    // P10-AT-210/213: Mochie always samples the plain map.
+                    // RGB skips it only when all four split flags are on.
+                    var plain = alwaysSamplePlain;
+                    foreach (var read in reads)
+                    {
+                        if (plain || material.GetFloat(read.Gates[0]) != 1f)
+                        {
+                            plain = true;
+                            break;
+                        }
+                    }
+
+                    if (plain)
+                    {
+                        standard.RecordBoundReads(material, channels);
+                    }
+
+                    foreach (var read in reads)
+                    {
+                        if (read.Runs(material))
+                        {
+                            channels.Record(read.Selector, material.GetFloat(read.Selector));
+                        }
+                    }
                 });
         }
 

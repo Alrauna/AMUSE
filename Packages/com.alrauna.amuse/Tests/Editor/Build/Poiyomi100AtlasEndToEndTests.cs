@@ -367,7 +367,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Action<Material> setup,
             string[] companions,
             string[] bound,
-            bool backFaces)
+            bool backFaces,
+            bool withUvOne = false,
+            string missingSelector = null)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewAtlasOnlyRoot("AMUSE poiyomi 10 atlas " + caseName);
@@ -429,6 +431,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 var firstMesh = NewSubjectMesh(backFaces);
                 var secondMesh = NewSubjectMesh(backFaces);
+                if (withUvOne)
+                {
+                    firstMesh.uv2 = firstMesh.uv.Select(uv => Vector2.one - uv).ToArray();
+                    secondMesh.uv2 = firstMesh.uv2;
+                }
+
+                Assert.That(firstMesh.HasVertexAttribute(
+                    UnityEngine.Rendering.VertexAttribute.TexCoord1), Is.EqualTo(withUvOne));
                 var firstRenderer = NewDomeRenderer(
                     root, caseName + " first", firstMesh, first);
                 var secondRenderer = NewDomeRenderer(
@@ -467,6 +477,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 state = context.GetState<AmusePlatformFinishState>();
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
+                if (missingSelector != null && state.AtlasPageSets.Count == 0)
+                {
+                    Assert.That(state.AtlasUseRefusals, Has.Count.EqualTo(2));
+                    foreach (var record in state.AtlasUseRefusals)
+                    {
+                        Assert.That(record.Cause, Is.EqualTo(AtlasUseRefusal.CoordinateChannelMissing));
+                        Assert.That(record.Detail, Does.Contain(missingSelector).And.Contain("UV1"));
+                    }
+
+                    Assert.That(firstRenderer.sharedMaterial, Is.SameAs(first));
+                    Assert.That(secondRenderer.sharedMaterial, Is.SameAs(second));
+                    Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(firstRenderer), Is.SameAs(firstMesh));
+                    Assert.That(UnityRendererGeometryExtractor.SharedMeshOf(secondRenderer), Is.SameAs(secondMesh));
+                    return;
+                }
+
                 Assert.That(
                     state.AtlasUseRefusals.Select(record =>
                         record.Cause + ": " + record.Detail),
@@ -505,6 +531,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 TestContext.WriteLine(
                     caseName + ": largest channel difference " +
                     firstDifference + " and " + secondDifference + " of 255");
+                Assert.That(missingSelector, Is.Null,
+                    caseName + " moved despite missing UV1. Frame differences: " +
+                    firstDifference + " and " + secondDifference + " of 255.");
                 Assert.That(
                     firstDifference, Is.LessThanOrEqualTo(1),
                     "the built first slot must render as its source did");
@@ -1086,6 +1115,47 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "_VertexManipulationHeightMask");
         }
 
+        // --- Falsifier 38: a bound read follows rewritten UV0 when UV1 is absent ---
+        // Exercise the real build and both renders, not just material classification.
+        [Test]
+        public void BoundMasksNeedTheirOwnUvOne(
+            [Values(false, true)] bool twoPass,
+            [Values(false, true)] bool vertex,
+            [Values(false, true)] bool present)
+        {
+            var masks = vertex
+                ? new[] { "_VertexBasicsMask", "_VertexManipulationHeightMask" }
+                : new[] { "_BacklightColorTex" };
+            var selector = vertex ? "VertexBasicsMaskUV" : "_BacklightColorTexUV";
+            RunCase(
+                twoPass,
+                vertex ? "bound vertex masks" : "bound backlight",
+                material =>
+                {
+                    if (vertex)
+                    {
+                        Poiyomi100VertexAudioRoutesTests.VertexBasics(material);
+                        material.SetVector(
+                            "_VertexManipulationLocalTranslation",
+                            new Vector4(0.02f, 0.01f, 0f, 1f));
+                        material.SetFloat("_VertexManipulationHeight", 0.02f);
+                        material.SetFloat("_VertexManipulationHeightMaskUV", 1f);
+                    }
+                    else
+                    {
+                        Toggle(material, "_BacklightEnabled", "POI_BACKLIGHT");
+                        material.SetFloat("_BacklightDirectivity", 0f);
+                        material.SetFloat("_BacklightBorder", 0f);
+                        material.SetFloat("_BacklightViewStrength", 0f);
+                        material.SetFloat("_BacklightReceiveShadow", 0f);
+                    }
+
+                    material.SetFloat(selector, 1f);
+                },
+                Array.Empty<string>(), masks, false,
+                withUvOne: present, missingSelector: present ? null : selector);
+        }
+
         /// <summary>
         /// Q7 look-at (P10-AT-244): the look-at mask moves at selector 0.
         /// The forward direction sits close to the camera, so the turn
@@ -1220,7 +1290,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     material.SetFloat("_ALDecalUV", 1f);
                     Toggle(material, "_EnableVolumeColor", "POI_AL_VOLUMECOLOR");
                     material.SetFloat("_ALVolumeColorUV", 1f);
-                });
+                },
+                Array.Empty<string>(), Array.Empty<string>(), false, withUvOne: true);
         }
 
         /// <summary>

@@ -265,10 +265,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return UnheldMainValue(material) ??
-                   Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material) ??
-                   Poiyomi100LightingRoutes.UnheldRequiredValue(material) ??
-                   Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material) ??
-                   Poiyomi100UvEffectsRoutes.UnheldRequiredValue(material);
+                   Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material, meshChannelReads) ??
+                   Poiyomi100LightingRoutes.UnheldRequiredValue(material, meshChannelReads) ??
+                   Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material, meshChannelReads) ??
+                   Poiyomi100UvEffectsRoutes.UnheldRequiredValue(material, meshChannelReads);
         }
 
         private static string UnheldMainValue(Material material)
@@ -385,6 +385,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         ? PoiyomiCompanionRoutes.UnheldSelector(
                             material, "_AlphaMaskUV")
                         : null,
+                coordinateSelector: "_AlphaMaskUV",
                 switches: new[] { "_MainAlphaMaskMode" });
         }
     }

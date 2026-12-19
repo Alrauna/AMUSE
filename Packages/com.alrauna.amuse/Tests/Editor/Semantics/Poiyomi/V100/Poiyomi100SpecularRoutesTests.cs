@@ -325,7 +325,86 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             }
         }
 
-        // P10-AT-226: LTCGI reads only UV1, which a page never moves.
+        // P10-AT-226. Check every Base copy in the attested source selected by
+        // the qualification gate. A fixed UV1 argument is not necessarily a read.
+        [Test]
+        public void LtcgiAvatarModeMakesTheUvOneArgumentUnobservable(
+            [Values(false, true)] bool twoPass)
+        {
+            var lines = Poiyomi100AtlasRoutesTests.SourceOf(twoPass).Text.Split('\n')
+                .Select(Poiyomi100AtlasRoutesTests.Normalize)
+                .Where(line => line.Length != 0).ToArray();
+            var copies = twoPass ? 2 : 1;
+            var calls = Enumerable.Range(0, lines.Length)
+                .Where(i => lines[i] == "LTCGI_Contribution(").ToArray();
+            Assert.That(calls, Has.Length.EqualTo(copies));
+            Assert.That(lines.Count(line => line == "poiMesh.uv[1],"), Is.EqualTo(copies));
+            Assert.That(lines.Count(line => line.StartsWith("void LTCGI_Contribution(",
+                StringComparison.Ordinal)), Is.EqualTo(5 * copies));
+            Assert.That(lines.Count(line => line == "half4 LTCGI_SampleShadowmap(float2 lmuv)"),
+                Is.EqualTo(2 * copies));
+            Assert.That(lines.Any(line => line.StartsWith("#undef LTCGI_AVATAR_MODE",
+                StringComparison.Ordinal) || line.StartsWith("#undef LTCGI_ALWAYS_LTC_DIFFUSE",
+                StringComparison.Ordinal)), Is.False);
+
+            foreach (var call in calls)
+            {
+                // The seven-argument overload, not the compatibility wrappers.
+                Assert.That(lines.Skip(call + 1).Take(8), Is.EqualTo(new[]
+                {
+                    "acc,", "poiMesh.worldPos,", "poiMesh.normals[1],", "poiCam.eyeViewDir,",
+                    "1.0f - LTCGIsmoothness,", "poiMesh.uv[1],", "ltcgiDiffuseNormal", ");",
+                }));
+                var avatar = Array.LastIndexOf(lines, "#define LTCGI_AVATAR_MODE", call);
+                var gate = Array.LastIndexOf(lines, "#ifdef POI_LTCGI", avatar);
+                var pass = Array.LastIndexOf(lines, "#define POI_PASS_BASE", call);
+                Assert.That(pass, Is.GreaterThanOrEqualTo(0));
+                Assert.That(gate, Is.GreaterThan(pass), "each Base copy must define avatar mode");
+                Assert.That(lines.Skip(gate).Take(avatar - gate),
+                    Does.Contain("#define LTCGI_V2_CUSTOM_INPUT accumulator_struct"));
+                var api = Array.IndexOf(lines, "#define LTCGI_API_V2", avatar);
+                Assert.That(api, Is.InRange(avatar + 1, call - 1));
+                Assert.That(lines[api - 1], Is.EqualTo("#if defined(LTCGI_V2_CUSTOM_INPUT) || " +
+                    "defined(LTCGI_V2_DIFFUSE_CALLBACK) || defined(LTCGI_V2_SPECULAR_CALLBACK)"));
+                // No extra condition may hide avatar mode from an LTCGI variant.
+                Assert.That(lines.Skip(gate).Take(avatar - gate)
+                    .Where(line => line.StartsWith("#if", StringComparison.Ordinal) ||
+                        line.StartsWith("#el", StringComparison.Ordinal) || line == "#endif"),
+                    Is.EqualTo(new[]
+                    { "#ifdef POI_LTCGI", "#ifdef POI_AUDIOLINK", "#endif" }));
+                Assert.That(lines.Skip(avatar + 1).Take(5), Is.EqualTo(new[]
+                {
+                    "#ifdef LTCGI_AVATAR_MODE", "#undef LTCGI_STATIC_UNIFORMS",
+                    "#undef LTCGI_BICUBIC_LIGHTMAP", "#define LTCGI_ALWAYS_LTC_DIFFUSE", "#endif",
+                }));
+
+                // Both the real and surface-analysis versions return a constant.
+                const string sample = "half4 LTCGI_SampleShadowmap(float2 lmuv)";
+                var normal = Array.IndexOf(lines, sample, avatar);
+                var analysis = Array.IndexOf(lines, sample, normal + 1);
+                Assert.That(lines.Skip(normal + 1).Take(4), Is.EqualTo(new[]
+                    { "{", "#ifdef LTCGI_ALWAYS_LTC_DIFFUSE", "return 1;", "#else" }));
+                Assert.That(lines.Skip(analysis + 1).Take(3), Is.EqualTo(new[]
+                    { "{", "return 1;", "}" }));
+
+                // No other expression or onward call in the implementation
+                // may observe lmuv. Check the parameter position as well.
+                var entry = Array.IndexOf(lines, "void LTCGI_Contribution(", analysis);
+                var next = Array.FindIndex(lines, entry + 1, line =>
+                    line.StartsWith("void LTCGI_Contribution(", StringComparison.Ordinal));
+                Assert.That(entry, Is.LessThan(call));
+                Assert.That(lines.Skip(entry + 1).Take(3), Is.EqualTo(new[]
+                    { "#ifdef LTCGI_API_V2", "inout LTCGI_V2_CUSTOM_INPUT data,", "#endif" }));
+                Assert.That(lines.Skip(entry).Take(next - entry)
+                    .Where(line => line.Contains("lmuv")), Is.EqualTo(new[]
+                    {
+                        "float3 worldPos, float3 worldNorm, float3 viewDir, float roughness, float2 lmuv",
+                        "float3 lms = LTCGI_SampleShadowmap(lmuv);",
+                    }));
+            }
+        }
+
+        // The supplied UV1 is immaterial even with the animation toggle on.
         [Test]
         public void TheLtcgiKeywordIsAdmitted([Values(false, true)] bool twoPass)
         {

@@ -1,0 +1,284 @@
+using System;
+using Alrauna.Amuse.Editor.Build;
+using NUnit.Framework;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
+{
+    // 2026-12-19 Poiyomi 10.0 mesh channels, P10-AT-009 and P10-AT-226.
+    public sealed class Poiyomi100MissingUvChannelTests
+    {
+        private PoiyomiReviewedFixture fixture;
+        private Texture2D texture;
+        private Mesh mesh;
+
+        [SetUp]
+        public void SetUp()
+        {
+            fixture = new PoiyomiReviewedFixture();
+            texture = fixture.NewRouteTexture(64);
+            mesh = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>().sharedMesh;
+            for (var channel = 1; channel <= 3; channel++)
+            {
+                mesh.SetUVs(channel, Array.Empty<Vector2>());
+            }
+
+            Assert.That(mesh.HasVertexAttribute(VertexAttribute.TexCoord0), Is.True);
+            Assert.That(mesh.HasVertexAttribute(VertexAttribute.TexCoord1), Is.False);
+            Assert.That(mesh.HasVertexAttribute(VertexAttribute.TexCoord2), Is.False);
+            Assert.That(mesh.HasVertexAttribute(VertexAttribute.TexCoord3), Is.False);
+        }
+
+        [TearDown]
+        public void TearDown() => fixture.Dispose();
+
+        private Material NewMaterial(bool twoPass = false)
+        {
+            var material = fixture.NewTenZeroMaterial(twoPass);
+            material.SetTexture("_MainTex", texture);
+            return material;
+        }
+
+        private void NeedsChannel(Material material, string selector, int channel)
+        {
+            // Another real channel cannot stand in for the one read.
+            mesh.SetUVs(channel == 1 ? 2 : 1, mesh.uv);
+            var missing = fixture.CaptureSingle(material, mesh);
+            mesh.SetUVs(channel, mesh.uv);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material, mesh));
+            PoiyomiReviewedFixture.AssertRefused(
+                missing, AtlasUseRefusal.CoordinateChannelMissing, "'" + selector + "'");
+            Assert.That(missing.Detail, Does.Contain("no UV" + channel));
+        }
+
+        // --- Falsifier 39: the selector is lost by a wrapper or an irregular route ---
+        [TestCase("_AlphaMask", null, "_MainAlphaMaskMode")]
+        [TestCase("_EmissionMap", "_EMISSION")]
+        [TestCase("_EmissionScrollingCurve", "_EMISSION", "_ScrollingEmission", "_EmissionMapUV")]
+        [TestCase("_RedTexture", "VIGNETTE")]
+        [TestCase("_GlobalMaskTexture0", "POI_GLOBALMASK_TEXTURES")]
+        [TestCase("_RimEnviroMask", "POI_ENVIRORIM")]
+        [TestCase("_VertexBasicsMask", "AUTO_EXPOSURE", null, "VertexBasicsMaskUV")]
+        [TestCase("_VertexGlitchingMask", "POI_VERTEX_GLITCHING")]
+        [TestCase("_ShadowBorderMask", "_LIGHTINGMODE_MULTILAYER_MATH")]
+        [TestCase("_SDFShadingTexture", "_LIGHTINGMODE_SDF")]
+        [TestCase("_HeightMap", "POI_PARALLAX")]
+        [TestCase("_PathingMap", "POI_PATHING")]
+        [TestCase("_VideoPixelTexture", "POI_VIDEO_EFFECTS")]
+        public void BoundTextureNeedsTheSelectedChannel(
+            string property, string keyword, string gate = null, string selector = null)
+        {
+            var material = NewMaterial();
+            selector = selector ?? property + "UV";
+            material.SetFloat(selector, 3f);
+            if (keyword != null && keyword.StartsWith("_LIGHTINGMODE_", StringComparison.Ordinal))
+            {
+                Poiyomi100LightingRoutesTests.LightingMode(material, keyword);
+            }
+            else if (keyword != null)
+            {
+                material.EnableKeyword(keyword);
+            }
+
+            if (gate != null) material.SetFloat(gate, 1f);
+            if (property == "_RedTexture") material.EnableKeyword("PROP_REDTEXTURE");
+            if (property == "_EmissionScrollingCurve") material.SetFloat("_EmissionScrollingUseCurve", 1f);
+            if (property == "_HeightMap") material.SetFloat("_ParallaxUV", 5f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetTexture(property, texture);
+            NeedsChannel(material, selector, 3);
+        }
+
+        // --- Falsifier 40: only the primary PBR selector was recorded ---
+        [TestCase("_MochieMetallicMaps", "_MochieMetallicMasksUV", "_PBRSplitMaskSample")]
+        [TestCase("_RGBASmoothnessMaps", "_RGBARedPBRUV", "_RGBARedPBRSplitMaskSample")]
+        [TestCase("_RGBAMetallicMaps", "_RGBARedPBRUV", "_RGBARedPBRSplitMaskSample")]
+        public void SplitReadsNeedTheirOwnChannelOnlyWhileActive(
+            string property, string selector, string gate)
+        {
+            var material = NewMaterial(true);
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
+            material.SetFloat(property + "UV", 5f);
+            material.SetFloat(selector, 2f);
+            material.SetFloat("_RGBAPBRRedEnabled", 1f);
+            material.SetFloat("_RGBARedEnable", 1f);
+            material.SetFloat(gate, 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetTexture(property, texture);
+            material.SetFloat(gate, 0f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat(gate, 1f);
+            NeedsChannel(material, selector, 2);
+        }
+
+        [Test]
+        public void FullySplitRgbDoesNotReadThePlainSelector()
+        {
+            var material = NewMaterial();
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
+            material.SetTexture("_RGBAMetallicMaps", texture);
+            material.SetFloat("_RGBAMetallicMapsUV", 3f);
+            foreach (var channel in new[] { "Red", "Green", "Blue", "Alpha" })
+            {
+                material.SetFloat("_RGBA" + channel + "PBRSplitMaskSample", 1f);
+                material.SetFloat("_RGBA" + channel + "PBRUV", 4f);
+            }
+
+            material.SetFloat("_RGBAPBRRedEnabled", 1f);
+            material.SetFloat("_RGBARedEnable", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_RGBARedPBRSplitMaskSample", 0f);
+            NeedsChannel(material, "_RGBAMetallicMapsUV", 3);
+        }
+
+        [Test]
+        public void AViewSampleDoesNotNeedTheUnusedMapSelector()
+        {
+            var material = NewMaterial();
+            material.EnableKeyword("_EMISSION");
+            material.SetTexture("_EmissionMap", texture);
+            material.SetFloat("_EmissionMapUV", 2f);
+            material.SetFloat("_EmissionCenterOutEnabled", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_EmissionCenterOutEnabled", 0f);
+            NeedsChannel(material, "_EmissionMapUV", 2);
+        }
+
+        // --- Falsifier 41: data reads are live even with no assigned texture ---
+        [TestCase("POI_AL_DECAL", "_ALDecalUV")]
+        [TestCase("POI_AL_VOLUMECOLOR", "_ALVolumeColorUV")]
+        [TestCase("AUTO_EXPOSURE", "_VertexSpectrumUV", "_VertexSpectrumMotion")]
+        [TestCase("POI_PARALLAX", "_ParallaxUV")]
+        [TestCase("POI_UDIMDISCARD", "_UDIMDiscardUV", "_UDIMDiscardRow0_0")]
+        [TestCase("POI_UDIMDISCARD", "_UDIMFaceDiscardUV", "_UDIMFaceDiscardRow0_0")]
+        [TestCase("DISTORT", "_UVTileDissolveUV", "_UVTileDissolveEnabled")]
+        [TestCase("DISTORT", "_DissolveP2PUV", "_DissolveP2PWorldLocal", 3f)]
+        [TestCase("POI_PATHING", "_PathingUVSelect", "_PathSource")]
+        [TestCase("POI_TRUCHET", "_TruchetUV")]
+        [TestCase("POI_VORONOI", "_VoronoiUV", "_VoronoiSpace", 2f)]
+        [TestCase("EFFECT_BUMP", "_TextFPSUV", "_TextFPSEnabled")]
+        [TestCase("EFFECT_BUMP", "_TextPositionUV", "_TextPositionEnabled")]
+        [TestCase("EFFECT_BUMP", "_TextTimeUV", "_TextTimeEnabled")]
+        [TestCase("EFFECT_BUMP", "_TextUTCTimeUV", "_TextUTCTimeEnabled")]
+        [TestCase("EFFECT_BUMP", "_TextNumericUV", "_TextNumericEnabled")]
+        public void ActiveDataReadNeedsItsChannel(
+            string keyword, string selector, string gate = null, float enabled = 1f)
+        {
+            var material = NewMaterial(true);
+            material.SetFloat(selector, 2f);
+            if (selector == "_UDIMFaceDiscardUV") material.SetFloat("_EnableUDIMFaceDiscardOptions", 1f);
+            material.EnableKeyword(keyword);
+            if (selector.StartsWith("_AL", StringComparison.Ordinal) || keyword == "AUTO_EXPOSURE")
+            {
+                PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+                Poiyomi100VertexAudioRoutesTests.AudioLink(material);
+            }
+
+            if (gate != null)
+            {
+                material.SetFloat(gate, 0f);
+                PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+                material.SetFloat(gate, enabled);
+            }
+
+            material.SetFloat(selector, 5f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat(selector, 2f);
+            NeedsChannel(material, selector, 2);
+        }
+
+        [Test]
+        public void ASecondRampRowNeedsTheSelectedCoordinate()
+        {
+            var material = NewMaterial();
+            Poiyomi100LightingRoutesTests.LightingMode(material, "_LIGHTINGMODE_TEXTURERAMP");
+            material.SetFloat("_ToonRampUVSelector", 1f);
+            material.SetFloat("_ToonRampCount", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_ToonRampCount", 2f);
+            NeedsChannel(material, "_ToonRampUVSelector", 1);
+        }
+
+        [Test]
+        public void OnlyANonzeroMatcapBlendNeedsTheCoordinate()
+        {
+            var material = NewMaterial();
+            material.EnableKeyword("POI_MATCAP0");
+            material.SetFloat("_MatcapUVToBlend", 3f);
+            material.SetVector("_MatCapBlendUV1", Vector4.zero);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetVector("_MatCapBlendUV1", new Vector4(0f, 1f, 0f, 0f));
+            NeedsChannel(material, "_MatcapUVToBlend", 3);
+        }
+
+        // --- Falsifier 42: requiring UV1 for a constant LTCGI helper ---
+        // The source proof is LtcgiAvatarModeMakesTheUvOneArgumentUnobservable.
+        [Test]
+        public void LtcgiAloneNeverNeedsUvOne([Values(false, true)] bool twoPass)
+        {
+            var material = NewMaterial(twoPass);
+            material.SetFloat("_LTCGIEnabled", 1f);
+            material.EnableKeyword("POI_LTCGI");
+            material.SetFloat("_LTCGI_AnimToggle", 1f);
+            Assert.That(material.IsKeywordEnabled("POI_LTCGI"), Is.True);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_LTCGI_AnimToggle", 0f);
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_LTCGI_AnimToggle", 1f);
+            renderer.SetPropertyBlock(block);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            renderer.SetPropertyBlock(null);
+            fixture.AnimateScalar(fixture.Root, "_LTCGI_AnimToggle");
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+
+            // The same mesh still needs UV1 for an independent live read.
+            material.SetTexture("_BumpMap", texture);
+            material.SetFloat("_BumpMapUV", 1f);
+            NeedsChannel(material, "_BumpMapUV", 1);
+        }
+
+        [TestCase("_PathingUVSelect", "POI_PATHING")]
+        [TestCase("_TruchetUV", "POI_TRUCHET")]
+        public void ABlockOrAnimationCannotActivateAMissingRead(string property, string keyword)
+        {
+            var material = NewMaterial();
+            material.EnableKeyword(keyword);
+            if (keyword == "POI_PATHING") material.SetFloat("_PathSource", 1f);
+            material.SetFloat(property, 5f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetFloat(property, 1f);
+            renderer.SetPropertyBlock(block);
+            PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty, property);
+            renderer.SetPropertyBlock(null);
+            renderer.SetPropertyBlock(block, 0);
+            PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty, property);
+            renderer.SetPropertyBlock(null, 0);
+            fixture.AnimateScalar(fixture.Root, property);
+            PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
+                AtlasUseRefusal.AnimatedRouteProperty, property);
+        }
+
+        // --- Falsifier 43: the old material's shader row hides the active read ---
+        [Test]
+        public void ShaderSwapChecksTheCurrentRow([Values(false, true)] bool twoPass)
+        {
+            var material = fixture.NewMaterial(twoPass);
+            material.SetTexture("_MainTex", texture);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            var current = NewMaterial(twoPass);
+            material.shader = current.shader;
+            material.shaderKeywords = current.shaderKeywords;
+            material.SetTexture("_BacklightColorTex", texture);
+            material.SetFloat("_BacklightColorTexUV", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.EnableKeyword("POI_BACKLIGHT");
+            NeedsChannel(material, "_BacklightColorTexUV", 1);
+        }
+    }
+}

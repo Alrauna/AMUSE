@@ -41,6 +41,10 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// </summary>
         internal string CoordinateSelector { get; }
 
+        // A conditional sample or several reads of one texture can
+        // replace the ordinary single-selector rule.
+        internal Action<Material, AtlasMeshChannelReads> CustomBoundReads { get; }
+
         private readonly Func<Material, bool, AtlasRouteUse> use;
         private readonly string[] switches;
 
@@ -54,7 +58,8 @@ namespace Alrauna.Amuse.Editor.Semantics
             Func<Material, bool, AtlasRouteUse> use,
             Func<Material, string> unheldRequiredValue = null,
             string coordinateSelector = null,
-            string[] switches = null)
+            string[] switches = null,
+            Action<Material, AtlasMeshChannelReads> customBoundReads = null)
         {
             Property = property;
             Sampler = sampler;
@@ -76,6 +81,19 @@ namespace Alrauna.Amuse.Editor.Semantics
             this.use = use;
             this.unheldRequiredValue = unheldRequiredValue;
             CoordinateSelector = coordinateSelector;
+            CustomBoundReads = customBoundReads;
+        }
+
+        internal void RecordBoundReads(Material material, AtlasMeshChannelReads reads)
+        {
+            if (CustomBoundReads != null)
+            {
+                CustomBoundReads(material, reads);
+            }
+            else if (CoordinateSelector != null)
+            {
+                reads.Record(CoordinateSelector, material.GetFloat(CoordinateSelector));
+            }
         }
 
         /// <summary>

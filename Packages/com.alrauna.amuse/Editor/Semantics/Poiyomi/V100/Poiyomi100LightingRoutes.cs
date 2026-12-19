@@ -158,9 +158,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// The first table rule of the group that the material breaks,
         /// as a sentence, or null.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads reads)
         {
-            return UnheldRampRow(material) ?? UnheldLightDataSdfLod(material);
+            return UnheldRampRow(material, reads) ?? UnheldLightDataSdfLod(material);
         }
 
         /// <summary>
@@ -171,7 +172,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// branches on a count above 1; the compare here admits only a
         /// count at most 1, so a NaN counts as a row pick.
         /// </summary>
-        private static string UnheldRampRow(Material material)
+        private static string UnheldRampRow(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(TextureRamp))
             {
@@ -179,9 +181,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             var count = material.GetFloat("_ToonRampCount");
-            var selector = material.GetFloat("_ToonRampUVSelector");
-            if (count <= 1f || PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+            if (count <= 1f)
             {
+                return null;
+            }
+
+            var selector = material.GetFloat("_ToonRampUVSelector");
+            if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+            {
+                reads.Record("_ToonRampUVSelector", selector);
                 return null;
             }
 
@@ -254,7 +262,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         : "The property '" + lodProperty + "' is " +
                           Number(lod) + ". The route needs 0, because the" +
                           " LOD branch samples with explicit derivatives.";
-                });
+                },
+                standard.CoordinateSelector);
         }
 
         /// <summary>
@@ -279,7 +288,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                       Number(material.GetFloat(selectorProperty)) +
                       ". The route needs 1, 2, 3, 4, 5, 8 or 9, because" +
                       " the SDF sample flips its coordinate with the light."
-                    : null);
+                    : null,
+                selectorProperty);
         }
     }
 }

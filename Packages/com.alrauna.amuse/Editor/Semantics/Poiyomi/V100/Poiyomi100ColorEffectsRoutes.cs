@@ -176,7 +176,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     .ToArray(),
                 standard.ConditionProperties.Append(merge).ToArray(),
                 standard.UseOf,
-                standard.UnheldRequiredValue);
+                standard.UnheldRequiredValue,
+                standard.CoordinateSelector);
         }
 
         /// <summary>
@@ -245,7 +246,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     }
 
                     return null;
-                });
+                },
+                standard.CoordinateSelector);
         }
     }
 }

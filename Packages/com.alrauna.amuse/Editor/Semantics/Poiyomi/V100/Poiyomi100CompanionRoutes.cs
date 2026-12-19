@@ -30,7 +30,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     : AtlasRouteUse.Inert,
                 material => material.IsKeywordEnabled(keyword)
                     ? route.UnheldRequiredValue(material)
-                    : null);
+                    : null,
+                route.CoordinateSelector,
+                customBoundReads: route.CustomBoundReads);
         }
 
         /// <summary>

@@ -12,9 +12,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
     /// section 6. A texture with selector 0 moves into a companion
     /// page under an identity transform, a zero pan, and a zero
     /// stochastic flag. A texture with selector 1, 2, 3, 4, 5, 8, or
-    /// 9 stays bound and keyed. Selector 6 and 7, every other value,
-    /// and NaN refuse, because the shader builds those coordinates
-    /// from UV0 data.
+    /// 9 stays bound and keyed. Selectors 1 to 3 require the
+    /// corresponding mesh channel or Unity supplies UV0. Selectors
+    /// 6 and 7 can depend on UV0. Unreviewed values and NaN refuse.
     /// <para>
     /// The group files call <see cref="Standard"/> for every texture
     /// of the pattern. They write every irregular texture by hand as
@@ -69,11 +69,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// The use of one texture with a selector property. No
         /// feature keyword on means the shader never samples the
-        /// texture. The selector values 1, 2, 3, 4, 5, 8, and 9 are
-        /// the mesh channels UV0 to UV3, the panosphere, the world
-        /// position, the local position, and the matcap view
-        /// projection. The compare is exact, so a NaN or a fraction
-        /// counts as UV0 and the route fails closed.
+        /// texture. Selectors 1 to 3 need UV1 to UV3 respectively.
+        /// Fragment selectors 4, 5, 8 and 9 name panosphere, world,
+        /// local and view coordinates, not mesh channels. The vertex
+        /// helper weights only indices 0 to 3. The compare is exact,
+        /// so a NaN or a fraction takes the checked UV0 path.
         /// </summary>
         internal static Func<Material, bool, AtlasRouteUse> SelectorUse(
             string selectorProperty,
@@ -97,8 +97,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// Whether a selector value names a mesh coordinate that the
-        /// coordinate rule admits: 1, 2, 3, 4, 5, 8, or 9. The compare
+        /// Whether the selector passes the coordinate rule before
+        /// capture checks that any required mesh channel exists. The compare
         /// is exact. Selector 0 reads UV0, selectors 6 and 7 read UV0
         /// data, and a NaN or a fraction counts as UV0, so every other
         /// value refuses.

@@ -66,9 +66,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// The table rule of the group: the matcap blend rule
         /// (P10-AT-137).
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads reads)
         {
-            return UnheldMatcapBlend(material);
+            return UnheldMatcapBlend(material, reads);
         }
 
         // --- Q4 emission ------------------------------------------------
@@ -150,6 +151,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         : "The property '" + centerOut + "' is " +
                           Number(value) + ". The route needs 0, because" +
                           " center out reads the map at a view coordinate.";
+                },
+                standard.CoordinateSelector,
+                customBoundReads: (material, reads) =>
+                {
+                    // P10-AT-111: center out samples by view, not by the selector.
+                    if (material.GetFloat(centerOut) != 1f)
+                    {
+                        standard.RecordBoundReads(material, reads);
+                    }
                 });
         }
 
@@ -194,6 +204,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                       " needs '" + mapSelector + "' at 1, 2, 3, 4, 5, 8 or" +
                       " 9, or the curve off."
                     : null,
+                coordinateSelector: mapSelector,
                 switches: new[] { scrolling, useCurve });
         }
 
@@ -284,7 +295,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// selector rule is P10-AT-009. The compares are exact, so a
         /// fraction or a NaN refuses.
         /// </summary>
-        private static string UnheldMatcapBlend(Material material)
+        private static string UnheldMatcapBlend(
+            Material material, AtlasMeshChannelReads reads)
         {
             foreach (var slot in MatcapSlots)
             {
@@ -293,15 +305,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     continue;
                 }
 
-                var selector = material.GetFloat(slot.UvToBlend);
-                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+                var blend = material.GetVector(slot.BlendVector);
+                if (blend.x == 0f && blend.y == 0f)
                 {
                     continue;
                 }
 
-                var blend = material.GetVector(slot.BlendVector);
-                if (blend.x == 0f && blend.y == 0f)
+                var selector = material.GetFloat(slot.UvToBlend);
+                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
                 {
+                    reads.Record(slot.UvToBlend, selector);
                     continue;
                 }
 

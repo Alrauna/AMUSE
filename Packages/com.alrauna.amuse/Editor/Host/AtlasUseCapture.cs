@@ -1415,11 +1415,9 @@ namespace Alrauna.Amuse.Editor.Host
                         // matter. A table rule records a coordinate
                         // read that runs without a texture, such as
                         // the lilToon Main2nd decal mask.
-                        if (texture != null && route.CoordinateSelector != null)
+                        if (texture != null)
                         {
-                            meshChannelReads.Record(
-                                route.CoordinateSelector,
-                                material.GetFloat(route.CoordinateSelector));
+                            route.RecordBoundReads(material, meshChannelReads);
                         }
 
                         break;

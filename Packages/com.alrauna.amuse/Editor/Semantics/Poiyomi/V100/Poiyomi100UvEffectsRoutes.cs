@@ -206,17 +206,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// The first table rule of the group that the material breaks, as
         /// a sentence, or null.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads reads)
         {
-            return UnheldParallaxTarget(material) ??
-                   UnheldUdimDiscard(material) ??
-                   UnheldDissolveUvTile(material) ??
-                   UnheldDissolvePointToPoint(material) ??
-                   UnheldPathingUvGradient(material) ??
-                   UnheldTruchetPattern(material) ??
-                   UnheldVoronoiUvSpace(material) ??
+            return UnheldParallaxTarget(material, reads) ??
+                   UnheldUdimDiscard(material, reads) ??
+                   UnheldDissolveUvTile(material, reads) ??
+                   UnheldDissolvePointToPoint(material, reads) ??
+                   UnheldPathingUvGradient(material, reads) ??
+                   UnheldTruchetPattern(material, reads) ??
+                   UnheldVoronoiUvSpace(material, reads) ??
                    UnheldVideoEffects(material) ??
-                   UnheldTextLayers(material);
+                   UnheldTextLayers(material, reads);
         }
 
         /// <summary>
@@ -225,10 +226,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// texture sample (:37540, :37545). The target must name another
         /// coordinate.
         /// </summary>
-        private static string UnheldParallaxTarget(Material material)
+        private static string UnheldParallaxTarget(
+            Material material, AtlasMeshChannelReads reads)
         {
             return material.IsKeywordEnabled(Parallax)
-                ? UnheldDataSelector(material, "_ParallaxUV", "the parallax writes that coordinate")
+                ? UnheldDataSelector(material, reads, "_ParallaxUV", "the parallax writes that coordinate")
                 : null;
         }
 
@@ -240,35 +242,39 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// discarded. A flag other than exactly 0, NaN included, counts
         /// as set. The face grid is read only while its options are on.
         /// </summary>
-        private static string UnheldUdimDiscard(Material material)
+        private static string UnheldUdimDiscard(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(UdimDiscard))
             {
                 return null;
             }
 
-            var grid = UnheldDiscardGrid(material, "_UDIMDiscardUV", UdimDiscardRowFlags);
+            var grid = UnheldDiscardGrid(material, reads, "_UDIMDiscardUV", UdimDiscardRowFlags);
             if (grid != null || material.GetFloat("_EnableUDIMFaceDiscardOptions") == 0f)
             {
                 return grid;
             }
 
-            return UnheldDiscardGrid(material, "_UDIMFaceDiscardUV", UdimFaceDiscardRowFlags);
+            return UnheldDiscardGrid(material, reads, "_UDIMFaceDiscardUV", UdimFaceDiscardRowFlags);
         }
 
         private static string UnheldDiscardGrid(
-            Material material, string selectorProperty, string[] flags)
+            Material material, AtlasMeshChannelReads reads,
+            string selectorProperty, string[] flags)
         {
-            if (PoiyomiCompanionRoutes.IsOtherCoordinate(material.GetFloat(selectorProperty)))
-            {
-                return null;
-            }
-
             foreach (var flag in flags)
             {
                 var value = material.GetFloat(flag);
                 if (value != 0f)
                 {
+                    var selector = material.GetFloat(selectorProperty);
+                    if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+                    {
+                        reads.Record(selectorProperty, selector);
+                        return null;
+                    }
+
                     return "The property '" + flag + "' is " + Number(value) +
                            ". The route needs every row flag at 0, or '" +
                            selectorProperty + "' at " + OtherCoordinates +
@@ -286,7 +292,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// switch at 0.5; here any value other than exactly 0, NaN
         /// included, counts as on.
         /// </summary>
-        private static string UnheldDissolveUvTile(Material material)
+        private static string UnheldDissolveUvTile(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Dissolve) ||
                 material.GetFloat("_UVTileDissolveEnabled") == 0f)
@@ -295,7 +302,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             return UnheldDataSelector(
-                material, "_UVTileDissolveUV", "the tile dissolve reads that coordinate");
+                material, reads, "_UVTileDissolveUV", "the tile dissolve reads that coordinate");
         }
 
         /// <summary>
@@ -305,7 +312,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// only the exact local, world and vertex color spaces (0, 1, 2)
         /// leave the coordinate unread.
         /// </summary>
-        private static string UnheldDissolvePointToPoint(Material material)
+        private static string UnheldDissolvePointToPoint(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Dissolve))
             {
@@ -319,14 +327,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             return UnheldDataSelector(
-                material, "_DissolveP2PUV", "the point to point gradient reads that coordinate");
+                material, reads, "_DissolveP2PUV", "the point to point gradient reads that coordinate");
         }
 
         /// <summary>
         /// P10-AT-283: every path source other than exactly 0 reads the
         /// selected coordinate as the path (:35523-35532).
         /// </summary>
-        private static string UnheldPathingUvGradient(Material material)
+        private static string UnheldPathingUvGradient(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Pathing) || material.GetFloat("_PathSource") == 0f)
             {
@@ -334,17 +343,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             }
 
             return UnheldDataSelector(
-                material, "_PathingUVSelect", "the UV gradient reads that coordinate");
+                material, reads, "_PathingUVSelect", "the UV gradient reads that coordinate");
         }
 
         /// <summary>
         /// P10-AT-285: the truchet pattern builds its cells from the
         /// selected coordinate (:37119).
         /// </summary>
-        private static string UnheldTruchetPattern(Material material)
+        private static string UnheldTruchetPattern(
+            Material material, AtlasMeshChannelReads reads)
         {
             return material.IsKeywordEnabled(Truchet)
-                ? UnheldDataSelector(material, "_TruchetUV", "the pattern reads that coordinate")
+                ? UnheldDataSelector(material, reads, "_TruchetUV", "the pattern reads that coordinate")
                 : null;
         }
 
@@ -354,7 +364,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// uniform (:19597), so only the exact local and world spaces (0,
         /// 1) leave the coordinate unread.
         /// </summary>
-        private static string UnheldVoronoiUvSpace(Material material)
+        private static string UnheldVoronoiUvSpace(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Voronoi))
             {
@@ -367,7 +378,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 return null;
             }
 
-            return UnheldDataSelector(material, "_VoronoiUV", "the UV space reads that coordinate");
+            return UnheldDataSelector(material, reads, "_VoronoiUV", "the UV space reads that coordinate");
         }
 
         /// <summary>
@@ -409,7 +420,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// at 0.5; here any value other than exactly 0, NaN included,
         /// counts as on.
         /// </summary>
-        private static string UnheldTextLayers(Material material)
+        private static string UnheldTextLayers(
+            Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Text))
             {
@@ -424,7 +436,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 }
 
                 var unheld = UnheldDataSelector(
-                    material, layer.Selector, "the text layer reads that coordinate");
+                    material, reads, layer.Selector, "the text layer reads that coordinate");
                 if (unheld != null)
                 {
                     return unheld;
@@ -440,9 +452,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// (P10-AT-009).
         /// </summary>
         private static string UnheldDataSelector(
-            Material material, string selectorProperty, string reason)
+            Material material, AtlasMeshChannelReads reads,
+            string selectorProperty, string reason)
         {
             var selector = material.GetFloat(selectorProperty);
+            reads.Record(selectorProperty, selector);
             return PoiyomiCompanionRoutes.IsOtherCoordinate(selector)
                 ? null
                 : "The property '" + selectorProperty + "' is " + Number(selector) +
@@ -472,7 +486,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                       ". The route needs " + OtherCoordinates + ", because the" +
                       " parallax samples the height map at offsets that a page" +
                       " does not scale."
-                    : null);
+                    : null,
+                selectorProperty);
         }
 
         /// <summary>
@@ -507,7 +522,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         : "The property '" + samplingProperty + "' is " + Number(sampling) +
                           ". The route needs 1, because the route records the point" +
                           " sampler of the pathing map.";
-                });
+                },
+                standard.CoordinateSelector);
         }
 
         /// <summary>
@@ -531,7 +547,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                       Number(material.GetFloat(selectorProperty)) +
                       ". The route needs " + OtherCoordinates + ", because the" +
                       " pixel texture scales its coordinate by the video resolution."
-                    : null);
+                    : null,
+                selectorProperty);
         }
 
         private static string[] RowFlags(string prefix)
