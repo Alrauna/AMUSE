@@ -2137,6 +2137,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     targets,
                     0,
                     new HashSet<Material>(),
+                    false, // No stale Poiyomi color curve in this fixture.
                     null,
                 };
                 var refusal = default(object);
