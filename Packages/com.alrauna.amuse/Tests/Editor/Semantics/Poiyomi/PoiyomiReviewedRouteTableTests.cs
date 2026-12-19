@@ -403,7 +403,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var material = fixture.NewMaterial(twoPass);
             Assert.That(
                 AtlasRouteTable.PoiyomiMainColor
-                    .UnheldRequiredValue(material),
+                    .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: a fresh material holds the" +
                 " plain values");
@@ -411,10 +411,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_MainPixelMode", 1f);
             Assert.That(
                 AtlasRouteTable.PoiyomiReviewedMainColor
-                    .UnheldRequiredValue(material),
+                    .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.EqualTo(
                     AtlasRouteTable.PoiyomiMainColor
-                        .UnheldRequiredValue(material)),
+                        .UnheldRequiredValue(material, new AtlasMeshChannelReads())),
                 "the reviewed table refuses the same plain value" +
                 " with the same sentence");
         }

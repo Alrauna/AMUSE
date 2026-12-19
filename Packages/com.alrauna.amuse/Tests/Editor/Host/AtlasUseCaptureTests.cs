@@ -2257,6 +2257,7 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             var second = NewLilToonFixture();
             foreach (var fixture in new[] { first, second })
             {
+                fixture.Renderer.sharedMesh = Track(NewQuadWithUv0AndUv1());
                 fixture.Material.SetFloat("_UseEmission", 1f);
                 fixture.Material.SetFloat("_EmissionMap_UVMode", 1f);
             }
@@ -2276,6 +2277,32 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 Is.Not.EqualTo(firstOutcome.Use.MaterialKey),
                 "a texture on another UV channel stays bound, so it must" +
                 " split groups");
+        }
+
+        /// <summary>
+        /// Unity feeds UV0 to a shader input whose mesh channel is
+        /// missing. lilToon UV modes 1 to 3 read UV1 to UV3, so a mode
+        /// on a missing channel reads UV0, which the atlas rewrites.
+        /// The no-op guard is
+        /// <see cref="EmissionOnUv1StaysKeyedAndAdmits"/>.
+        /// </summary>
+        [TestCase("_EmissionMap", "_UseEmission", "_EmissionMap_UVMode")]
+        [TestCase("_Main2ndTex", "_UseMain2ndTex", "_Main2ndTex_UVMode")]
+        public void LilToonTextureOnAMissingUv1Refuses(
+            string texture, string featureSwitch, string uvMode)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetTexture(
+                texture, ImportRouteTexture("missing uv1 " + texture, 64));
+            fixture.Material.SetFloat(featureSwitch, 1f);
+            fixture.Material.SetFloat(uvMode, 1f);
+
+            var outcome = CaptureLilToon(fixture);
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'" + uvMode + "'").And.Contain("UV1"));
         }
 
         [Test]

@@ -185,7 +185,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     selectorProperty,
                     stochasticProperty,
                     clampSentence,
-                    SelectorUse(selectorProperty, featureKeywords)));
+                    SelectorUse(selectorProperty, featureKeywords)),
+                selectorProperty);
         }
 
         private static Func<Material, string> UnheldValue(

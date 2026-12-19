@@ -1394,6 +1394,18 @@ namespace Alrauna.Amuse.Editor.Build
                 "Pick the mode again in the shader inspector. Then the " +
                 "material turns on one keyword of the mode.",
 
+            ["amuse.atlas.CoordinateChannelMissing"] =
+                "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
+            ["amuse.atlas.CoordinateChannelMissing:description"] =
+                "The material reads a UV channel that the mesh does " +
+                "not have. Unity then reads UV0 in its place. The " +
+                "atlas changes UV0, so this read would change too. " +
+                "The slot keeps its original bindings.{5}",
+            ["amuse.atlas.CoordinateChannelMissing:hint"] =
+                "Set the named property to UV0, or give the mesh the " +
+                "UV channel it names, if you want AMUSE to atlas this " +
+                "slot.",
+
             // --- Atlas refusal short causes ---
             // The inspector view and the summary line name a cause
             // with these lower case phrases.
@@ -1477,6 +1489,8 @@ namespace Alrauna.Amuse.Editor.Build
                 "the outline texture sampler differs from the main texture sampler",
             ["amuse.atlas.KeywordSetUnset:short"] =
                 "a shader mode has no keyword on",
+            ["amuse.atlas.CoordinateChannelMissing:short"] =
+                "the material reads a UV channel the mesh does not have",
 
             // --- Atlas summary ---
             ["amuse.atlas.Summary"] =

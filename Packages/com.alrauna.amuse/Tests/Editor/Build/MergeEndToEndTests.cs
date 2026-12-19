@@ -2341,6 +2341,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 var sourceMesh = Track(NewSplitQuadMesh());
+                // The emission maps read UV1, so the mesh holds a real UV1
+                // channel. Without it Unity reads UV0, and the atlas capture
+                // refuses both slots.
+                sourceMesh.SetUVs(1, new List<Vector2>(sourceMesh.uv));
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
                 var digests = new[]
                 {

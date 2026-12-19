@@ -187,7 +187,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTexPan", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                UnheldPoiyomiMainColorRequiredValue);
+                (material, meshChannelReads) =>
+                    UnheldPoiyomiMainColorRequiredValue(material));
 
         /// <summary>
         /// The reviewed Poiyomi 9.3 main color route. It follows the
@@ -287,17 +288,20 @@ namespace Alrauna.Amuse.Editor.Semantics
 
         /// <summary>
         /// The first failing sentence of the main color rule and
-        /// then the four group rules, in group order.
+        /// then the four group rules, in group order. The group rules
+        /// record their reads of the mesh channels UV1 to UV3.
         /// </summary>
         private static string UnheldPoiyomiReviewedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return UnheldPoiyomiMainColorRequiredValue(material) ??
                    PoiyomiAlwaysOnRoutes.UnheldRequiredValue(material) ??
-                   PoiyomiLightingRoutes.UnheldRequiredValue(material) ??
-                   PoiyomiMatcapRimEmissionRoutes
-                       .UnheldRequiredValue(material) ??
-                   PoiyomiColorEffectsRoutes.UnheldRequiredValue(material);
+                   PoiyomiLightingRoutes.UnheldRequiredValue(
+                       material, meshChannelReads) ??
+                   PoiyomiMatcapRimEmissionRoutes.UnheldRequiredValue(
+                       material, meshChannelReads) ??
+                   PoiyomiColorEffectsRoutes.UnheldRequiredValue(
+                       material, meshChannelReads);
         }
 
         private static void AppendNew(
@@ -356,7 +360,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTex_ScrollRotate", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                UnheldLilToonMainColorRequiredValue);
+                (material, meshChannelReads) =>
+                    UnheldLilToonMainColorRequiredValue(material));
 
         /// <summary>
         /// The lilToon feature switches of the reviewed route. The Main2nd
@@ -411,7 +416,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTex_ScrollRotate", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                UnheldLilToonReviewedRequiredValue,
+                (material, meshChannelReads) =>
+                    UnheldLilToonReviewedRequiredValue(material),
                 new[] { "_BaseMap", "_BaseColorMap" },
                 LilToonCompanionRoutes(),
                 name => name.IndexOf("Outline", StringComparison.Ordinal) >= 0,
@@ -470,7 +476,8 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal IReadOnlyList<IReadOnlyList<string>>
             PlaceholderFreeKeywordSets { get; }
 
-        private readonly Func<Material, string> unheldRequiredValue;
+        private readonly Func<Material, AtlasMeshChannelReads, string>
+            unheldRequiredValue;
 
         private readonly Func<string, bool> hasOutlinePass;
 
@@ -480,7 +487,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             string[] allowedKeywords,
             string[] conditionProperties,
             (string, Vector4)[] transformProperties,
-            Func<Material, string> unheldRequiredValue,
+            Func<Material, AtlasMeshChannelReads, string> unheldRequiredValue,
             string[] memberCopyProperties = null,
             AtlasCompanionRoute[] companionRoutes = null,
             Func<string, bool> hasOutlinePass = null,
@@ -526,11 +533,13 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// value, and the value the route needs. Null when the material
         /// holds every value. Every flag compare is exact, because
         /// these are authored flags and not measured values. So a NaN
-        /// flag refuses.
+        /// flag refuses. A rule that the material passes with a read of
+        /// the mesh channel UV1, UV2, or UV3 records that read.
         /// </summary>
-        internal string UnheldRequiredValue(Material material)
+        internal string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return unheldRequiredValue(material);
+            return unheldRequiredValue(material, meshChannelReads);
         }
 
         private static readonly string[] PoiyomiZeroScalars =
@@ -792,7 +801,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_EmissionMap_ScrollRotate", ZeroVector),
                     },
                     new[] { "_UseEmission", "_EmissionMap_UVMode" },
-                    SwitchedModeUv0("_UseEmission", "_EmissionMap_UVMode")),
+                    SwitchedModeUv0("_UseEmission", "_EmissionMap_UVMode"),
+                    coordinateSelector: "_EmissionMap_UVMode"),
                 new AtlasCompanionRoute(
                     "_ReflectionColorTex",
                     AtlasCompanionSampler.Member,
@@ -836,7 +846,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_Main2ndTex_ScrollRotate", ZeroVector),
                     },
                     new[] { "_UseMain2ndTex", "_Main2ndTex_UVMode" },
-                    SwitchedModeUv0("_UseMain2ndTex", "_Main2ndTex_UVMode")),
+                    SwitchedModeUv0("_UseMain2ndTex", "_Main2ndTex_UVMode"),
+                    coordinateSelector: "_Main2ndTex_UVMode"),
             };
         }
 

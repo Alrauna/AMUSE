@@ -31,6 +31,16 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// </summary>
         internal IReadOnlyCollection<string> ConditionProperties { get; }
 
+        /// <summary>
+        /// The property whose value 1, 2, or 3 names the mesh channel
+        /// UV1, UV2, or UV3 that the shader reads the texture at on an
+        /// <see cref="AtlasRouteUse.OtherCoordinates"/> use, or null
+        /// when no such selector exists. The capture reads it only for
+        /// an assigned texture on that use, because the texture then
+        /// stays bound while the atlas rewrites UV0.
+        /// </summary>
+        internal string CoordinateSelector { get; }
+
         private readonly Func<Material, bool, AtlasRouteUse> use;
 
         private readonly Func<Material, string> unheldRequiredValue;
@@ -41,7 +51,8 @@ namespace Alrauna.Amuse.Editor.Semantics
             (string, Vector4)[] transformProperties,
             string[] conditionProperties,
             Func<Material, bool, AtlasRouteUse> use,
-            Func<Material, string> unheldRequiredValue = null)
+            Func<Material, string> unheldRequiredValue = null,
+            string coordinateSelector = null)
         {
             Property = property;
             Sampler = sampler;
@@ -49,6 +60,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             ConditionProperties = Array.AsReadOnly(conditionProperties);
             this.use = use;
             this.unheldRequiredValue = unheldRequiredValue;
+            CoordinateSelector = coordinateSelector;
         }
 
         /// <summary>

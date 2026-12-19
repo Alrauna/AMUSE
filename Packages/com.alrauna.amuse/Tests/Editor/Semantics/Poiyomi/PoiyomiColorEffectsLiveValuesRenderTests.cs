@@ -206,7 +206,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             Assert.That(
                 AtlasRouteTable.PoiyomiReviewedMainColor
-                    .UnheldRequiredValue(material),
+                    .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: the case material must hold " +
                 "every value that the reviewed route requires");

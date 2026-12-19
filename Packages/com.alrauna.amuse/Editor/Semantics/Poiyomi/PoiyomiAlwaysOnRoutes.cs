@@ -206,7 +206,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     use(material, false) == AtlasRouteUse.Uv0
                         ? PoiyomiCompanionRoutes.UnheldSelector(
                             material, "_AlphaMaskUV")
-                        : null);
+                        : null,
+                "_AlphaMaskUV");
         }
 
         /// <summary>
