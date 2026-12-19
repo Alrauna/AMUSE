@@ -261,7 +261,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// sentence, or null: the main rules, then the rules of each
         /// feature group. Every compare is exact, so a NaN refuses.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return UnheldMainValue(material) ??
                    Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material) ??

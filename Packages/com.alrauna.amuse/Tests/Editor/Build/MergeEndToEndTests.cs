@@ -2341,6 +2341,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 var sourceMesh = Track(NewSplitQuadMesh());
+                // The emission maps read UV1, so the mesh holds a real UV1
+                // channel. Without it Unity reads UV0, and the atlas capture
+                // refuses both slots.
+                sourceMesh.SetUVs(1, new List<Vector2>(sourceMesh.uv));
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
                 var digests = new[]
                 {
@@ -2374,6 +2378,75 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         TextureDigest(redGlow), TextureDigest(greenGlow),
                     },
                     Is.EqualTo(digests));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
+        /// --- Falsifier 35: an emission map on a missing UV1. Unity feeds
+        /// UV0 to a missing mesh channel. Two slots with different main
+        /// textures share one emission map on UV mode 1, on a mesh without
+        /// UV1. A merge would put the main textures on a page and rewrite
+        /// UV0, so the bound emission map would follow the page
+        /// coordinates. The atlas capture refuses both slots, so the merge
+        /// refuses them with TextureNotMergeable, and the render stays
+        /// within 1. ---
+        /// </summary>
+        [Test]
+        public void AnEmissionMapOnAMissingUv1KeepsTheSlotsApart()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge missing uv1", extraMemoryMegabytes: 4);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var redTexture = ImportTexture(
+                    "merge missing uv1 red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
+                var greenTexture = ImportTexture(
+                    "merge missing uv1 green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
+                var glow = ImportTexture(
+                    "merge missing uv1 glow", new Color32(120, 0, 0, 255), new Color32(0, 0, 120, 255));
+                var red = NewPatternLilToon("merge missing uv1 red", redTexture);
+                var green = NewPatternLilToon("merge missing uv1 green", greenTexture);
+                foreach (var material in new[] { red, green })
+                {
+                    material.SetFloat("_UseEmission", 1f);
+                    material.SetTexture("_EmissionMap", glow);
+                    material.SetFloat("_EmissionMap_UVMode", 1f);
+                }
+
+                var sourceMesh = Track(NewSplitQuadMesh());
+                Assert.That(
+                    sourceMesh.HasVertexAttribute(
+                        UnityEngine.Rendering.VertexAttribute.TexCoord1),
+                    Is.False,
+                    "fixture precondition: the mesh has no UV1");
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    AtlasEndToEndTests.LargestChannelDifference(
+                        before, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1),
+                    "the built renderer must render as its source did");
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(
+                    state.MergeUseRefusals.Select(record => record.Refusal),
+                    Is.EqualTo(new[]
+                    {
+                        MergeUseRefusal.TextureNotMergeable,
+                        MergeUseRefusal.TextureNotMergeable,
+                    }));
             }
             finally
             {

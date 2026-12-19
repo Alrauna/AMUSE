@@ -195,6 +195,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         ? PoiyomiCompanionRoutes.UnheldSelector(
                             material, "_AlphaMaskUV")
                         : null,
+                coordinateSelector: "_AlphaMaskUV",
                 switches: new[] { "_MainAlphaMaskMode" });
         }
 

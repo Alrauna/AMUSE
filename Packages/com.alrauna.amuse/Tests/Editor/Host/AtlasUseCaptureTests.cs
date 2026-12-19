@@ -246,6 +246,17 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         /// <summary>
+        /// A quad mesh with UV0 and one extra channel. The extra channel
+        /// is present, so a read of it keeps today's outcome.
+        /// </summary>
+        private static Mesh NewQuadWithUv0And(int channel)
+        {
+            var mesh = NewQuadMesh();
+            mesh.SetUVs(channel, new List<Vector2>(FullSquareQuadUvs()));
+            return mesh;
+        }
+
+        /// <summary>
         /// A mesh of one triangle per submesh. Every UV stays inside the
         /// unit square, so a renderer with this mesh and one material per
         /// submesh is admitted.
@@ -2111,12 +2122,50 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             AssertRefused(outcome, AtlasUseRefusal.RequiredValueNotHeld);
         }
 
+        // --- Falsifier: a lilToon UDIM discard on a missing channel ---
+        // Unity feeds UV0 to a missing mesh channel, and the atlas
+        // rewrites UV0, so the discard grid would follow the page.
+        [TestCase(1f, "UV1")]
+        [TestCase(2f, "UV2")]
+        [TestCase(3f, "UV3")]
+        public void LilToonUdimDiscardOnAMissingChannelRefuses(
+            float selector, string channel)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UDIMDiscardUV", selector);
+            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_UDIMDiscardUV'").And.Contain(channel));
+        }
+
+        // No-op guard: the named channel is present.
+        [TestCase(1f)]
+        [TestCase(2f)]
+        [TestCase(3f)]
+        public void LilToonUdimDiscardOnAPresentChannelIsAdmitted(
+            float selector)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0And((int)selector));
+            fixture.Material.SetFloat("_UDIMDiscardUV", selector);
+            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // No-op guard: a grid without a row flag discards nothing.
         [Test]
-        public void LilToonUdimDiscardOnUv1IsAdmitted()
+        public void LilToonUdimSelectorWithoutRowFlagsOnAMissingUv1IsAdmitted()
         {
             var fixture = NewLilToonFixture();
             fixture.Material.SetFloat("_UDIMDiscardUV", 1f);
-            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));
 
@@ -2160,12 +2209,86 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             AssertRefused(outcome, AtlasUseRefusal.RequiredValueNotHeld);
         }
 
-        [Test]
-        public void LilToonIdMaskFromUv1IsAdmitted()
+        // --- Falsifier: a lilToon ID mask source on a missing channel ---
+        // The shader truncates the source to an integer. 1 to 7 read UV1
+        // to UV7, and a missing channel reads UV0.
+        [TestCase(1f, "UV1")]
+        [TestCase(1.5f, "UV1")]
+        [TestCase(4f, "UV4")]
+        [TestCase(7f, "UV7")]
+        public void LilToonIdMaskFromAMissingChannelRefuses(
+            float source, string channel)
         {
             var fixture = NewLilToonFixture();
-            fixture.Material.SetFloat("_IDMaskFrom", 1f);
+            fixture.Material.SetFloat("_IDMaskFrom", source);
             fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_IDMaskFrom'").And.Contain(channel));
+        }
+
+        // No-op guard: the channel the source picks is present.
+        [TestCase(1f)]
+        [TestCase(1.5f)]
+        [TestCase(4f)]
+        [TestCase(7f)]
+        public void LilToonIdMaskFromAPresentChannelIsAdmitted(float source)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0And((int)source));
+            fixture.Material.SetFloat("_IDMaskFrom", source);
+            fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // No-op guard: source 8 reads the vertex ID, not a mesh channel.
+        [Test]
+        public void LilToonIdMaskFromTheVertexIdIsAdmitted()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_IDMaskFrom", 8f);
+            fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // --- Falsifier: an empty lilToon Main2nd layer on a missing UV1 ---
+        // The decal mask reads the layer coordinate with no texture
+        // assigned.
+        [Test]
+        public void LilToonEmptyMain2ndDecalOnAMissingUv1Refuses()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseMain2ndTex", 1f);
+            fixture.Material.SetFloat("_Main2ndTex_UVMode", 1f);
+            fixture.Material.SetFloat("_Main2ndTexIsDecal", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_Main2ndTex_UVMode'").And.Contain("UV1"));
+        }
+
+        // No-op guard: the same layer on a mesh with UV1.
+        [Test]
+        public void LilToonEmptyMain2ndDecalOnAPresentUv1IsAdmitted()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0AndUv1());
+            fixture.Material.SetFloat("_UseMain2ndTex", 1f);
+            fixture.Material.SetFloat("_Main2ndTex_UVMode", 1f);
+            fixture.Material.SetFloat("_Main2ndTexIsDecal", 1f);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));
 
@@ -2516,6 +2639,7 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             var second = NewLilToonFixture();
             foreach (var fixture in new[] { first, second })
             {
+                fixture.Renderer.sharedMesh = Track(NewQuadWithUv0AndUv1());
                 fixture.Material.SetFloat("_UseEmission", 1f);
                 fixture.Material.SetFloat("_EmissionMap_UVMode", 1f);
             }
@@ -2535,6 +2659,32 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 Is.Not.EqualTo(firstOutcome.Use.MaterialKey),
                 "a texture on another UV channel stays bound, so it must" +
                 " split groups");
+        }
+
+        /// <summary>
+        /// Unity feeds UV0 to a shader input whose mesh channel is
+        /// missing. lilToon UV modes 1 to 3 read UV1 to UV3, so a mode
+        /// on a missing channel reads UV0, which the atlas rewrites.
+        /// The no-op guard is
+        /// <see cref="EmissionOnUv1StaysKeyedAndAdmits"/>.
+        /// </summary>
+        [TestCase("_EmissionMap", "_UseEmission", "_EmissionMap_UVMode")]
+        [TestCase("_Main2ndTex", "_UseMain2ndTex", "_Main2ndTex_UVMode")]
+        public void LilToonTextureOnAMissingUv1Refuses(
+            string texture, string featureSwitch, string uvMode)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetTexture(
+                texture, ImportRouteTexture("missing uv1 " + texture, 64));
+            fixture.Material.SetFloat(featureSwitch, 1f);
+            fixture.Material.SetFloat(uvMode, 1f);
+
+            var outcome = CaptureLilToon(fixture);
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'" + uvMode + "'").And.Contain("UV1"));
         }
 
         [Test]

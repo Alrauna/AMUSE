@@ -329,11 +329,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The table level required value function of the group. It
         /// checks the rules of record section 5 for the enabled
         /// keywords of the group and returns the first failing
-        /// sentence, or null.
+        /// sentence, or null. A rule that passes with a read of the
+        /// mesh channel UV1, UV2, or UV3 records that read.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return MatcapBlendSentence(material)
+            return MatcapBlendSentence(material, meshChannelReads)
                 ?? CenterOutSentence(material)
                 ?? ScrollCurveSentence(material)
                 ?? SplitSentence(material);
@@ -473,7 +475,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         private static readonly string[] SplitChannels = { "G", "B", "A" };
 
-        private static string MatcapBlendSentence(Material material)
+        /// <summary>
+        /// A matcap blends its view coordinate toward the selected mesh
+        /// UV by the x and y of the blend vector. A blend vector with x
+        /// and y at 0 reads no mesh UV.
+        /// </summary>
+        private static string MatcapBlendSentence(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             foreach (var rule in MatcapBlendRules)
             {
@@ -482,15 +490,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     continue;
                 }
 
-                var selector = material.GetFloat(rule.UvToBlend);
-                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+                var blend = material.GetVector(rule.BlendVector);
+                if (blend.x == 0f && blend.y == 0f)
                 {
                     continue;
                 }
 
-                var blend = material.GetVector(rule.BlendVector);
-                if (blend.x == 0f && blend.y == 0f)
+                var selector = material.GetFloat(rule.UvToBlend);
+                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
                 {
+                    meshChannelReads.Record(rule.UvToBlend, selector);
                     continue;
                 }
 

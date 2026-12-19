@@ -321,6 +321,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 new Material[] { Track(NewMaterial(false)) };
         }
 
+        /// <summary>
+        /// The default quad. It holds real UV1, UV2, and UV3 channels, so
+        /// a selector of 1, 2, or 3 reads a channel the mesh has. A test
+        /// of a missing channel passes its own mesh.
+        /// </summary>
         private static Mesh NewQuadMesh()
         {
             var mesh = new Mesh
@@ -340,6 +345,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     new Vector2(1f, 1f),
                 },
             };
+            var square = new List<Vector2>(mesh.uv);
+            for (var channel = 1; channel <= 3; channel++)
+            {
+                mesh.SetUVs(channel, square);
+            }
+
             mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
             return mesh;
         }

@@ -430,14 +430,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// The first failing sentence of the four table rules, in
         /// rule order. Each rule runs when its own mode keyword is
-        /// on, whatever other mode keyword sits on with it.
+        /// on, whatever other mode keyword sits on with it. A rule
+        /// that passes with a read of the mesh channel UV1, UV2, or
+        /// UV3 records that read.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return TextureRampRule(material) ??
+            return TextureRampRule(material, meshChannelReads) ??
                    BorderMaskLodRule(material) ??
-                   SdfShadingRule(material) ??
-                   MochieSplitRule(material);
+                   SdfShadingRule(material, meshChannelReads) ??
+                   MochieSplitRule(material, meshChannelReads);
         }
 
         /// <summary>
@@ -565,7 +568,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// holds the distorted UV, and every other value and NaN
         /// counts as UV0, so all of them refuse.
         /// </summary>
-        private static string TextureRampRule(Material material)
+        private static string TextureRampRule(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("_LIGHTINGMODE_TEXTURERAMP"))
             {
@@ -574,9 +578,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             var count = material.GetFloat("_ToonRampCount");
             var selector = material.GetFloat("_ToonRampUVSelector");
-            if (count <= 1f ||
-                PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+            if (count <= 1f)
             {
+                return null;
+            }
+
+            if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+            {
+                meshChannelReads.Record("_ToonRampUVSelector", selector);
                 return null;
             }
 
@@ -617,7 +626,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// UV, and every other value and NaN counts as UV0, so all
         /// of them refuse.
         /// </summary>
-        private static string SdfShadingRule(Material material)
+        private static string SdfShadingRule(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("_LIGHTINGMODE_SDF"))
             {
@@ -632,6 +642,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var selector = material.GetFloat("_SDFShadingTextureUV");
             if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
             {
+                meshChannelReads.Record("_SDFShadingTextureUV", selector);
                 return null;
             }
 
@@ -649,7 +660,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// selector must sit on the allow list, and no other fact
         /// matters.
         /// </summary>
-        private static string MochieSplitRule(Material material)
+        private static string MochieSplitRule(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("MOCHIE_PBR"))
             {
@@ -675,6 +687,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     material.GetFloat("_MochieMetallicMasksUV");
                 if (PoiyomiCompanionRoutes.IsOtherCoordinate(boundSplit))
                 {
+                    meshChannelReads.Record(
+                        "_MochieMetallicMasksUV", boundSplit);
                     return null;
                 }
 
@@ -796,7 +810,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         : bySelector(material, outlineRow),
                 material =>
                     PoiyomiCompanionRoutes.UnheldSelector(
-                        material, selectorProperty));
+                        material, selectorProperty),
+                selectorProperty);
         }
 
         /// <summary>
@@ -815,7 +830,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_RimEnviroMaskUV", EnviroRim),
                 material =>
                     PoiyomiCompanionRoutes.UnheldSelector(
-                        material, "_RimEnviroMaskUV"));
+                        material, "_RimEnviroMaskUV"),
+                "_RimEnviroMaskUV");
         }
 
         /// <summary>
