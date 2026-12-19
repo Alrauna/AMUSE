@@ -615,9 +615,9 @@ namespace Alrauna.Amuse.Editor.DryRun
             // facts with no capture, so the composite key can be built
             // before any GPU work.
             var refreshOnly = Probe(
-                renderer, rendererPath, rendererTypeName, out var admittedLive);
+                renderer, rendererPath, rendererTypeName, out var admittedLive, out var probeEvidence);
             var body = BuildRendererBody(
-                renderer, rendererPath, rendererTypeName, admittedLive, out var colors);
+                renderer, rendererPath, rendererTypeName, admittedLive, probeEvidence, out var colors);
             var rendererKey = body;
             var composite = DryRunFingerprint.Composite(_avatarKey, rendererKey);
 
@@ -990,9 +990,9 @@ namespace Alrauna.Amuse.Editor.DryRun
             Renderer renderer,
             string rendererPath,
             string rendererTypeName,
-            out IReadOnlyList<Material> admittedLive)
+            out IReadOnlyList<Material> admittedLive, out CapturedAnimationEvidence probeEvidence)
         {
-            CaptureFor(
+            probeEvidence = CaptureFor(
                 rendererPath,
                 renderer.sharedMaterials,
                 ProbeCapturer,
@@ -2014,6 +2014,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             string rendererPath,
             string rendererTypeName,
             IReadOnlyList<Material> admittedLive,
+            CapturedAnimationEvidence probeEvidence,
             out Poiyomi100ColorEvidence colors)
         {
             var mesh = RendererMesh(renderer);
@@ -2073,8 +2074,8 @@ namespace Alrauna.Amuse.Editor.DryRun
 
             // Capture both winning stores before lookup. A renderer-wide
             // value masked at the original index may reach a new index.
-            colors = Poiyomi100ColorEvidence.Capture(renderer, current.Length, admittedLive);
-            colors?.AppendFingerprint(parts);
+            colors = Poiyomi100ColorEvidence.Capture(renderer, admittedLive, probeEvidence, rendererPath, rendererTypeName);
+            colors?.AppendFingerprint(parts, probeEvidence, rendererPath, rendererTypeName);
 
             return string.Join(BodySeparator, parts);
         }

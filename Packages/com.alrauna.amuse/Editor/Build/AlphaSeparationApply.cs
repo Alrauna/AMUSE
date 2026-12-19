@@ -388,12 +388,16 @@ namespace Alrauna.Amuse.Editor.Build
 
                 var staleColorCurve = prepared.CandidateSlots.Any(slot => slot.ColorEvidence != null) &&
                     !Poiyomi100ColorEvidence.CurvesStillCovered(prepared, targetClips);
+                var staleMaskedCurve = prepared.CandidateSlots.Any(slot =>
+                    slot.ColorEvidence?.MasksRendererCurves(slot) == true) &&
+                    !Poiyomi100ColorEvidence.CurvesStillCovered(prepared, targetClips, allMaterialCurves: true);
                 var splitCount = 0;
                 foreach (var candidate in prepared.CandidateSlots)
                 {
                     var refusal = ValidateCandidateSlot(
                         prepared, candidate, live, capturedBindings,
-                        targetBindings, splitCount, windowClones, staleColorCurve,
+                        targetBindings, splitCount, windowClones,
+                        staleColorCurve || (staleMaskedCurve && candidate.ColorEvidence?.MasksRendererCurves(candidate) == true),
                         out var unmapped);
                     if (refusal != AlphaSeparationSlotRefusal.None)
                     {
@@ -923,8 +927,8 @@ namespace Alrauna.Amuse.Editor.Build
                     .LockedMaterialPropertyBlock;
             }
 
-            if (candidate.ColorEvidence != null && (staleColorCurve || !candidate.ColorEvidence.Matches(
-                    prepared.Target.Renderer, slotIndex, candidate.OpaqueOfAdmitted)))
+            if (candidate.ColorEvidence != null && (staleColorCurve ||
+                !candidate.ColorEvidence.Matches(prepared, candidate)))
             {
                 return AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped;
             }

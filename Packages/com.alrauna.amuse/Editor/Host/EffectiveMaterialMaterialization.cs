@@ -345,7 +345,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
         }
 
-        private readonly struct SchemaEntry
+        internal readonly struct SchemaEntry
         {
             internal SchemaEntry(string name, ShaderPropertyType type)
             {
@@ -357,7 +357,7 @@ namespace Alrauna.Amuse.Editor.Host
             internal ShaderPropertyType Type { get; }
         }
 
-        private static List<SchemaEntry> SchemaFor(
+        internal static List<SchemaEntry> SchemaFor(
             Material material,
             Dictionary<Shader, List<SchemaEntry>> schemas)
         {

@@ -314,22 +314,16 @@ namespace Alrauna.Amuse.Editor.Host
         {
             if (text == null) return false;
             foreach (var property in relevantProperties)
-            {
-                if (string.Equals(text, property, StringComparison.Ordinal))
-                    return true;
-                if (text.Length > property.Length &&
-                    text.StartsWith(property, StringComparison.Ordinal) &&
-                    (text[property.Length] == '.' ||
-                     text[property.Length] == '[' ||
-                     // K9: the rename suffix starts with an underscore.
-                     text[property.Length] == '_'))
-                {
-                    return true;
-                }
-            }
+                if (CouldAddress(text, property)) return true;
 
             return false;
         }
+
+        // K9: the rename suffix starts with an underscore.
+        internal static bool CouldAddress(string text, string property) =>
+            text == property || (text.Length > property.Length &&
+                text.StartsWith(property, StringComparison.Ordinal) &&
+                (text[property.Length] == '.' || text[property.Length] == '[' || text[property.Length] == '_'));
 
         internal static bool TrySplitComponent(
             string property,

@@ -255,18 +255,17 @@ namespace Alrauna.Amuse.Editor.Build
                 return null;
             }
 
+            var slots = RuntimeStateResolution.MaterialSlotsFor(
+                evidence, rendererPath, UnityAnimationEvidenceCapture.MaterialSlotBindingParser, rendererTypeName);
             var colors = evidence.AdmittedMaterials.Any(UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord)
-                ? Poiyomi100ColorEvidence.Capture(target.Renderer, evidence.CurrentMaterialIndices.Count, admittedLiveMaterials)
+                ? Poiyomi100ColorEvidence.Capture(target.Renderer, admittedLiveMaterials, evidence,
+                    rendererPath, rendererTypeName, slots)
                 : null;
             var conversion = new ConversionContext(evidence, admittedLiveMaterials, rendererPath,
                 rendererTypeName, allowDepthTestChange, colors);
             if (conversion.Refusal != AlphaSeparationSlotRefusal.None)
                 return RefuseEveryCandidateSlot(target, state, plan, conversion.Refusal, separatorOffBySlot);
 
-            var slots = RuntimeStateResolution.MaterialSlotsFor(
-                evidence, rendererPath,
-                UnityAnimationEvidenceCapture.MaterialSlotBindingParser,
-                rendererTypeName);
             var candidateSlots = new List<PreparedSlotSeparation>(
                 plan.Submeshes.Count);
 
@@ -739,6 +738,12 @@ namespace Alrauna.Amuse.Editor.Build
                     if (UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured))
                     {
                         result.Colors = colors;
+                        if (split && !colors.CanAppend(slot.SlotIndex))
+                        {
+                            const AlphaSeparationSlotRefusal changed = AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
+                            result.Refusals.Add((changed, live, null));
+                            return changed;
+                        }
                         color = colors.Resolve(live, slot.SlotIndex, split);
                     }
 

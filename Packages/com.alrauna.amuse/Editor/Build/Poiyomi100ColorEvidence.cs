@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
@@ -29,19 +31,34 @@ namespace Alrauna.Amuse.Editor.Build
         private readonly Dictionary<int, float[]> sources;
         private readonly IReadOnlyList<BlockStateEntry>[] blocks;
         private readonly bool[] indexed;
+        private readonly IndexedSplitEvidence[] splitInputs;
 
-        private Poiyomi100ColorEvidence(Renderer renderer, int slotCount, Dictionary<int, float[]> sources)
+        private Poiyomi100ColorEvidence(Renderer renderer, Dictionary<int, float[]> sources,
+            IReadOnlyList<Material> admitted, CapturedAnimationEvidence animation, string path, string type,
+            IReadOnlyList<CapturedMaterialSlotEvidence> slots)
         {
             this.sources = sources;
+            var slotCount = animation.CurrentMaterialIndices.Count;
             blocks = new IReadOnlyList<BlockStateEntry>[slotCount];
             indexed = new bool[slotCount];
             for (var slot = 0; slot < slotCount; slot++)
+            {
                 blocks[slot] = EffectiveMaterialMaterialization.CaptureScalarOverrides(
                     renderer, slot, Names, out indexed[slot]);
+                if (!indexed[slot]) continue;
+                slots ??= RuntimeStateResolution.MaterialSlotsFor(animation, path,
+                    UnityAnimationEvidenceCapture.MaterialSlotBindingParser, type);
+                var indices = slots[slot].AdmittedMaterialIndices;
+                if (!indices.Any(i => sources.ContainsKey(admitted[i].GetInstanceID()))) continue;
+                splitInputs ??= new IndexedSplitEvidence[slotCount];
+                splitInputs[slot] = IndexedSplitEvidence.Capture(renderer, slot, indices.Select(i => admitted[i]),
+                    animation, path, type, SeparatelyProven);
+            }
         }
 
         internal static Poiyomi100ColorEvidence Capture(
-            Renderer renderer, int slotCount, IReadOnlyList<Material> admitted)
+            Renderer renderer, IReadOnlyList<Material> admitted, CapturedAnimationEvidence animation,
+            string path, string type, IReadOnlyList<CapturedMaterialSlotEvidence> slots = null)
         {
             Dictionary<int, float[]> sources = null;
             foreach (var material in admitted)
@@ -53,11 +70,38 @@ namespace Alrauna.Amuse.Editor.Build
                 sources ??= new Dictionary<int, float[]>();
                 sources.Add(material.GetInstanceID(), values);
             }
-            return sources == null ? null : new Poiyomi100ColorEvidence(renderer, slotCount, sources);
+            return sources == null ? null : new Poiyomi100ColorEvidence(
+                renderer, sources, admitted, animation, path, type, slots);
         }
 
-        internal void AppendFingerprint(List<string> parts)
+        private bool SeparatelyProven(Material material, string name) =>
+            Array.IndexOf(Names, name) >= 0 && sources.ContainsKey(material.GetInstanceID());
+
+        internal bool CanAppend(int slot) => splitInputs?[slot]?.Equivalent != false;
+
+        internal bool MasksRendererCurves(PreparedSlotSeparation candidate) =>
+            candidate.Plan.Disposition == SubmeshSeparationDisposition.Split &&
+            indexed[candidate.Plan.SourceMaterialBindingIndex];
+
+        internal void AppendFingerprint(List<string> parts, CapturedAnimationEvidence animation,
+            string path, string type)
         {
+            // An in-memory clip can change without changing its instance ID.
+            // Include all material bindings: a previously hidden curve may
+            // be the only difference between two candidate destinations.
+            parts.Add(animation.HasUnnormalizedDirectBlendTree ? "unnormalized" : "normalized");
+            foreach (var clip in animation.Clips)
+            foreach (var binding in clip.FloatBindings)
+            {
+                if (!AnimationBindingResolution.AddressesAnalyzedRenderer(binding.Path, binding.TypeName, path, type))
+                    continue;
+                if (!AnimationBindingResolution.TryStripPrefix(binding.PropertyName,
+                        AnimationBindingResolution.MaterialPrefix, out _) &&
+                    !AnimationBindingResolution.TryStripIndexedMaterialPrefix(binding.PropertyName, out _)) continue;
+                parts.Add(binding.TypeName + ":" + binding.PropertyName + ":" + clip.IsFromAdditiveLayer +
+                    ":" + binding.IsFiniteExact);
+                foreach (var value in binding.Values) parts.Add(value.ToString("R", CultureInfo.InvariantCulture));
+            }
             foreach (var source in sources)
             {
                 parts.Add("V100:" + source.Key);
@@ -66,6 +110,7 @@ namespace Alrauna.Amuse.Editor.Build
             for (var slot = 0; slot < blocks.Length; slot++)
             {
                 parts.Add(indexed[slot] ? "indexed" : "wide");
+                splitInputs?[slot]?.AppendFingerprint(parts);
                 foreach (var entry in blocks[slot])
                     parts.Add(entry.SlotIndex + ":" + entry.Name + ":" +
                         entry.FloatValue.ToString("R", CultureInfo.InvariantCulture));
@@ -76,7 +121,7 @@ namespace Alrauna.Amuse.Editor.Build
         // binding only leaves the static input. A new live curve must be
         // covered by a captured curve for the same renderer and property.
         internal static bool CurvesStillCovered(PreparedRendererSeparation prepared,
-            IReadOnlyList<nadena.dev.ndmf.animator.VirtualClip> clips)
+            IReadOnlyList<nadena.dev.ndmf.animator.VirtualClip> clips, bool allMaterialCurves = false)
         {
             foreach (var clip in clips)
             {
@@ -88,7 +133,7 @@ namespace Alrauna.Amuse.Editor.Build
                             AnimationBindingResolution.MaterialPrefix, out var property) &&
                         !AnimationBindingResolution.TryStripIndexedMaterialPrefix(binding.propertyName, out property))
                         continue;
-                    if (!AnimationBindingResolution.CouldAddressAny(property, Names)) continue;
+                    if (!allMaterialCurves && !AnimationBindingResolution.CouldAddressAny(property, Names)) continue;
                     var keys = clip.GetFloatCurve(binding).keys;
                     var exact = LiveAnimationObservation.IsFiniteExact(keys);
                     if (!Covered(binding, keys, exact)) return false;
@@ -112,8 +157,11 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        internal bool Matches(Renderer renderer, int slot, IReadOnlyDictionary<Material, Material> mapping)
+        internal bool Matches(PreparedRendererSeparation prepared, PreparedSlotSeparation candidate)
         {
+            var renderer = prepared.Target.Renderer;
+            var slot = candidate.Plan.SourceMaterialBindingIndex;
+            var mapping = candidate.OpaqueOfAdmitted;
             var current = EffectiveMaterialMaterialization.CaptureScalarOverrides(renderer, slot, Names, out var masked);
             if (masked != indexed[slot] || !EffectiveMaterialMaterialization.BlockStateEquals(blocks[slot], current))
                 return false;
@@ -125,7 +173,9 @@ namespace Alrauna.Amuse.Editor.Build
                     if (!material.HasProperty(Names[i]) || !material.GetFloat(Names[i]).Equals(values[i]))
                         return false;
             }
-            return true;
+            return !MasksRendererCurves(candidate) || splitInputs[slot].Matches(
+                IndexedSplitEvidence.Capture(renderer, slot, mapping.Keys, prepared.Evidence,
+                    prepared.RendererPath, prepared.RendererTypeName, SeparatelyProven));
         }
 
         internal Use Resolve(Material source, int slot, bool split) =>
@@ -191,8 +241,10 @@ namespace Alrauna.Amuse.Editor.Build
                 var boost = Value(Boost);
                 var targetBoost = Value(Boost, true);
                 if (masked && (!SamePremultiply(premultiply, Value(pass + Premultiply, true)) ||
-                    !Same(operation, Value(pass + Operation, true)) || !EvidenceGates.IsFinite(mode) ||
-                    !EvidenceGates.IsFinite(targetMode))) return refused;
+                    !Same(operation, Value(pass + Operation, true)) ||
+                    // Only the opaque recipe can intentionally normalize mode.
+                    // A lost store can change cutout alpha even without Max.
+                    !Same(mode, Value(pass + Mode, true)))) return refused;
 
                 var branchChanges = (mode == 3f) != (targetMode == 3f);
                 if (!masked && !branchChanges) return AlphaSeparationSlotRefusal.None;

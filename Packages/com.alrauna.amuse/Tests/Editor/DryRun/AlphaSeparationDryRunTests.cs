@@ -2012,7 +2012,14 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             Assert.That(Preview(), Does.StartWith("Refused:"));
             renderer.SetPropertyBlock(block, 0);
             Assert.That(Preview(), Does.StartWith("Splittable:"));
-            clip.SetCurve(AnimationUtility.CalculateTransformPath(renderer.transform, root.transform),
+            var path = AnimationUtility.CalculateTransformPath(renderer.transform, root.transform);
+            clip.SetCurve(path, typeof(SkinnedMeshRenderer), "material._AlphaPremultiply",
+                AnimationCurve.Constant(0f, 1f, 0f));
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            clip.SetCurve(path, typeof(SkinnedMeshRenderer), "material._AlphaPremultiply",
+                AnimationCurve.Constant(0f, 1f, 1f));
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            clip.SetCurve(path,
                 typeof(SkinnedMeshRenderer), "material._LightingMinLightBrightness",
                 AnimationCurve.Constant(0f, 1f, 0.5f));
             Assert.That(Preview(), Does.StartWith("Refused:"));
