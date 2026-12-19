@@ -16,7 +16,7 @@ namespace Alrauna.Amuse.Editor.Build
     /// build. Spec section 6.5.
     /// <para>
     /// When NDMF saves the build to an asset container, the texts go to
-    /// <c>&lt;container folder&gt;/AMUSE/&lt;digest&gt;/</c> and are
+    /// <c>&lt;container folder&gt;/AMUSE/&lt;number&gt;/</c> and are
     /// imported there. That folder lies inside NDMF's temporary asset
     /// root, so NDMF's own cleanup removes it. The generated includes
     /// sit next to the shader and resolve by file name, and every
@@ -79,7 +79,7 @@ namespace Alrauna.Amuse.Editor.Build
                 : AssetDatabase.GetAssetPath(context.AssetContainer);
             var shader = string.IsNullOrEmpty(containerPath)
                 ? CreateInMemory(source)
-                : Import(containerPath, source);
+                : Import(containerPath, source, shaders.Count);
             try
             {
                 ThrowOnCompileErrors(shader, source);
@@ -100,23 +100,23 @@ namespace Alrauna.Amuse.Editor.Build
 
         private static Shader Import(
             string containerPath,
-            MergeShaderSource source)
+            MergeShaderSource source,
+            int folderNumber)
         {
             var containerFolder = Path.GetDirectoryName(containerPath)
                 .Replace('\\', '/');
-            var amuseFolder = EnsureFolder(containerFolder, "AMUSE");
-            var folder = EnsureFolder(amuseFolder, source.Digest);
+            var amuseFolder = EnsureFolder(containerFolder + "/AMUSE");
+            var folder = NewShaderFolder(amuseFolder, folderNumber);
             var shaderPath = folder + "/" + ShaderFileName;
-            var encoding = new UTF8Encoding(false);
             var written = new List<string>();
             foreach (var include in source.Includes)
             {
                 var path = folder + "/" + include.Key;
-                File.WriteAllText(path, include.Value, encoding);
+                WriteNewFile(path, include.Value);
                 written.Add(path);
             }
 
-            File.WriteAllText(shaderPath, source.ShaderText, encoding);
+            WriteNewFile(shaderPath, source.ShaderText);
             written.Add(shaderPath);
             foreach (var path in written)
             {
@@ -146,9 +146,34 @@ namespace Alrauna.Amuse.Editor.Build
             return shader;
         }
 
-        private static string EnsureFolder(string parent, string name)
+        private static string NewShaderFolder(string parent, int number)
         {
-            var path = parent + "/" + name;
+            // A build-local number keeps Windows paths short without
+            // risking a digest prefix collision. Skip occupied names even
+            // when StartAssetEditing has delayed their import.
+            while (true)
+            {
+                var path = parent + "/" + number.ToString("x8");
+                if (!Directory.Exists(path) && !File.Exists(path) &&
+                    !File.Exists(path + ".meta"))
+                {
+                    return EnsureFolder(path);
+                }
+
+                number++;
+            }
+        }
+
+        private static void WriteNewFile(string path, string text)
+        {
+            // Never truncate a file if another writer claimed the path.
+            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write);
+            using var writer = new StreamWriter(stream);
+            writer.Write(text);
+        }
+
+        private static string EnsureFolder(string path)
+        {
             if (!AssetDatabase.IsValidFolder(path))
             {
                 Directory.CreateDirectory(path);
