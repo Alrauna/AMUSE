@@ -845,6 +845,73 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             }
         }
 
+        // Falsifier 35 (P10-AT-292, P10-AT-294): W35 checks only
+        // assigned textures. A block can supply the only texture at
+        // :25115 or :25150, bypassing both refusal and page creation.
+        [Test]
+        public void ABlockOnlyVideoTextureOnUvZeroRefuses(
+            [Values("_VideoMaskTexture", "_VideoPixelTexture")] string property,
+            [Values(false, true)] bool rendererWide,
+            [Values(false, true)] bool twoPass)
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, twoPass);
+            VideoEffects(material);
+            material.SetFloat("_VideoType", 3f);
+            material.SetFloat("_VideoSaturation", -1f);
+            material.SetFloat(property + "UV", 0f);
+            Assert.That(material.GetTexture(property), Is.Null);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetTexture(property, fixture.NewRouteTexture(64));
+            if (rendererWide)
+            {
+                renderer.SetPropertyBlock(block);
+            }
+            else
+            {
+                renderer.SetPropertyBlock(block, 0);
+            }
+
+            PoiyomiReviewedFixture.AssertRefused(
+                fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty,
+                property);
+        }
+
+        [Test]
+        public void AnInertBlockOnlyVideoMaskDoesNotRefuse()
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, false);
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_VideoMaskTexture", fixture.NewRouteTexture(64));
+            fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>().SetPropertyBlock(block);
+
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+        }
+
+        [Test]
+        public void AVideoMaskTransformInABlockRefusesOnlyWithAnAssignedMask()
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, false);
+            VideoEffects(material);
+            var block = new MaterialPropertyBlock();
+            block.SetVector("_VideoMaskTexture_ST", Vector4.one);
+            block.SetTexture("_UnrelatedTexture", fixture.NewRouteTexture(64));
+            fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>().SetPropertyBlock(block);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+
+            material.SetTexture("_VideoMaskTexture", fixture.NewRouteTexture(64));
+            PoiyomiReviewedFixture.AssertRefused(
+                fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty,
+                "_VideoMaskTexture_ST");
+        }
+
         // --- Falsifier 33: the text layers read UV0 as data ----------------
         // Each enabled text layer reads its selected coordinate as the text
         // position (:36358-36377). 10.0 adds the clock layer. Wrong verdict

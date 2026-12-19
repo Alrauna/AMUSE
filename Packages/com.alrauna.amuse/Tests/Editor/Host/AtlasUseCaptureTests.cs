@@ -2406,6 +2406,25 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 "not split groups");
         }
 
+        // Falsifier 35, shared capture: a block can also supply
+        // lilToon's bump map while the material slot is empty.
+        [Test]
+        public void LilToonBlockOnlyBumpMapRefusesWhenActive()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseBumpMap", 1f);
+            Assert.That(fixture.Material.GetTexture("_BumpMap"), Is.Null);
+            AssertAdmitted(CaptureLilToon(fixture));
+
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_BumpMap", ImportRouteTexture("block bump", 32));
+            fixture.Renderer.SetPropertyBlock(block);
+
+            AssertRefused(
+                CaptureLilToon(fixture),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty);
+        }
+
         [Test]
         public void BumpMapAtHalfSizeBecomesACompanion()
         {

@@ -349,8 +349,11 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             var outlineRow = table.HasOutlinePass(shaderRowName);
+            var unassignedRoutes = renderer.HasPropertyBlock()
+                ? new List<string>()
+                : null;
             var resolution = ResolveRouteTextures(
-                material, table, outlineRow, deadProperties);
+                material, table, outlineRow, deadProperties, unassignedRoutes);
             if (resolution.Unlisted.Count > 0)
             {
                 refusal = AtlasUseRefusal.UnlistedTexture;
@@ -374,18 +377,22 @@ namespace Alrauna.Amuse.Editor.Host
             var conditions = new List<string>(table.ConditionProperties);
             conditions.AddRange(resolution.ConditionProperties);
 
-            var blockProperty = PropertyBlockRouteProperty(
-                renderer,
-                slotIndex,
-                table.MemberProperty,
-                conditions,
-                out var rendererWide);
-            if (blockProperty != null)
+            if (unassignedRoutes != null)
             {
-                refusal = AtlasUseRefusal.PropertyBlockOnRouteProperty;
-                detail = AtlasRefusalDetail.PropertyBlock(
-                    blockProperty, rendererWide, slotIndex);
-                return;
+                var blockProperty = PropertyBlockRouteProperty(
+                    renderer,
+                    slotIndex,
+                    table.MemberProperty,
+                    conditions,
+                    unassignedRoutes,
+                    out var rendererWide);
+                if (blockProperty != null)
+                {
+                    refusal = AtlasUseRefusal.PropertyBlockOnRouteProperty;
+                    detail = AtlasRefusalDetail.PropertyBlock(
+                        blockProperty, rendererWide, slotIndex);
+                    return;
+                }
             }
 
             var animatedProperty = AnimatedRouteProperty(
@@ -1298,7 +1305,8 @@ namespace Alrauna.Amuse.Editor.Host
             Material material,
             AtlasRouteTable table,
             bool outlineRow,
-            ISet<string> deadProperties)
+            ISet<string> deadProperties,
+            List<string> unassignedRoutes)
         {
             var resolution = new AtlasRouteResolution();
             var shader = material.shader;
@@ -1350,6 +1358,7 @@ namespace Alrauna.Amuse.Editor.Host
                     continue;
                 }
 
+                var use = route.UseOf(material, outlineRow);
                 if (texture != null)
                 {
                     resolution.ConditionProperties.Add(route.Property);
@@ -1361,8 +1370,15 @@ namespace Alrauna.Amuse.Editor.Host
                     resolution.ConditionProperties.AddRange(
                         route.ConditionProperties);
                 }
+                else if (use != AtlasRouteUse.Inert)
+                {
+                    // A block can supply the only texture. Check its name
+                    // without making its transforms animation conditions
+                    // or creating a page for an empty material slot.
+                    unassignedRoutes?.Add(name);
+                }
 
-                switch (route.UseOf(material, outlineRow))
+                switch (use)
                 {
                     case AtlasRouteUse.Inert:
                         // A fallback shader reads the texture under
@@ -1438,12 +1454,13 @@ namespace Alrauna.Amuse.Editor.Host
             int slotIndex,
             string memberProperty,
             IReadOnlyCollection<string> conditionProperties,
+            IReadOnlyCollection<string> unassignedRoutes,
             out bool rendererWide)
         {
             var block = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(block);
             var property = BlockRouteProperty(
-                block, memberProperty, conditionProperties);
+                block, memberProperty, conditionProperties, unassignedRoutes);
             if (property != null)
             {
                 rendererWide = true;
@@ -1453,13 +1470,14 @@ namespace Alrauna.Amuse.Editor.Host
             rendererWide = false;
             renderer.GetPropertyBlock(block, slotIndex);
             return BlockRouteProperty(
-                block, memberProperty, conditionProperties);
+                block, memberProperty, conditionProperties, unassignedRoutes);
         }
 
         private static string BlockRouteProperty(
             MaterialPropertyBlock block,
             string memberProperty,
-            IReadOnlyCollection<string> conditionProperties)
+            IReadOnlyCollection<string> conditionProperties,
+            IReadOnlyCollection<string> unassignedRoutes)
         {
             if (BlockNamesRoute(block, memberProperty))
             {
@@ -1471,6 +1489,14 @@ namespace Alrauna.Amuse.Editor.Host
                 if (BlockNamesRoute(block, condition))
                 {
                     return condition;
+                }
+            }
+
+            foreach (var property in unassignedRoutes)
+            {
+                if (block.HasTexture(property))
+                {
+                    return property;
                 }
             }
 
