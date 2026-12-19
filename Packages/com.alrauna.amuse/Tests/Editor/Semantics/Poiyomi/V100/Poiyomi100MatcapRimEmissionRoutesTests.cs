@@ -212,10 +212,13 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             [ValueSource(nameof(EmissionSlots))] EmissionSlot slot,
             [Values(1f, 0.25f, float.NaN)] float centerOut)
         {
-            // H15: the shader takes center out when the switch fails
-            // '< 0.5', so a NaN reads the view coordinate. A rule that
-            // mirrors the branch as '>= 0.5' admits it. The exact rule
-            // refuses a fraction too.
+            // H15: the shader takes the plain read only while the switch
+            // passes '< 0.5', so a NaN reads the view coordinate, and a
+            // rule that mirrors the branch as '>= 0.5' would admit it, a
+            // real false positive. At 0.25 the shader takes the plain
+            // read, so that case pins the exact-compare contract: a
+            // deliberately conservative refusal, not a plausible wrong
+            // implementation.
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewEmissionMaterial(fixture, slot, false);
             material.SetFloat("_EmissionCenterOutEnabled" + slot.Suffix, centerOut);
@@ -231,8 +234,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             [ValueSource(nameof(EmissionSlots))] EmissionSlot slot,
             [Values(1f, 0.25f, float.NaN)] float scrolling)
         {
-            // H15: the switches compare exactly against 0, so a fraction
-            // or a NaN counts as on and the curve refuses on UV0.
+            // H15: the shader reads the curve only while the switch
+            // passes '>= 0.5', so at 0.25 and at NaN it never reads it.
+            // These two cases pin the exact-compare contract (any value
+            // other than exactly 0 counts as on): deliberately
+            // conservative refusals, not plausible wrong implementations.
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewEmissionMaterial(fixture, slot, false);
             material.SetTexture(
@@ -425,8 +431,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "'" + slot.UvToBlend + "'");
         }
 
-        // H15: a blend vector with a NaN or a fraction on x or y blends
-        // toward UV0. A rule that tests 'Abs(x) > 0' admits a NaN.
+        // H15: a NaN on x or y makes the matcap coordinate NaN with or
+        // without a page, so a rule that tests 'Abs(x) > 0' and admits a
+        // NaN would not show a difference. The two NaN cases pin the
+        // exact-compare contract: deliberately conservative refusals.
+        // The fraction (0, 0.25) blends toward UV0 and refuses under any
+        // rule.
         private static IEnumerable<Vector4> NonZeroBlends()
         {
             yield return new Vector4(float.NaN, 0f, 0f, 0f);

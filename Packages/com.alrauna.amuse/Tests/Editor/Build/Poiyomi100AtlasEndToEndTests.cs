@@ -666,10 +666,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// Q1 shade map lighting (P10-AT-164): the first shade map moves
-        /// at selector 0 with the sampler of the main texture. The
-        /// second shade map uses the same pattern, but it left the frame
-        /// of the subject unchanged under the default steps, so a render
-        /// could not tell a moved map from a bound one.
+        /// at selector 0 with the sampler of the main texture. Under the
+        /// default shade color step 0 the second shade map never reaches
+        /// the frame; <see cref="SecondShadeMapSharesOnePageSet"/> renders
+        /// it.
         /// </summary>
         [Test]
         public void ShadeMapLightingSharesOnePageSet(
@@ -680,6 +680,27 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "shade map",
                 material => LightingMode(material, "_LIGHTINGMODE_SHADEMAP"),
                 "_1st_ShadeMap");
+        }
+
+        /// <summary>
+        /// Q1 shade map lighting, second shade (P10-AT-164, H18): with the
+        /// shade color step at 1 the second shade map replaces the first
+        /// in every shaded texel, so it reaches the frame. It moves at
+        /// selector 0 with the sampler of the main texture.
+        /// </summary>
+        [Test]
+        public void SecondShadeMapSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "second shade map",
+                material =>
+                {
+                    LightingMode(material, "_LIGHTINGMODE_SHADEMAP");
+                    material.SetFloat("_ShadeColor_Step", 1f);
+                },
+                "_2nd_ShadeMap");
         }
 
         /// <summary>
@@ -703,9 +724,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Q1 light data (P10-AT-170): the AO map moves at selector 0
         /// under its texture keyword, with wrapped lighting. The detail
-        /// shadow map and the shadow mask use the same pattern; a
-        /// detail shadow map left the frame of the subject unchanged
-        /// under wrapped lighting, so the case keeps the AO map only.
+        /// shadow map and the shadow mask use the same pattern. Under
+        /// wrapped lighting the detail shadow map did not reach the frame;
+        /// <see cref="DetailShadowMapSharesOnePageSet"/> renders it under
+        /// shade map lighting.
         /// </summary>
         [Test]
         public void LightDataMapsShareOnePageSet(
@@ -720,6 +742,33 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     material.EnableKeyword("PROP_LIGHTINGAOMAPS");
                 },
                 "_LightingAOMaps");
+        }
+
+        /// <summary>
+        /// Q1 light data, detail shadow map (P10-AT-170, H18): under shade
+        /// map lighting the light map is multiplied by the detail shadow
+        /// before the shade step (Poiyomi Toon.shader:24180), so the map
+        /// moves the border between the lit and the shaded texels. It
+        /// moves at selector 0 under its texture keyword. The base color
+        /// step sits at 0.1, so the border runs across the subject, and
+        /// the first shade map moves too and colors the shaded side,
+        /// which the default shade color leaves grey.
+        /// </summary>
+        [Test]
+        public void DetailShadowMapSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "detail shadow map",
+                material =>
+                {
+                    LightingMode(material, "_LIGHTINGMODE_SHADEMAP");
+                    material.EnableKeyword("PROP_LIGHTINGDETAILSHADOWMAPS");
+                    material.SetFloat("_BaseColor_Step", 0.1f);
+                },
+                "_1st_ShadeMap",
+                "_LightingDetailShadowMaps");
         }
 
         /// <summary>
