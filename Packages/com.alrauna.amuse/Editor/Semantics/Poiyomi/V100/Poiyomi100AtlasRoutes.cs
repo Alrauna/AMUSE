@@ -25,8 +25,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     /// keyword sets and the hextile mode, and joins the feature groups
     /// that each sit in their own class, as the 9.3 route does:
     /// <see cref="Poiyomi100MatcapRimEmissionRoutes"/>,
-    /// <see cref="Poiyomi100LightingRoutes"/> and
-    /// <see cref="Poiyomi100ColorEffectsRoutes"/>.
+    /// <see cref="Poiyomi100LightingRoutes"/>,
+    /// <see cref="Poiyomi100ColorEffectsRoutes"/>,
+    /// <see cref="Poiyomi100SpecularRoutes"/> and
+    /// <see cref="Poiyomi100VertexAudioRoutes"/>.
     /// </para>
     /// </summary>
     internal static class Poiyomi100AtlasRoutes
@@ -89,6 +91,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             .Concat(Poiyomi100MatcapRimEmissionRoutes.AllowedKeywords)
             .Concat(Poiyomi100LightingRoutes.AllowedKeywords)
             .Concat(Poiyomi100ColorEffectsRoutes.AllowedKeywords)
+            .Concat(Poiyomi100SpecularRoutes.AllowedKeywords)
+            .Concat(Poiyomi100VertexAudioRoutes.AllowedKeywords)
             .ToArray();
 
         /// <summary>
@@ -137,6 +141,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             MainConditionProperties
                 .Concat(Poiyomi100MatcapRimEmissionRoutes.ConditionProperties)
                 .Concat(Poiyomi100LightingRoutes.ConditionProperties)
+                .Concat(Poiyomi100VertexAudioRoutes.ConditionProperties)
                 .ToArray();
 
         /// <summary>
@@ -236,6 +241,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             routes.AddRange(Poiyomi100MatcapRimEmissionRoutes.Routes());
             routes.AddRange(Poiyomi100LightingRoutes.Routes());
             routes.AddRange(Poiyomi100ColorEffectsRoutes.Routes());
+            routes.AddRange(Poiyomi100SpecularRoutes.Routes());
+            routes.AddRange(Poiyomi100VertexAudioRoutes.Routes());
             return routes.ToArray();
         }
 
@@ -255,7 +262,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         {
             return UnheldMainValue(material) ??
                    Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material) ??
-                   Poiyomi100LightingRoutes.UnheldRequiredValue(material);
+                   Poiyomi100LightingRoutes.UnheldRequiredValue(material) ??
+                   Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material);
         }
 
         private static string UnheldMainValue(Material material)

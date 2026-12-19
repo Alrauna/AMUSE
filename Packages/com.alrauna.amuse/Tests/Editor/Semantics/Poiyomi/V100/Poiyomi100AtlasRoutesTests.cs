@@ -22,8 +22,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// route, the table and the source tests over every group; each
     /// feature group has its own fixture, as in 9.3:
     /// <see cref="Poiyomi100MatcapRimEmissionRoutesTests"/>,
-    /// <see cref="Poiyomi100LightingRoutesTests"/> and
-    /// <see cref="Poiyomi100ColorEffectsRoutesTests"/>.
+    /// <see cref="Poiyomi100LightingRoutesTests"/>,
+    /// <see cref="Poiyomi100ColorEffectsRoutesTests"/>,
+    /// <see cref="Poiyomi100SpecularRoutesTests"/> and
+    /// <see cref="Poiyomi100VertexAudioRoutesTests"/>.
     /// </summary>
     public sealed class Poiyomi100AtlasRoutesTests
     {
@@ -386,7 +388,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             MainReviewedLines
                 .Concat(Poiyomi100MatcapRimEmissionRoutesTests.ReviewedLines)
                 .Concat(Poiyomi100LightingRoutesTests.ReviewedLines)
-                .Concat(Poiyomi100ColorEffectsRoutesTests.ReviewedLines);
+                .Concat(Poiyomi100ColorEffectsRoutesTests.ReviewedLines)
+                .Concat(Poiyomi100SpecularRoutesTests.ReviewedLines)
+                .Concat(Poiyomi100VertexAudioRoutesTests.ReviewedLines);
 
         /// <summary>
         /// The admitted variants read a mesh coordinate or name a
@@ -682,15 +686,15 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         // --- Falsifier 1: the 9.3 companion list applied to 10.0 ---------
         // A companion that 10.0 reads at another coordinate, or under
-        // another gate, must refuse. The 9.3 route moves
+        // another gate, must not move. The 9.3 route moves
         // _SmoothnessTex as raw UV0 under the lilToon stylized mode,
         // while 10.0 reads it at its own selector, here UV1
-        // (P10-AT-025). The 9.3 route gates _UzumoreMask on a keyword
-        // that 10.0 no longer declares, so it calls the mask inert,
-        // while 10.0 samples it at UV0 whenever the effect toggle is on
-        // (P10-AT-024).
+        // (P10-AT-025, P10-AT-219), so it stays bound. The 9.3 route
+        // gates _UzumoreMask on a keyword that 10.0 no longer declares,
+        // so it calls the mask inert, while 10.0 samples it at UV0
+        // whenever the effect toggle is on (P10-AT-024).
         [Test]
-        public void ASmoothnessTextureThatTenZeroReadsOnUvOneRefuses()
+        public void ASmoothnessTextureThatTenZeroReadsOnUvOneStaysBound()
         {
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewMainMaterial(fixture, false);
@@ -710,10 +714,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             var outcome = fixture.CaptureSingle(material);
 
-            PoiyomiReviewedFixture.AssertRefused(
-                outcome,
-                AtlasUseRefusal.KeywordNotAllowed,
-                "POI_STYLIZED_StylizedSpecular");
+            PoiyomiReviewedFixture.AssertAdmitted(outcome);
+            Assert.That(
+                outcome.Use.Companions, Is.Empty,
+                "10.0 reads the texture at UV1, so it stays bound");
         }
 
         [Test]

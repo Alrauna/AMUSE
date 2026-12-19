@@ -879,5 +879,183 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 },
                 "_PPMask");
         }
+
+        private static void Toggle(Material material, string property, string keyword)
+        {
+            material.SetFloat(property, 1f);
+            material.EnableKeyword(keyword);
+        }
+
+        /// <summary>
+        /// Q2 Mochie PBR (P10-AT-210): the metallic maps move at selector
+        /// 0 with split sampling off, under full metallic.
+        /// </summary>
+        [Test]
+        public void MochiePbrSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "mochie pbr",
+                material =>
+                {
+                    Poiyomi100SpecularRoutesTests.MochiePbr(material);
+                    material.SetFloat("_MochieMetallicMultiplier", 1f);
+                },
+                "_MochieMetallicMaps");
+        }
+
+        /// <summary>
+        /// Q2 clear coat (P10-AT-215): the clear coat maps move at
+        /// selector 0.
+        /// </summary>
+        [Test]
+        public void ClearCoatSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "clear coat",
+                material => Toggle(material, "_ClearCoatBRDF", "POI_CLEARCOAT"),
+                "_ClearCoatMaps");
+        }
+
+        /// <summary>
+        /// Q2 anisotropics (P10-AT-217): the color map moves at selector
+        /// 0.
+        /// </summary>
+        [Test]
+        public void AnisotropicsSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "anisotropics",
+                material => Toggle(material, "_EnableAniso", "POI_ANISOTROPICS"),
+                "_AnisoColorMap");
+        }
+
+        /// <summary>
+        /// Q2 stylized specular, Unity-chan mode (P10-AT-218): the
+        /// specular texture and mask move at selector 0.
+        /// </summary>
+        [Test]
+        public void StylizedUnityChanSpecularSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "stylized unity-chan",
+                material => Toggle(
+                    material, "_StylizedSpecular", "POI_STYLIZED_StylizedSpecular"),
+                "_HighColor_Tex",
+                "_Set_HighColorMask");
+        }
+
+        /// <summary>
+        /// Q2 stylized specular, lilToon mode (P10-AT-219): the
+        /// smoothness and reflection color textures move at selector 0
+        /// with the inline linear repeat sampler.
+        /// </summary>
+        [Test]
+        public void StylizedLilToonSpecularSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "stylized liltoon",
+                Poiyomi100SpecularRoutesTests.StylizedLilToon,
+                "_SmoothnessTex",
+                "_ReflectionColorTex");
+        }
+
+        /// <summary>
+        /// Q2 cubemap (P10-AT-223): the mask moves at selector 0 and
+        /// limits the default cube.
+        /// </summary>
+        [Test]
+        public void CubeMapMaskSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "cubemap",
+                material => Toggle(material, "_CubeMapEnabled", "_CUBEMAP"),
+                "_CubeMapMask");
+        }
+
+        /// <summary>
+        /// Q2 backlight (P10-AT-225): the color texture moves at
+        /// selector 0. The harness lights the subject from the front, so
+        /// the case turns the directivity, the border, the view strength
+        /// and the shadow off, which leaves the backlight on the lit side.
+        /// </summary>
+        [Test]
+        public void BacklightSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "backlight",
+                material =>
+                {
+                    Toggle(material, "_BacklightEnabled", "POI_BACKLIGHT");
+                    material.SetFloat("_BacklightDirectivity", 0f);
+                    material.SetFloat("_BacklightBorder", 0f);
+                    material.SetFloat("_BacklightViewStrength", 0f);
+                    material.SetFloat("_BacklightReceiveShadow", 0f);
+                },
+                "_BacklightColorTex");
+        }
+
+        /// <summary>
+        /// Q7 vertex basics (P10-AT-240, P10-AT-242): the basics mask and
+        /// the height mask move at selector 0. The vertex stage samples
+        /// both at the rewritten UV0, so the moved vertices land where the
+        /// source put them. The offsets stay small: a large offset folds
+        /// the rim, where the fragment stage then reads mip levels past
+        /// the two protected ones, which may blend across the page border
+        /// by design (with three protected levels a large offset also
+        /// rendered within 1).
+        /// </summary>
+        [Test]
+        public void VertexBasicsSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "vertex basics",
+                material =>
+                {
+                    Poiyomi100VertexAudioRoutesTests.VertexBasics(material);
+                    material.SetVector(
+                        "_VertexManipulationLocalTranslation",
+                        new Vector4(0.02f, 0.01f, 0f, 1f));
+                    material.SetFloat("_VertexManipulationHeight", 0.02f);
+                },
+                "_VertexBasicsMask",
+                "_VertexManipulationHeightMask");
+        }
+
+        /// <summary>
+        /// Q7 look-at (P10-AT-244): the look-at mask moves at selector 0.
+        /// The forward direction sits close to the camera, so the turn
+        /// stays small, for the reason given at the vertex basics case.
+        /// </summary>
+        [Test]
+        public void LookAtSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "look at",
+                material =>
+                {
+                    Toggle(material, "_VertexLookAtEnabled", "POI_VERTEX_LOOKAT");
+                    material.SetVector(
+                        "_LookAtRedForwardDirection", new Vector4(0.1f, 0.05f, -1f, 0f));
+                },
+                "_LookAtMask");
+        }
     }
 }
