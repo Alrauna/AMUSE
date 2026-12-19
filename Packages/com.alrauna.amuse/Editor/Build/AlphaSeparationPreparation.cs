@@ -6,7 +6,6 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -256,147 +255,13 @@ namespace Alrauna.Amuse.Editor.Build
                 return null;
             }
 
-            // Conversion relevance is re-resolved only for renderers that
-            // produced opaque candidates AND carry a conversion-capable
-            // family, and only against the union of those families' own
-            // conversion requests: the alpha resolution that ran above is
-            // bit-for-bit untouched, and the same captured bindings are
-            // judged a second time under a different relevance. A renderer
-            // with no conversion-capable family has no conversion that
-            // could read animated state, so the whole relevance pass is
-            // skipped rather than run against a foreign family's request.
-            var requests = new List<MaterialEvidenceRequest>();
-            foreach (var admitted in evidence.AdmittedMaterials)
-            {
-                // A measured 10.0 Poiyomi record that no alpha review
-                // admitted never converts, so the 9.3 Poiyomi conversion
-                // request must not join the relevance through it and
-                // refuse its siblings. V100 shares the family but has a
-                // different write set, so bucket by request, not family.
-                if (UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
-                        admitted) &&
-                    !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
-                        admitted))
-                {
-                    continue;
-                }
-
-                var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(admitted);
-                if (request != null && !requests.Contains(request))
-                {
-                    requests.Add(request);
-                }
-            }
-
-            // Per-request buckets of the renderer-wide conversion bindings:
-            // each recognized binding is re-resolved against every capable
-            // family's own request, because relevance is a per-family fact
-            // and the union only decides recognition and the renderer-wide
-            // refusals below.
-            var conversionBuckets = new Dictionary<
-                MaterialEvidenceRequest,
-                List<(CapturedFloatBinding Binding,
-                      AnimatedPropertyRef Reference)>>();
-            var conversionPropertyNamesByRequest = new Dictionary<
-                MaterialEvidenceRequest,
-                HashSet<string>>();
-            if (requests.Count > 0)
-            {
-                var unionRequest = MaterialEvidenceRequest.Combine(requests.ToArray());
-                var conversionBindings = new List<(
-                    CapturedFloatBinding Binding,
-                    AnimatedPropertyRef Reference)>();
-                var anyConversionBindingFromAdditiveLayer = false;
-                foreach (var clipEvidence in evidence.Clips)
-                {
-                    foreach (var binding in clipEvidence.FloatBindings)
-                    {
-                        var resolution =
-                            UnityAnimationEvidenceCapture
-                                .ResolveProofRelevant(
-                                    binding,
-                                    rendererPath,
-                                    unionRequest,
-                                    out var reference,
-                                    rendererTypeName);
-                        if (resolution ==
-                            ProofRelevantBindingResolution
-                                .UnrecognizedMaterialBinding)
-                        {
-                            return RefuseEveryCandidateSlot(
-                                target,
-                                state,
-                                plan,
-                                AlphaSeparationSlotRefusal
-                                    .ConversionBindingUnrecognized,
-                                separatorOffBySlot);
-                        }
-
-                        if (resolution ==
-                            ProofRelevantBindingResolution.RendererWide)
-                        {
-                            anyConversionBindingFromAdditiveLayer |=
-                                clipEvidence.IsFromAdditiveLayer;
-                            conversionBindings.Add((binding, reference));
-                        }
-                    }
-                }
-
-                // Conversion-relevant animated material state is
-                // renderer-wide by binding scope — a material.<Property>
-                // curve addresses no slot — so these two conditions
-                // invalidate every candidate slot of this renderer and
-                // nothing else: never the renderer's alpha analysis, never
-                // another renderer.
-                if (anyConversionBindingFromAdditiveLayer)
-                {
-                    return RefuseEveryCandidateSlot(
-                        target,
-                        state,
-                        plan,
-                        AlphaSeparationSlotRefusal
-                            .ConversionStateUnderAdditiveLayer,
-                        separatorOffBySlot);
-                }
-
-                if (conversionBindings.Count > 0 &&
-                    evidence.HasUnnormalizedDirectBlendTree)
-                {
-                    return RefuseEveryCandidateSlot(
-                        target,
-                        state,
-                        plan,
-                        AlphaSeparationSlotRefusal
-                            .ConversionStateUnderUnnormalizedDirectBlendTree,
-                        separatorOffBySlot);
-                }
-
-                foreach (var request in requests)
-                {
-                    var bucket = new List<(
-                        CapturedFloatBinding Binding,
-                        AnimatedPropertyRef Reference)>();
-                    var names = new HashSet<string>();
-                    foreach (var (binding, _) in conversionBindings)
-                    {
-                        if (UnityAnimationEvidenceCapture
-                                .ResolveProofRelevant(
-                                    binding,
-                                    rendererPath,
-                                    request,
-                                    out var familyReference,
-                                    rendererTypeName) ==
-                            ProofRelevantBindingResolution.RendererWide)
-                        {
-                            bucket.Add((binding, familyReference));
-                            names.Add(familyReference.PropertyName);
-                        }
-                    }
-
-                    conversionBuckets.Add(request, bucket);
-                    conversionPropertyNamesByRequest.Add(request, names);
-                }
-            }
+            var colors = evidence.AdmittedMaterials.Any(UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord)
+                ? Poiyomi100ColorEvidence.Capture(target.Renderer, evidence.CurrentMaterialIndices.Count, admittedLiveMaterials)
+                : null;
+            var conversion = new ConversionContext(evidence, admittedLiveMaterials, rendererPath,
+                rendererTypeName, allowDepthTestChange, colors);
+            if (conversion.Refusal != AlphaSeparationSlotRefusal.None)
+                return RefuseEveryCandidateSlot(target, state, plan, conversion.Refusal, separatorOffBySlot);
 
             var slots = RuntimeStateResolution.MaterialSlotsFor(
                 evidence, rendererPath,
@@ -539,137 +404,12 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                // The current shader need not declare a swap target's inputs.
-                // A null snapshot means no V100 conversion. An empty snapshot
-                // is evidence too: a later override must invalidate this slot.
-                IReadOnlyList<BlockStateEntry> slotBlocks = null;
-                var split = submesh.Disposition == SubmeshSeparationDisposition.Split;
-                var admittedIndices = slots[slotIndex].AdmittedMaterialIndices;
-                foreach (var index in admittedIndices)
-                {
-                    var material = evidence.AdmittedMaterials[index];
-                    if (material.Family != CapturedAlphaMaterialFamily.Poiyomi ||
-                        !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(material)) continue;
-                    slotBlocks = AlphaSeparationMaterialConverter.CaptureColorInputs(
-                        target.Renderer, slotIndex, split);
-                    break;
-                }
-                if (split && slotBlocks != null && slotBlocks.Count != 0 &&
-                    SplitChangesColorInputs(slotBlocks, slotIndex, admittedIndices, evidence, admittedLiveMaterials))
-                {
-                    AmuseReports.RecordRefusal(state, target.Renderer, slotIndex,
-                        AlphaSeparationSlotRefusal.ConversionStateNotAdmitted);
-                    continue;
-                }
-
-                var mapping = new Dictionary<Material, Material>();
-                var pendingClones = new List<Material>();
-                var slotRefusal = AlphaSeparationSlotRefusal.None;
-                var unconvertedCount = 0;
-
-                // One record per refused material, in admission order. The
-                // inner per-gate refusal token rides along when the family
-                // boundary carries one. The report prints it after the
-                // cause, so the seven conversion arms stop collapsing into
-                // one bare enum.
-                var collectedRefusals =
-                    new List<(AlphaSeparationSlotRefusal cause,
-                        Material material, string detail)>();
-                var slotDivergence = false;
-                var slotPremultiply = false;
-                var isMultiMaterialSlot = slots[slotIndex].AdmittedMaterialIndices.Count > 1;
-                foreach (var admittedIndex in
-                             slots[slotIndex].AdmittedMaterialIndices)
-                {
-                    var captured = evidence.AdmittedMaterials[admittedIndex];
-                    var live = admittedLiveMaterials[admittedIndex];
-                    if (mapping.ContainsKey(live))
-                    {
-                        continue;
-                    }
-
-                    // The avatar-wide map supplies only a reusable artifact,
-                    // never a conversion decision: the conversion decision is
-                    // per renderer/slot because conversion-relevant animation
-                    // and admitted derived evidence are renderer-specific,
-                    // while the generated opaque artifact is deduplicated
-                    // avatar-wide by source material. Every renderer/slot
-                    // therefore always performs its own family, admission,
-                    // overwrite, attestation and eligibility validation; an
-                    // already-prepared result is handed to the conversion
-                    // boundary so no duplicate clone is created, and a
-                    // refused renderer/slot never reuses the artifact.
-                    Material preparedOpaque = null;
-                    if (state.Separation != null &&
-                        state.Separation.TryGetOpaque(
-                            live, out var registered))
-                    {
-                        preparedOpaque = registered;
-                    }
-
-                    // Only conversion-capable families read their bucket:
-                    // the opaque lilToon arm maps to itself before
-                    // admission and the unsupported arm refuses before it,
-                    // so a null bucket never reaches an admission.
-                    var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(captured);
-                    var familyBindings = request == null ? null : conversionBuckets[request];
-                    var familyPropertyNames = request == null ? null : conversionPropertyNamesByRequest[request];
-                    var conversionRefusal =
-                        AlphaSeparationMaterialConverter.ConvertAdmittedMaterial(
-                        captured,
-                        live,
-                        familyBindings,
-                        familyPropertyNames,
-                        preparedOpaque,
-                        poiyomiConversion,
-                        lilToonConversion,
-                        allowDepthTestChange,
-                        grantedShaderNames,
-                        out var opaque,
-                        out var materialDivergence,
-                        out var materialPremultiply,
-                        out var conversionRefusedDetail,
-                        evidence, slotBlocks, rendererPath, rendererTypeName);
-                    slotDivergence |= materialDivergence;
-                    slotPremultiply |= materialPremultiply;
-                    if (conversionRefusal != AlphaSeparationSlotRefusal.None)
-                    {
-                        collectedRefusals.Add(
-                            (conversionRefusal, live,
-                                conversionRefusedDetail));
-                        if (isMultiMaterialSlot)
-                        {
-                            // In a multi-material swap, an unconverted material falls back
-                            // to identity on the appended submesh, preserving its appearance.
-                            opaque = live;
-                            unconvertedCount++;
-                        }
-                        else
-                        {
-                            slotRefusal = conversionRefusal;
-                            break;
-                        }
-                    }
-                    // The same successfully mapped admitted source feeds
-                    // the output map, so the output map never names a
-                    // source it lacks.
-                    mapping.Add(live, opaque);
-                    if (!ReferenceEquals(opaque, live) &&
-                        !ReferenceEquals(opaque, preparedOpaque))
-                    {
-                        pendingClones.Add(opaque);
-                    }
-                }
-                if (isMultiMaterialSlot &&
-                    unconvertedCount >= slots[slotIndex].AdmittedMaterialIndices.Count &&
-                    slotRefusal == AlphaSeparationSlotRefusal.None)
-                {
-                    // Every admitted material in this swap failed conversion: refuse the slot
-                    // with the last conversion failure rather than creating an un-optimized clone.
-                    slotRefusal =
-                        collectedRefusals[collectedRefusals.Count - 1].cause;
-                }
-
+                var slotRefusal = conversion.MapSlot(slots[slotIndex],
+                    submesh.Disposition == SubmeshSeparationDisposition.Split, out var result,
+                    state, poiyomiConversion, lilToonConversion, grantedShaderNames);
+                var collectedRefusals = result.Refusals;
+                var slotDivergence = result.Divergence;
+                var slotPremultiply = result.Premultiply;
                 if (slotRefusal != AlphaSeparationSlotRefusal.None)
                 {
                     var lastRefusal =
@@ -692,7 +432,7 @@ namespace Alrauna.Amuse.Editor.Build
                     // unreachable and unknown to the apply pass's sweep. They
                     // are AMUSE-owned transients created by this same call
                     // and are destroyed here.
-                    foreach (var pending in pendingClones)
+                    foreach (var pending in result.PendingClones)
                     {
                         UnityEngine.Object.DestroyImmediate(pending);
                     }
@@ -702,7 +442,7 @@ namespace Alrauna.Amuse.Editor.Build
                 // A slot that kept converting emits one entry per refused material,
                 // so the console names every conversion that did not happen. The slot
                 // is not refused, so this writes no census record.
-                else if (isMultiMaterialSlot && collectedRefusals.Count > 0)
+                else if (collectedRefusals.Count > 0)
                 {
                     foreach (var refusal in collectedRefusals)
                     {
@@ -717,14 +457,17 @@ namespace Alrauna.Amuse.Editor.Build
                 // prepared. Registration is avatar-wide and deduplicating;
                 // doing it only after the full admitted set mapped keeps a
                 // refused slot from leaving prepared state behind.
-                foreach (var pair in mapping)
+                foreach (var pair in result.Mapping)
                 {
+                    // A refused swap value maps to itself only in this slot.
+                    // It is not an opaque artifact another slot can reuse.
+                    if (collectedRefusals.Exists(item => ReferenceEquals(item.material, pair.Key))) continue;
                     RegisterPreparedOpaque(state, pair.Key, pair.Value);
                 }
 
                 candidateSlots.Add(new PreparedSlotSeparation(
-                    submesh, mapping, slotDivergence,
-                    slotPremultiply, slotBlocks));
+                    submesh, result.Mapping, slotDivergence,
+                    slotPremultiply, result.Colors));
 
                 // One Information entry per prepared slot whose
                 // conversion admitted a depth-test divergence, so the
@@ -826,44 +569,265 @@ namespace Alrauna.Amuse.Editor.Build
             return prepared;
         }
 
-        // A split appends a new material index. It keeps the renderer-wide
-        // block but not the old index's block. Check every admitted Main
-        // before preparing any swap mapping, including identity fallback.
-        // 2026-12-19 Poiyomi 10.0 final proof review, P10-AS-035/-039.
-        private static bool SplitChangesColorInputs(
-            IReadOnlyList<BlockStateEntry> blocks, int slot, IReadOnlyList<int> admitted,
-            CapturedAnimationEvidence evidence, IReadOnlyList<Material> materials)
+        internal sealed class ConversionContext
         {
-            foreach (var index in admitted)
+            private readonly CapturedAnimationEvidence evidence;
+            private readonly IReadOnlyList<Material> admittedLiveMaterials;
+            private readonly string rendererPath;
+            private readonly string rendererTypeName;
+            private readonly bool allowDepthTestChange;
+            private readonly Poiyomi100ColorEvidence colors;
+            private readonly Dictionary<MaterialEvidenceRequest,
+                List<(CapturedFloatBinding Binding, AnimatedPropertyRef Reference)>> conversionBuckets = new();
+            private readonly Dictionary<MaterialEvidenceRequest, HashSet<string>> conversionPropertyNamesByRequest = new();
+
+            internal ConversionContext(CapturedAnimationEvidence evidence, IReadOnlyList<Material> materials,
+                string path, string typeName, bool allowDepthTestChange, Poiyomi100ColorEvidence colors)
             {
-                var captured = evidence.AdmittedMaterials[index];
-                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi ||
-                    !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured)) continue;
-                var material = materials[index];
-                float Value(int source, string property)
-                {
-                    foreach (var entry in blocks)
-                    {
-                        if (entry.SlotIndex == source && entry.Name == property) return entry.FloatValue;
-                    }
-                    return material.GetFloat(property);
-                }
-                const int appended = -1;
-                const string premultiply = "_AlphaPremultiply";
-                const string operation = Poiyomi100OpaqueConversion.AddOperation;
-                const string boost = Poiyomi100OpaqueConversion.AlphaBoost;
-                var beforePremultiply = Value(slot, premultiply);
-                var afterPremultiply = Value(appended, premultiply);
-                if (!EvidenceGates.IsFinite(beforePremultiply) || !EvidenceGates.IsFinite(afterPremultiply) ||
-                    (beforePremultiply >= 0.5f) != (afterPremultiply >= 0.5f) ||
-                    Value(slot, operation) != Value(appended, operation)) return true;
-                if (Value(slot, operation) != 4f) continue;
-                var before = Value(slot, boost);
-                var after = Value(appended, boost);
-                if (before != after && !(before >= 1f && after >= 1f &&
-                    EvidenceGates.IsFinite(before) && EvidenceGates.IsFinite(after))) return true;
+                this.evidence = evidence;
+                admittedLiveMaterials = materials;
+                rendererPath = path;
+                rendererTypeName = typeName;
+                this.allowDepthTestChange = allowDepthTestChange;
+                this.colors = colors;
+                Refusal = GatherBindings();
             }
-            return false;
+
+            internal AlphaSeparationSlotRefusal Refusal { get; }
+
+            private AlphaSeparationSlotRefusal GatherBindings()
+            {
+                // Conversion relevance is re-resolved only for renderers that
+                // produced opaque candidates AND carry a conversion-capable
+                // family, and only against the union of those families' own
+                // conversion requests: the alpha resolution that ran above is
+                // bit-for-bit untouched, and the same captured bindings are
+                // judged a second time under a different relevance. A renderer
+                // with no conversion-capable family has no conversion that
+                // could read animated state, so the whole relevance pass is
+                // skipped rather than run against a foreign family's request.
+                var requests = new List<MaterialEvidenceRequest>();
+                foreach (var admitted in evidence.AdmittedMaterials)
+                {
+                    // A measured 10.0 Poiyomi record that no alpha review
+                    // admitted never converts, so the 9.3 Poiyomi conversion
+                    // request must not join the relevance through it and
+                    // refuse its siblings. V100 shares the family but has a
+                    // different write set, so bucket by request, not family.
+                    if (UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
+                            admitted) &&
+                        !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
+                            admitted))
+                    {
+                        continue;
+                    }
+
+                    var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(admitted);
+                    if (request != null && !requests.Contains(request))
+                    {
+                        requests.Add(request);
+                    }
+                }
+
+                // Per-request buckets of the renderer-wide conversion bindings:
+                // each recognized binding is re-resolved against every capable
+                // family's own request, because relevance is a per-family fact
+                // and the union only decides recognition and the renderer-wide
+                // refusals below.
+                if (requests.Count > 0)
+                {
+                    var unionRequest = MaterialEvidenceRequest.Combine(requests.ToArray());
+                    var conversionBindings = new List<(
+                        CapturedFloatBinding Binding,
+                        AnimatedPropertyRef Reference)>();
+                    var anyConversionBindingFromAdditiveLayer = false;
+                    foreach (var clipEvidence in evidence.Clips)
+                    {
+                        foreach (var binding in clipEvidence.FloatBindings)
+                        {
+                            var resolution =
+                                UnityAnimationEvidenceCapture
+                                    .ResolveProofRelevant(
+                                        binding,
+                                        rendererPath,
+                                        unionRequest,
+                                        out var reference,
+                                        rendererTypeName);
+                            if (resolution ==
+                                ProofRelevantBindingResolution
+                                    .UnrecognizedMaterialBinding)
+                            {
+                                return AlphaSeparationSlotRefusal.ConversionBindingUnrecognized;
+                            }
+
+                            if (resolution ==
+                                ProofRelevantBindingResolution.RendererWide)
+                            {
+                                anyConversionBindingFromAdditiveLayer |=
+                                    clipEvidence.IsFromAdditiveLayer;
+                                conversionBindings.Add((binding, reference));
+                            }
+                        }
+                    }
+
+                    // Conversion-relevant animated material state is
+                    // renderer-wide by binding scope — a material.<Property>
+                    // curve addresses no slot — so these two conditions
+                    // invalidate every candidate slot of this renderer and
+                    // nothing else: never the renderer's alpha analysis, never
+                    // another renderer.
+                    if (anyConversionBindingFromAdditiveLayer)
+                    {
+                        return AlphaSeparationSlotRefusal.ConversionStateUnderAdditiveLayer;
+                    }
+
+                    if (conversionBindings.Count > 0 &&
+                        evidence.HasUnnormalizedDirectBlendTree)
+                    {
+                        return AlphaSeparationSlotRefusal.ConversionStateUnderUnnormalizedDirectBlendTree;
+                    }
+
+                    foreach (var request in requests)
+                    {
+                        var bucket = new List<(
+                            CapturedFloatBinding Binding,
+                            AnimatedPropertyRef Reference)>();
+                        var names = new HashSet<string>();
+                        foreach (var (binding, _) in conversionBindings)
+                        {
+                            if (UnityAnimationEvidenceCapture
+                                    .ResolveProofRelevant(
+                                        binding,
+                                        rendererPath,
+                                        request,
+                                        out var familyReference,
+                                        rendererTypeName) ==
+                                ProofRelevantBindingResolution.RendererWide)
+                            {
+                                bucket.Add((binding, familyReference));
+                                names.Add(familyReference.PropertyName);
+                            }
+                        }
+
+                        conversionBuckets.Add(request, bucket);
+                        conversionPropertyNamesByRequest.Add(request, names);
+                    }
+                }
+                return AlphaSeparationSlotRefusal.None;
+            }
+
+            // Preview runs the same family gates and identity fallback but
+            // never creates a clone or registers a mapping. A null successful
+            // preview result means the family would have created a clone.
+            internal AlphaSeparationSlotRefusal MapSlot(CapturedMaterialSlotEvidence slot, bool split,
+                out SlotMapping result, AmusePlatformFinishState state = null,
+                VerifiedPoiyomiConversion poiyomiConversion = null,
+                VerifiedLilToonConversion lilToonConversion = null,
+                IReadOnlyCollection<string> grantedShaderNames = null)
+            {
+                var preview = state == null;
+                result = new SlotMapping(preview);
+                if (Refusal != AlphaSeparationSlotRefusal.None) return Refusal;
+                var isMultiMaterialSlot = slot.AdmittedMaterialIndices.Count > 1;
+                foreach (var admittedIndex in slot.AdmittedMaterialIndices)
+                {
+                    var captured = evidence.AdmittedMaterials[admittedIndex];
+                    var live = admittedLiveMaterials[admittedIndex];
+                    if (!preview && result.Mapping.ContainsKey(live)) continue;
+
+                    Poiyomi100ColorEvidence.Use? color = null;
+                    if (UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured))
+                    {
+                        result.Colors = colors;
+                        color = colors.Resolve(live, slot.SlotIndex, split);
+                    }
+
+                    // The avatar-wide map supplies only a reusable artifact,
+                    // never a conversion decision: the conversion decision is
+                    // per renderer/slot because conversion-relevant animation
+                    // and admitted derived evidence are renderer-specific,
+                    // while the generated opaque artifact is deduplicated
+                    // avatar-wide by source material. Every renderer/slot
+                    // therefore always performs its own family, admission,
+                    // overwrite, attestation and eligibility validation; an
+                    // already-prepared result is handed to the conversion
+                    // boundary so no duplicate clone is created, and a
+                    // refused renderer/slot never reuses the artifact.
+                    Material preparedOpaque = null;
+                    if (state?.Separation != null &&
+                        state.Separation.TryGetOpaque(
+                            live, out var registered))
+                    {
+                        preparedOpaque = registered;
+                    }
+
+                    // Only conversion-capable families read their bucket:
+                    // the opaque lilToon arm maps to itself before
+                    // admission and the unsupported arm refuses before it,
+                    // so a null bucket never reaches an admission.
+                    var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(captured);
+                    var familyBindings = request == null ? null : conversionBuckets[request];
+                    var familyPropertyNames = request == null ? null : conversionPropertyNamesByRequest[request];
+                    var conversionRefusal =
+                        AlphaSeparationMaterialConverter.ConvertAdmittedMaterial(
+                        captured,
+                        live,
+                        familyBindings,
+                        familyPropertyNames,
+                        preparedOpaque,
+                        poiyomiConversion,
+                        lilToonConversion,
+                        allowDepthTestChange,
+                        grantedShaderNames,
+                        out var opaque,
+                        out var materialDivergence,
+                        out var materialPremultiply,
+                        out var conversionRefusedDetail,
+                        evidence, color, rendererPath, rendererTypeName, preview);
+                    result.Divergence |= materialDivergence;
+                    result.Premultiply |= materialPremultiply;
+                    if (conversionRefusal != AlphaSeparationSlotRefusal.None)
+                    {
+                        result.Refusals.Add((conversionRefusal, live, conversionRefusedDetail));
+                        if (!isMultiMaterialSlot) return conversionRefusal;
+                        opaque = live;
+                    }
+
+                    // Identity is only a fallback if the new index would still
+                    // show the source's colors, including both Two Pass draws.
+                    if (ReferenceEquals(opaque, live) && color.HasValue &&
+                        color.Value.Check(false, evidence, rendererPath, rendererTypeName) != AlphaSeparationSlotRefusal.None)
+                    {
+                        const AlphaSeparationSlotRefusal refused = AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
+                        result.Refusals.Add((refused, live, null));
+                        return refused;
+                    }
+                    result.HasConversion |= !ReferenceEquals(opaque, live);
+                    if (preview) continue;
+                    result.Mapping.Add(live, opaque);
+                    if (!ReferenceEquals(opaque, live) && !ReferenceEquals(opaque, preparedOpaque))
+                        result.PendingClones.Add(opaque);
+                }
+                return isMultiMaterialSlot && result.Refusals.Count == slot.AdmittedMaterialIndices.Count
+                    ? result.Refusals[result.Refusals.Count - 1].cause
+                    : AlphaSeparationSlotRefusal.None;
+            }
+        }
+
+        internal sealed class SlotMapping
+        {
+            internal readonly Dictionary<Material, Material> Mapping;
+            internal readonly List<Material> PendingClones;
+            internal readonly List<(AlphaSeparationSlotRefusal cause, Material material, string detail)> Refusals = new();
+            internal bool Divergence, Premultiply, HasConversion;
+            internal Poiyomi100ColorEvidence Colors;
+
+            internal SlotMapping(bool preview)
+            {
+                if (preview) return;
+                Mapping = new Dictionary<Material, Material>();
+                PendingClones = new List<Material>();
+            }
         }
 
         /// <summary>

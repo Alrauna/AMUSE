@@ -919,6 +919,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         // --- Falsifier 59: the current shader hides a swap target's block inputs. ---
         [TestCase("none", true)]
         [TestCase("wide", false)]
+        [TestCase("wideCutout", false)]
         [TestCase("indexed", false)]
         [TestCase("late", false)]
         [TestCase("otherSlot", true)]
@@ -926,6 +927,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase("siblingTexture", false)]
         [TestCase("siblingUnsafe", true)]
         [TestCase("lateSource", false)]
+        // --- Falsifier 66: a late binding activates Max after preparation. ---
+        [TestCase("lateCurve", false)]
         public void TenZeroSwapBoostIsCapturedAndRevalidated(string blockCase, bool converts)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
@@ -938,8 +941,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AnimatorController controller = null;
             try
             {
-                var current = Track(new Material(LoadInstalledLilToonShader(
-                    LilToonSourceAttestation.SupportedShaderGuid, "lilToon main shader")));
+                var cutout = blockCase == "wideCutout";
+                var current = cutout ? Track(NewRealCutoutConversionMaterial(null)) :
+                    Track(new Material(LoadInstalledLilToonShader(
+                        LilToonSourceAttestation.SupportedShaderGuid, "lilToon main shader")));
+                if (cutout) current.SetFloat("_Cutoff", 0.5f);
                 var swap = Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
                 Poiyomi100OpaqueConversionTests.ApplyPreset(swap, 3);
                 // lilToon also has the boost but calls the selector _BlendOpFA.
@@ -948,15 +954,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 swap.SetFloat("_AddBlendOp", 0f);
                 swap.SetFloat("_AlphaBoostFA", 0f);
                 var mesh = Track(AlphaSeparationTestLifecycle.SingleTriangleMesh());
-                mesh.subMeshCount = 2;
-                mesh.SetIndices(mesh.GetIndices(0), MeshTopology.Triangles, 1);
+                if (!cutout)
+                {
+                    mesh.subMeshCount = 2;
+                    mesh.SetIndices(mesh.GetIndices(0), MeshTopology.Triangles, 1);
+                }
                 var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(root, "body", mesh, current);
                 var clip = Track(AlphaSeparationTestLifecycle.NewSwapClip(
                     "AMUSE mixed boost", "body", 0, (0f, current), (1f, swap)));
                 controller = AlphaSeparationTestLifecycle.NewController(root, "mixed", clip);
                 var block = new MaterialPropertyBlock();
                 block.SetFloat("_AddBlendOp", 4f);
-                if (blockCase == "wide") renderer.SetPropertyBlock(block);
+                if (blockCase == "wide" || cutout) renderer.SetPropertyBlock(block);
                 if (blockCase == "siblingTexture" || blockCase == "siblingUnsafe")
                 {
                     swap.SetFloat("_AddBlendOp", 4f);
@@ -974,17 +983,29 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     if (blockCase == "late") renderer.SetPropertyBlock(block, 0);
                     if (blockCase == "lateSource") swap.SetFloat("_AddBlendOp", 4f);
+                    if (blockCase == "lateCurve")
+                    {
+                        var target = AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
+                            root, "body", "m_Materials.Array.data[0]");
+                        target.SetCurve("body", typeof(SkinnedMeshRenderer), "material._AddBlendOp",
+                            AnimationCurve.Constant(0f, 1f, 4f));
+                    }
                     if (blockCase == "otherSlot") renderer.SetPropertyBlock(block, 1);
                 });
                 var context = AvatarProcessor.ProcessAvatar(root, ApplyTestPlatform.Instance);
                 state = context.GetState<AmusePlatformFinishState>();
                 Assert.That(context.Successful, Is.True);
-                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(2));
+                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(cutout ? 1 : 2));
                 var committed = AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
                     root, "body", "m_Materials.Array.data[0]");
                 var curve = AnimationUtility.GetObjectReferenceCurve(committed,
                     EditorCurveBinding.PPtrCurve("body", typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"));
-                Assert.That(curve[0].value, Is.SameAs(current));
+                if (cutout)
+                {
+                    Assert.That(state.AppliedOpaqueTriangleCount, Is.EqualTo(1));
+                    Assert.That(curve[0].value, Is.Not.SameAs(current));
+                }
+                else Assert.That(curve[0].value, Is.SameAs(current));
                 if (converts)
                 {
                     Assert.That(curve[1].value, Is.Not.SameAs(swap));
@@ -1000,7 +1021,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 if (blockCase == "siblingUnsafe")
                     Assert.That(renderer.sharedMaterials[1], Is.SameAs(swap));
                 Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped),
-                    Is.EqualTo(blockCase == "late" || blockCase == "lateSource" ? 1 : 0),
+                    Is.EqualTo(blockCase.StartsWith("late", StringComparison.Ordinal) ? 1 : 0),
                     "only the affected slot may lose its proof");
             }
             finally

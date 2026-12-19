@@ -94,17 +94,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 Array.Empty<string>(), Array.Empty<string>(),
                 Array.Empty<TexturePropertyEvidenceRequest>());
 
-        internal static readonly MaterialEvidenceRequest AddOperationRequest =
-            ForwardAddRequest(AddOperation);
-
-        internal static readonly MaterialEvidenceRequest AlphaBoostRequest =
-            ForwardAddRequest(AlphaBoost);
-
-        private static MaterialEvidenceRequest ForwardAddRequest(string scalar) =>
-            new MaterialEvidenceRequest(false, false, Array.Empty<string>(),
-                new[] { scalar }, Array.Empty<string>(), Array.Empty<string>(),
-                Array.Empty<TexturePropertyEvidenceRequest>());
-
         /// <summary>
         /// The eligibility of already captured evidence that passed
         /// <see cref="TryVerifyConversionIdentity"/>. Keep the base
@@ -115,7 +104,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             CapturedMaterialEvidence evidence,
             int effectiveRenderQueue,
             string effectiveRenderType,
-            bool allowDepthTestChange = false)
+            bool allowDepthTestChange = false,
+            float destinationMode = 0f)
         {
             if (evidence == null) throw new ArgumentNullException(nameof(evidence));
 
@@ -129,7 +119,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 return eligibility;
             }
 
-            if (!ForwardAddIsSafe(evidence))
+            if (!ForwardAddIsSafe(evidence, destinationMode))
             {
                 return PoiyomiOpaqueConversionEligibility.Refused(
                     PoiyomiOpaqueConversionRefusal.UnsupportedForwardAddBlendEquation);
@@ -141,12 +131,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         // :58705-58714. Only Transparent skips the multiplication with
         // Max. Other operations never apply the boost. Cutout and opaque
         // both set alpha to one before applying it.
-        internal static bool ForwardAddIsSafe(CapturedMaterialEvidence evidence) =>
+        private static bool ForwardAddIsSafe(CapturedMaterialEvidence evidence, float destinationMode) =>
             evidence.TryGetScalar(Poiyomi100Properties.Mode, out var mode) &&
-            (mode != 3f || (evidence.TryGetScalar(AddOperation, out var operation) &&
+            EvidenceGates.IsFinite(destinationMode) &&
+            ((mode == 3f) == (destinationMode == 3f) || (evidence.TryGetScalar(AddOperation, out var operation) &&
                             EvidenceGates.IsFinite(operation) && (operation != 4f || HasUnitBoost(evidence))));
 
-        internal static bool HasUnitBoost(CapturedMaterialEvidence evidence) =>
+        private static bool HasUnitBoost(CapturedMaterialEvidence evidence) =>
             evidence.TryGetScalar(AlphaBoost, out var boost) && EvidenceGates.IsFinite(boost) && boost >= 1f;
 
         /// <summary>

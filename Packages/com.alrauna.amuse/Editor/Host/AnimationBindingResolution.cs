@@ -308,7 +308,7 @@ namespace Alrauna.Amuse.Editor.Host
             return properties;
         }
 
-        private static bool CouldAddressAny(
+        internal static bool CouldAddressAny(
             string text,
             IEnumerable<string> relevantProperties)
         {

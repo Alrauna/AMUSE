@@ -386,12 +386,14 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
+                var staleColorCurve = prepared.CandidateSlots.Any(slot => slot.ColorEvidence != null) &&
+                    !Poiyomi100ColorEvidence.CurvesStillCovered(prepared, targetClips);
                 var splitCount = 0;
                 foreach (var candidate in prepared.CandidateSlots)
                 {
                     var refusal = ValidateCandidateSlot(
                         prepared, candidate, live, capturedBindings,
-                        targetBindings, splitCount, windowClones,
+                        targetBindings, splitCount, windowClones, staleColorCurve,
                         out var unmapped);
                     if (refusal != AlphaSeparationSlotRefusal.None)
                     {
@@ -883,6 +885,7 @@ namespace Alrauna.Amuse.Editor.Build
                   int SlotIndex)> targetBindings,
             int currentSplitCount,
             HashSet<Material> windowClones,
+            bool staleColorCurve,
             out Material unmapped)
         {
             unmapped = null;
@@ -920,11 +923,8 @@ namespace Alrauna.Amuse.Editor.Build
                     .LockedMaterialPropertyBlock;
             }
 
-            if (candidate.ColorBlockState != null &&
-                !EffectiveMaterialMaterialization.BlockStateEquals(candidate.ColorBlockState,
-                    AlphaSeparationMaterialConverter.CaptureColorInputs(
-                        prepared.Target.Renderer, slotIndex,
-                        candidate.Plan.Disposition == SubmeshSeparationDisposition.Split)))
+            if (candidate.ColorEvidence != null && (staleColorCurve || !candidate.ColorEvidence.Matches(
+                    prepared.Target.Renderer, slotIndex, candidate.OpaqueOfAdmitted)))
             {
                 return AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped;
             }

@@ -200,16 +200,18 @@ namespace Alrauna.Amuse.Editor.Host
         // A split's appended index has no indexed block. Record its inputs
         // separately so an override hidden at the old index is revalidated too.
         internal static IReadOnlyList<BlockStateEntry> CaptureScalarOverrides(
-            Renderer renderer, int slotIndex, string[] names, bool split)
+            Renderer renderer, int slotIndex, string[] names, out bool indexed)
         {
+            indexed = false;
             if (!renderer.HasPropertyBlock()) return Array.Empty<BlockStateEntry>();
 
             var block = new MaterialPropertyBlock();
             List<BlockStateEntry> entries = null;
             renderer.GetPropertyBlock(block, slotIndex);
-            if (block.isEmpty) renderer.GetPropertyBlock(block);
+            indexed = !block.isEmpty;
+            if (!indexed) renderer.GetPropertyBlock(block);
             Record(slotIndex);
-            if (split)
+            if (indexed)
             {
                 renderer.GetPropertyBlock(block);
                 Record(-1);

@@ -29,9 +29,10 @@ namespace Alrauna.Amuse.Editor.Build
             out bool premultiplyNormalization,
             out string refusedDetail,
             CapturedAnimationEvidence animation = null,
-            IReadOnlyList<BlockStateEntry> slotBlocks = null,
+            Poiyomi100ColorEvidence.Use? color = null,
             string rendererPath = null,
-            string rendererTypeName = null)
+            string rendererTypeName = null,
+            bool preview = false)
         {
             opaque = null;
             depthTestDivergence = false;
@@ -77,7 +78,7 @@ namespace Alrauna.Amuse.Editor.Build
                                     multiMode, allowDepthTestChange);
                         if (!TryMapLilToonOutcome(
                                 multiEligibility,
-                                () => preparedOpaque ??
+                                () => preview ? null : preparedOpaque ??
                                     LilToonOpaqueTarget
                                         .PrepareCanonicalOpaqueClone(
                                             live, derived),
@@ -156,7 +157,7 @@ namespace Alrauna.Amuse.Editor.Build
                                     allowDepthTestChange);
                         if (!TryMapLilToonOutcome(
                                 eligibility,
-                                () => preparedOpaque ??
+                                () => preview ? null : preparedOpaque ??
                                     LilToonOpaqueTarget
                                         .PrepareCanonicalOpaqueClone(
                                             live, derived),
@@ -191,11 +192,11 @@ namespace Alrauna.Amuse.Editor.Build
                     if (UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
                             captured))
                     {
-                        var forwardAdd = AdmitForwardAdd(
-                            animation, slotBlocks, rendererPath, rendererTypeName, ref derived);
-                        if (forwardAdd != AlphaSeparationSlotRefusal.None)
+                        if (color.HasValue)
                         {
-                            return forwardAdd;
+                            derived = color.Value.Effective(derived);
+                            var refusal = color.Value.Check(true, animation, rendererPath, rendererTypeName);
+                            if (refusal != AlphaSeparationSlotRefusal.None) return refusal;
                         }
 
                         return ConvertTenZeroPoiyomi(
@@ -203,6 +204,8 @@ namespace Alrauna.Amuse.Editor.Build
                             derived,
                             preparedOpaque,
                             allowDepthTestChange,
+                            color?.ConvertedMode ?? 0f,
+                            preview,
                             out opaque,
                             out depthTestDivergence,
                             out premultiplyNormalization,
@@ -258,7 +261,7 @@ namespace Alrauna.Amuse.Editor.Build
                         if (!TryMapPoiyomiOutcome(
                                 eligibility,
                                 live,
-                                () => preparedOpaque ??
+                                () => preview ? null : preparedOpaque ??
                                     PoiyomiOpaqueConversion
                                         .PrepareCanonicalOpaqueClone(live),
                                 out opaque,
@@ -280,102 +283,13 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        private static readonly string[] ColorInputs =
-        {
-            "_AlphaPremultiply", Poiyomi100OpaqueConversion.AddOperation,
-            Poiyomi100OpaqueConversion.AlphaBoost,
-        };
-
-        internal static IReadOnlyList<BlockStateEntry> CaptureColorInputs(
-            Renderer renderer, int slot, bool split) =>
-            EffectiveMaterialMaterialization.CaptureScalarOverrides(renderer, slot, ColorInputs, split);
-
-        // P10-AS-039, 2026-12-19 Poiyomi 10.0 final proof review. These
-        // reads do not affect alpha, 9.3, or other slots. Resolve them only
-        // at conversion, against this slot's block and animation evidence.
-        internal static AlphaSeparationSlotRefusal AdmitForwardAdd(
-            CapturedAnimationEvidence animation,
-            IReadOnlyList<BlockStateEntry> slotBlocks,
-            string rendererPath,
-            string rendererTypeName,
-            ref CapturedMaterialEvidence derived)
-        {
-            if (!derived.TryGetScalar(Poiyomi100Properties.Mode, out var mode) || mode != 3f)
-            {
-                return AlphaSeparationSlotRefusal.None;
-            }
-
-            if (slotBlocks != null)
-            {
-                foreach (var block in slotBlocks)
-                {
-                    if (block.SlotIndex < 0) continue; // The split guard checks the appended input.
-                    if (block.Name == Poiyomi100OpaqueConversion.AddOperation ||
-                        block.Name == Poiyomi100OpaqueConversion.AlphaBoost)
-                    {
-                        derived = derived.WithScalar(block.Name, block.FloatValue);
-                    }
-                }
-            }
-
-            if (animation == null) return AlphaSeparationSlotRefusal.None;
-
-            // A dynamic operation could select Max. Even then it cannot
-            // affect normalization if every effective boost is at least one.
-            var mayBoost = !derived.TryGetScalar(Poiyomi100OpaqueConversion.AddOperation,
-                out var operation) || operation == 4f;
-            var boostRefusal = AlphaSeparationSlotRefusal.None;
-            foreach (var clip in animation.Clips)
-            {
-                foreach (var binding in clip.FloatBindings)
-                {
-                    if (!mayBoost)
-                    {
-                        var selector = UnityAnimationEvidenceCapture.ResolveProofRelevant(
-                            binding, rendererPath, Poiyomi100OpaqueConversion.AddOperationRequest,
-                            out _, rendererTypeName);
-                        mayBoost = selector != ProofRelevantBindingResolution.Irrelevant &&
-                            (selector != ProofRelevantBindingResolution.RendererWide ||
-                             clip.IsFromAdditiveLayer || animation.HasUnnormalizedDirectBlendTree ||
-                             !binding.IsFiniteExact || binding.Values.Any(value => value != operation));
-                    }
-
-                    var resolution = UnityAnimationEvidenceCapture.ResolveProofRelevant(
-                        binding, rendererPath, Poiyomi100OpaqueConversion.AlphaBoostRequest,
-                        out _, rendererTypeName);
-                    if (resolution == ProofRelevantBindingResolution.Irrelevant) continue;
-                    if (resolution != ProofRelevantBindingResolution.RendererWide)
-                    {
-                        boostRefusal = AlphaSeparationSlotRefusal.ConversionBindingUnrecognized;
-                    }
-                    else if (clip.IsFromAdditiveLayer)
-                    {
-                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateUnderAdditiveLayer;
-                    }
-                    else if (animation.HasUnnormalizedDirectBlendTree)
-                    {
-                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateUnderUnnormalizedDirectBlendTree;
-                    }
-                    else if (!binding.IsFiniteExact || binding.Values.Any(value => !(value >= 1f)))
-                    {
-                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
-                    }
-                }
-            }
-
-            if (!mayBoost) return AlphaSeparationSlotRefusal.None;
-            if (operation != 4f && !Poiyomi100OpaqueConversion.HasUnitBoost(derived))
-            {
-                return AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
-            }
-            return boostRefusal;
-        }
-
         private static AlphaSeparationSlotRefusal ConvertTenZeroPoiyomi(
             Material live,
             CapturedMaterialEvidence derived,
             Material preparedOpaque,
             bool allowDepthTestChange,
+            float destinationMode,
+            bool preview,
             out Material opaque,
             out bool depthTestDivergence,
             out bool premultiplyNormalization,
@@ -399,11 +313,11 @@ namespace Alrauna.Amuse.Editor.Build
 
             var eligibility =
                 Poiyomi100OpaqueConversion.EvaluateVerifiedEligibility(
-                    derived, queue, renderType, allowDepthTestChange);
+                    derived, queue, renderType, allowDepthTestChange, destinationMode);
             if (!TryMapPoiyomiOutcome(
                     eligibility,
                     live,
-                    () => preparedOpaque ??
+                    () => preview ? null : preparedOpaque ??
                         Poiyomi100OpaqueConversion
                             .PrepareCanonicalOpaqueClone(live),
                     out opaque,

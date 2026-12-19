@@ -208,7 +208,7 @@ namespace Alrauna.Amuse.Editor.Host
                 out slotIndex);
         }
 
-        private static bool IsFiniteExact(IReadOnlyList<Keyframe> keys)
+        internal static bool IsFiniteExact(IReadOnlyList<Keyframe> keys)
         {
             if (keys.Count == 0) return false;
 

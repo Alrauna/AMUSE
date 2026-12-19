@@ -1998,17 +1998,18 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         }
 
         // --- Falsifier 60: an override hidden by the current shader survives a cached preview. ---
-        [Test]
-        public void TenZeroSwapBoostChangesAnExistingPreview()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TenZeroSwapBoostChangesAnExistingPreview(bool split)
         {
             var root = _scope.Track(NewAvatarRoot("mixed preview"));
             var optimizer = AddOptimizer(root);
-            var current = NewRealCutoutMaterial(null, 0.5f);
+            var current = NewRealCutoutMaterial(split ? ImportHalfTexture("mixed_color", 255) : null, 0.5f);
             var swap = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
             Poiyomi100OpaqueConversionTests.ApplyPreset(swap, 3);
             swap.SetFloat("_AddBlendOp", 0f);
             swap.SetFloat("_AlphaBoostFA", 0f);
-            var renderer = AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), current);
+            var renderer = AddSkinnedRenderer(root, split ? TwoTriangleMesh() : _scope.Track(OneTriangleMesh()), current);
             var clip = _scope.Track(new AnimationClip());
             AddSlotSwap(clip, 0, current, swap);
             root.AddComponent<Animator>().runtimeAnimatorController =
@@ -2023,11 +2024,14 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 return row.Sentence;
             }
 
-            Assert.That(Preview(), Does.StartWith("Convertable:"));
+            Assert.That(Preview(), Does.StartWith(split ? "Splittable:" : "Convertable:"));
             var block = new MaterialPropertyBlock();
             block.SetFloat("_AddBlendOp", 4f);
-            renderer.SetPropertyBlock(block);
-            Assert.That(Preview(), Does.StartWith("Refused:"));
+            if (split) renderer.SetPropertyBlock(block, 0);
+            else renderer.SetPropertyBlock(block);
+            // F59 wideCutout: the cutout converts, the swap value maps to itself.
+            // A new index, unlike an in-place mapping, loses the indexed Max.
+            Assert.That(Preview(), Does.StartWith(split ? "Refused:" : "Convertable:"));
         }
 
         // --- Falsifier: an already-opaque read keyed on the family alone. ---
