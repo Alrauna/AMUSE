@@ -305,6 +305,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase("splitTextureST", 1f, 1, false)]
         [TestCase("splitLightingCurve", 1f, 1, false)]
         [TestCase("splitLightingSame", 1f, 1, true)]
+        // --- Falsifier 73: shader-space disagreement after losing the indexed store. ---
+        [TestCase("splitGamma", 1f, 1, false)]
+        [TestCase("splitHdr", 1f, 1, false)]
+        [TestCase("splitHdrRaw", 1f, 1, true)]
+        [TestCase("splitTransformX", 1f, 1, false)]
+        [TestCase("splitTransformXY", 1f, 1, true)]
+        [TestCase("splitTransformLate", 1f, 1, false)]
         public void ForwardAddReadsOnlyTheRelevantEffectiveBoost(
             string store, float boost, int preset, bool converts)
         {
@@ -370,6 +377,26 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     if (store == "splitTint") block.SetColor("_Color", Color.red);
                     if (store == "splitTexture") block.SetTexture("_BumpMap", Texture2D.normalTexture);
                     if (store == "splitTextureST") block.SetVector("_BumpMap_ST", new Vector4(2f, 1f, 0f, 0f));
+                    if (store == "splitGamma")
+                    {
+                        material.SetFloat("_ClothMetallic", 0.5f);
+                        block.SetFloat("_ClothMetallic", 0.5f);
+                    }
+                    if (store == "splitHdr" || store == "splitHdrRaw")
+                    {
+                        var tint = new Color(0.5f, 0.5f, 0.5f, 1f);
+                        material.SetColor("_EmissionColor", tint);
+                        if (store == "splitHdr") block.SetColor("_EmissionColor", tint);
+                        else block.SetVector("_EmissionColor", tint);
+                    }
+                    if (store.StartsWith("splitTransform", StringComparison.Ordinal))
+                    {
+                        var clip = _scope.Track(new AnimationClip());
+                        foreach (var axis in store == "splitTransformX" ? "x" : "xy")
+                            clip.SetCurve("body", typeof(SkinnedMeshRenderer), "material._MainTex_ST." + axis,
+                                AnimationCurve.Constant(0f, 1f, 1f));
+                        controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "transform", clip));
+                    }
                     if (store == "splitLightingCurve" || store == "splitLightingSame")
                     {
                         const string lighting = "_LightingMinLightBrightness";
@@ -397,6 +424,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 using var capture = new AlphaSeparationApplyTests.ProductionCaptureScope();
+                using var probe = new AlphaSeparationApplyTests.ProbeScope(_ =>
+                {
+                    if (store != "splitTransformLate") return;
+                    foreach (var committed in AlphaSeparationTestLifecycle.CommittedClips(root))
+                        committed.SetCurve("body", typeof(SkinnedMeshRenderer), "material._MainTex_ST.y", null);
+                });
                 var context = AvatarProcessor.ProcessAvatar(
                     root, AlphaSeparationApplyTests.ApplyTestPlatform.Instance);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -407,9 +440,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 if (!converts)
                 {
                     Assert.That(renderer.sharedMaterial, Is.SameAs(material));
-                    Assert.That(state.SlotRefusalCount(store == "curve" || split
-                        ? AlphaSeparationSlotRefusal.ConversionStateNotAdmitted
-                        : AlphaSeparationSlotRefusal.OpaqueConversionRefused), Is.EqualTo(1));
+                    var refusal = store == "splitTransformLate"
+                        ? AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped
+                        : store == "curve" || split ? AlphaSeparationSlotRefusal.ConversionStateNotAdmitted
+                        : AlphaSeparationSlotRefusal.OpaqueConversionRefused;
+                    Assert.That(state.SlotRefusalCount(refusal), Is.EqualTo(1));
                 }
             }
             finally
