@@ -209,11 +209,16 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // both.
         [Test]
         public void AnEmissionMapInCenterOutModeOnUvZeroRefuses(
-            [ValueSource(nameof(EmissionSlots))] EmissionSlot slot)
+            [ValueSource(nameof(EmissionSlots))] EmissionSlot slot,
+            [Values(1f, 0.25f, float.NaN)] float centerOut)
         {
+            // H15: the shader takes center out when the switch fails
+            // '< 0.5', so a NaN reads the view coordinate. A rule that
+            // mirrors the branch as '>= 0.5' admits it. The exact rule
+            // refuses a fraction too.
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewEmissionMaterial(fixture, slot, false);
-            material.SetFloat("_EmissionCenterOutEnabled" + slot.Suffix, 1f);
+            material.SetFloat("_EmissionCenterOutEnabled" + slot.Suffix, centerOut);
 
             PoiyomiReviewedFixture.AssertRefused(
                 fixture.CaptureSingle(material),
@@ -223,14 +228,17 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         [Test]
         public void AScrollingCurveOnUvZeroRefuses(
-            [ValueSource(nameof(EmissionSlots))] EmissionSlot slot)
+            [ValueSource(nameof(EmissionSlots))] EmissionSlot slot,
+            [Values(1f, 0.25f, float.NaN)] float scrolling)
         {
+            // H15: the switches compare exactly against 0, so a fraction
+            // or a NaN counts as on and the curve refuses on UV0.
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewEmissionMaterial(fixture, slot, false);
             material.SetTexture(
                 "_EmissionScrollingCurve" + slot.Suffix,
                 fixture.NewRouteTexture(64));
-            material.SetFloat("_ScrollingEmission" + slot.Suffix, 1f);
+            material.SetFloat("_ScrollingEmission" + slot.Suffix, scrolling);
             material.SetFloat("_EmissionScrollingUseCurve" + slot.Suffix, 1f);
 
             PoiyomiReviewedFixture.AssertRefused(
@@ -400,12 +408,41 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         [Test]
         public void AMatcapBlendTowardUvZeroRefuses(
-            [ValueSource(nameof(MatcapSlots))] MatcapSlot slot)
+            [ValueSource(nameof(MatcapSlots))] MatcapSlot slot,
+            [Values(0f, 6f, 7f, 10f, 0.5f, float.NaN)] float selector)
+        {
+            // H15: selector 6 is the polar UV0 data, 7 is UV0 while
+            // distortion is off, 10 is the unclassed screen coordinate,
+            // and a fraction or a NaN counts as UV0 (P10-AT-009).
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMatcapMaterial(fixture, slot, false);
+            material.SetFloat(slot.UvToBlend, selector);
+            material.SetVector(slot.BlendVector, new Vector4(0.5f, 0f, 0f, 0f));
+
+            PoiyomiReviewedFixture.AssertRefused(
+                fixture.CaptureSingle(material),
+                AtlasUseRefusal.RequiredValueNotHeld,
+                "'" + slot.UvToBlend + "'");
+        }
+
+        // H15: a blend vector with a NaN or a fraction on x or y blends
+        // toward UV0. A rule that tests 'Abs(x) > 0' admits a NaN.
+        private static IEnumerable<Vector4> NonZeroBlends()
+        {
+            yield return new Vector4(float.NaN, 0f, 0f, 0f);
+            yield return new Vector4(0f, float.NaN, 0f, 0f);
+            yield return new Vector4(0f, 0.25f, 0f, 0f);
+        }
+
+        [Test]
+        public void ANonZeroMatcapBlendTowardUvZeroRefuses(
+            [ValueSource(nameof(MatcapSlots))] MatcapSlot slot,
+            [ValueSource(nameof(NonZeroBlends))] Vector4 blend)
         {
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewMatcapMaterial(fixture, slot, false);
             material.SetFloat(slot.UvToBlend, 0f);
-            material.SetVector(slot.BlendVector, new Vector4(0.5f, 0f, 0f, 0f));
+            material.SetVector(slot.BlendVector, blend);
 
             PoiyomiReviewedFixture.AssertRefused(
                 fixture.CaptureSingle(material),
