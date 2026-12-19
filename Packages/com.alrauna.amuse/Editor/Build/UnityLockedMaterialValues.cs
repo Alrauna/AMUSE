@@ -194,7 +194,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// text such as "0.5", and it counts "true", "00" and "-0" as
         /// animated too. A missing tag means not animated.
         /// </summary>
-        public bool HasNonZeroAnimatedTag(string propertyName)
+        public bool HasThryAnimatedTag(string propertyName)
         {
             var text = OverrideTagOrNull(propertyName + AnimatedTagSuffix);
             return text != null && text != "0";

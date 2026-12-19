@@ -424,7 +424,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
 
             Assert.That(
                 AtlasRouteTable.LilToonReviewedMainColor
-                    .UnheldRequiredValue(material),
+                    .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: the case material must hold " +
                 "every value that the reviewed route requires");
@@ -776,7 +776,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 PinMain2ndShape(probe);
                 SetSwitchOn(probe, name);
                 return AtlasRouteTable.LilToonReviewedMainColor
-                    .UnheldRequiredValue(probe) == null;
+                    .UnheldRequiredValue(probe, new AtlasMeshChannelReads()) == null;
             }
             finally
             {

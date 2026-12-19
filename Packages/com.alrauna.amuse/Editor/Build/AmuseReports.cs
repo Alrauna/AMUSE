@@ -203,6 +203,13 @@ namespace Alrauna.Amuse.Editor.Build
                           "verify its source."
                         : "The material names a supported shader family, " +
                           "but AMUSE cannot verify its source.";
+                case AlphaUnknownKind.RowNotAdmittedForAlpha:
+                    return reason.ShaderName != null
+                        ? "The shader '" + reason.ShaderName +
+                          "' is Poiyomi Toon 10.0. AMUSE cannot separate " +
+                          "alpha for this version yet."
+                        : "The shader is Poiyomi Toon 10.0. AMUSE cannot " +
+                          "separate alpha for this version yet.";
                 default:
                     throw new InvalidOperationException(
                         "AlphaUnknownKind has an unhandled value. " +

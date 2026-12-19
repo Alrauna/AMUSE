@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 
@@ -187,7 +188,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTexPan", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                UnheldPoiyomiMainColorRequiredValue);
+                (material, meshChannelReads) =>
+                    UnheldPoiyomiMainColorRequiredValue(material));
 
         /// <summary>
         /// The reviewed Poiyomi 9.3 main color route. It follows the
@@ -217,6 +219,33 @@ namespace Alrauna.Amuse.Editor.Semantics
                 null,
                 PoiyomiLiveValues.Model,
                 PoiyomiReviewedPlaceholderFreeKeywordSets);
+
+        /// <summary>
+        /// The four reviewed 10.0 rows share this main color route
+        /// (2026-12-19 Poiyomi 10.0.32 admission, P10-AT-300). No 9.3
+        /// route entry carries over. The member, the
+        /// keywords, the neutrals, the companions, the table rule and
+        /// the keyword sets come from the 2026-12-18 Poiyomi 10.0 atlas
+        /// review (<see cref="Poiyomi100AtlasRoutes"/>), and the live
+        /// value model from the 10.0 live-value review.
+        /// </summary>
+        internal static readonly AtlasRouteTable Poiyomi100ReviewedMainColor =
+            new AtlasRouteTable(
+                "_MainTex",
+                Poiyomi100AtlasRoutes.NeutralTextures,
+                Poiyomi100AtlasRoutes.AllowedKeywords,
+                Poiyomi100AtlasRoutes.ConditionProperties,
+                new (string, Vector4)[]
+                {
+                    ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
+                    ("_MainTexPan", new Vector4(0f, 0f, 0f, 0f)),
+                },
+                Poiyomi100AtlasRoutes.UnheldRequiredValue,
+                null,
+                Poiyomi100AtlasRoutes.Routes(),
+                null,
+                Poiyomi100LiveValues.Model,
+                Poiyomi100AtlasRoutes.PlaceholderFreeKeywordSets);
 
         /// <summary>
         /// The neutrals of the reviewed Poiyomi route: the old
@@ -287,17 +316,20 @@ namespace Alrauna.Amuse.Editor.Semantics
 
         /// <summary>
         /// The first failing sentence of the main color rule and
-        /// then the four group rules, in group order.
+        /// then the four group rules, in group order. The group rules
+        /// record their reads of the mesh channels UV1 to UV3.
         /// </summary>
         private static string UnheldPoiyomiReviewedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return UnheldPoiyomiMainColorRequiredValue(material) ??
                    PoiyomiAlwaysOnRoutes.UnheldRequiredValue(material) ??
-                   PoiyomiLightingRoutes.UnheldRequiredValue(material) ??
-                   PoiyomiMatcapRimEmissionRoutes
-                       .UnheldRequiredValue(material) ??
-                   PoiyomiColorEffectsRoutes.UnheldRequiredValue(material);
+                   PoiyomiLightingRoutes.UnheldRequiredValue(
+                       material, meshChannelReads) ??
+                   PoiyomiMatcapRimEmissionRoutes.UnheldRequiredValue(
+                       material, meshChannelReads) ??
+                   PoiyomiColorEffectsRoutes.UnheldRequiredValue(
+                       material, meshChannelReads);
         }
 
         private static void AppendNew(
@@ -470,7 +502,8 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal IReadOnlyList<IReadOnlyList<string>>
             PlaceholderFreeKeywordSets { get; }
 
-        private readonly Func<Material, string> unheldRequiredValue;
+        private readonly Func<Material, AtlasMeshChannelReads, string>
+            unheldRequiredValue;
 
         private readonly Func<string, bool> hasOutlinePass;
 
@@ -480,7 +513,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             string[] allowedKeywords,
             string[] conditionProperties,
             (string, Vector4)[] transformProperties,
-            Func<Material, string> unheldRequiredValue,
+            Func<Material, AtlasMeshChannelReads, string> unheldRequiredValue,
             string[] memberCopyProperties = null,
             AtlasCompanionRoute[] companionRoutes = null,
             Func<string, bool> hasOutlinePass = null,
@@ -526,11 +559,13 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// value, and the value the route needs. Null when the material
         /// holds every value. Every flag compare is exact, because
         /// these are authored flags and not measured values. So a NaN
-        /// flag refuses.
+        /// flag refuses. A rule that the material passes with a read of
+        /// the mesh channel UV1, UV2, or UV3 records that read.
         /// </summary>
-        internal string UnheldRequiredValue(Material material)
+        internal string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return unheldRequiredValue(material);
+            return unheldRequiredValue(material, meshChannelReads);
         }
 
         private static readonly string[] PoiyomiZeroScalars =
@@ -571,25 +606,27 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// UV0 with an exact compare. The ID mask flags must be zero
         /// unless its source selector is at least one. The shader reads
         /// that selector as an unsigned integer, and a value between
-        /// zero and one can convert to zero, which reads UV0.
+        /// zero and one can convert to zero, which reads UV0. A rule
+        /// that passes with a read of another mesh channel records that
+        /// read.
         /// </summary>
         private static string UnheldLilToonMainColorRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return FirstNonZero(material, LilToonFeatureSwitches) ??
-                   UnheldLilToonSharedRequiredValue(material);
+                   UnheldLilToonSharedRequiredValue(material, meshChannelReads);
         }
 
         private static string UnheldLilToonReviewedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return FirstNonZero(material, LilToonReviewedFeatureSwitches) ??
-                   UnheldLilToonSharedRequiredValue(material) ??
-                   UnheldLilToonMain2ndRequiredValue(material);
+                   UnheldLilToonSharedRequiredValue(material, meshChannelReads) ??
+                   UnheldLilToonMain2ndRequiredValue(material, meshChannelReads);
         }
 
         private static string UnheldLilToonSharedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             var dissolveMode = material.GetVector("_DissolveParams").x;
             if (!(dissolveMode > -0.5f && dissolveMode < 0.5f))
@@ -615,10 +652,25 @@ namespace Alrauna.Amuse.Editor.Semantics
                            " route needs 0.";
                 }
             }
+            else if (FirstSetFlag(material, LilToonUdimDiscardRowFlags) != null)
+            {
+                // The shader picks UV1 to UV3 with an exact compare. Any
+                // other value reads no mesh channel.
+                meshChannelReads.Record("_UDIMDiscardUV", udimSelector);
+            }
 
             var idMaskFrom = material.GetFloat("_IDMaskFrom");
             if (idMaskFrom >= 1f)
             {
+                // The shader truncates the selector to an integer. 1 to 7
+                // read UV1 to UV7, and 8 or more reads the vertex ID.
+                if (idMaskFrom < 8f &&
+                    FirstSetFlag(material, LilToonIdMaskFlags) != null)
+                {
+                    meshChannelReads.RecordChannel(
+                        "_IDMaskFrom", idMaskFrom, (int)idMaskFrom);
+                }
+
                 return null;
             }
 
@@ -640,7 +692,7 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// decal sub parameters. A NaN fails each compare.
         /// </summary>
         private static string UnheldLilToonMain2ndRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (material.GetFloat("_UseMain2ndTex") == 0f)
             {
@@ -654,8 +706,12 @@ namespace Alrauna.Amuse.Editor.Semantics
                        Number(dissolve) + ". The route needs 0.";
             }
 
-            if (IsOtherUvMode(material.GetFloat("_Main2ndTex_UVMode")))
+            // The layer reads its coordinate even with no texture: the
+            // decal mask and the mirror and copy flags run on it.
+            var uvMode = material.GetFloat("_Main2ndTex_UVMode");
+            if (IsOtherUvMode(uvMode))
             {
+                meshChannelReads.Record("_Main2ndTex_UVMode", uvMode);
                 return null;
             }
 
@@ -696,25 +752,15 @@ namespace Alrauna.Amuse.Editor.Semantics
             return mode == 1f || mode == 2f || mode == 3f || mode == 4f;
         }
 
-        private static Func<Material, bool, AtlasRouteUse> SwitchedUv0(
-            string switchProperty)
-        {
-            return (material, outlineRow) =>
-                material.GetFloat(switchProperty) != 0f
-                    ? AtlasRouteUse.Uv0
-                    : AtlasRouteUse.Inert;
-        }
+        private static AtlasRouteUse Uv0(Material material, bool outlineRow) =>
+            AtlasRouteUse.Uv0;
 
-        private static Func<Material, bool, AtlasRouteUse> SwitchedModeUv0(
-            string switchProperty,
-            string uvModeProperty)
+        private static Func<Material, bool, AtlasRouteUse> ModeUv0(string uvModeProperty)
         {
             return (material, outlineRow) =>
-                material.GetFloat(switchProperty) == 0f
-                    ? AtlasRouteUse.Inert
-                    : IsOtherUvMode(material.GetFloat(uvModeProperty))
-                        ? AtlasRouteUse.OtherCoordinates
-                        : AtlasRouteUse.Uv0;
+                IsOtherUvMode(material.GetFloat(uvModeProperty))
+                    ? AtlasRouteUse.OtherCoordinates
+                    : AtlasRouteUse.Uv0;
         }
 
         private static AtlasRouteUse OutlineUv0(
@@ -750,39 +796,39 @@ namespace Alrauna.Amuse.Editor.Semantics
                     "_AlphaMask",
                     AtlasCompanionSampler.Member,
                     new[] { ("_AlphaMask_ST", IdentityScaleOffset) },
-                    new[] { "_AlphaMaskMode" },
-                    SwitchedUv0("_AlphaMaskMode")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_AlphaMaskMode" }),
                 new AtlasCompanionRoute(
                     "_BumpMap",
                     AtlasCompanionSampler.Member,
                     new[] { ("_BumpMap_ST", IdentityScaleOffset) },
-                    new[] { "_UseBumpMap" },
-                    SwitchedUv0("_UseBumpMap")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseBumpMap" }),
                 new AtlasCompanionRoute(
                     "_ShadowBorderMask",
                     AtlasCompanionSampler.InlineTrilinearRepeat,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseShadow", "_ShadowBorderMaskLOD" },
-                    SwitchedUv0("_UseShadow"),
-                    UnheldShadowBorderMaskValue),
+                    new[] { "_ShadowBorderMaskLOD" }, Uv0,
+                    UnheldShadowBorderMaskValue,
+                    switches: new[] { "_UseShadow" }),
                 new AtlasCompanionRoute(
                     "_MatCapBlendMask",
                     AtlasCompanionSampler.Member,
                     new[] { ("_MatCapBlendMask_ST", IdentityScaleOffset) },
-                    new[] { "_UseMatCap" },
-                    SwitchedUv0("_UseMatCap")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseMatCap" }),
                 new AtlasCompanionRoute(
                     "_RimColorTex",
                     AtlasCompanionSampler.Member,
                     new[] { ("_RimColorTex_ST", IdentityScaleOffset) },
-                    new[] { "_UseRim" },
-                    SwitchedUv0("_UseRim")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseRim" }),
                 new AtlasCompanionRoute(
                     "_RimShadeMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseRimShade" },
-                    SwitchedUv0("_UseRimShade")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseRimShade" }),
                 new AtlasCompanionRoute(
                     "_EmissionMap",
                     AtlasCompanionSampler.Own,
@@ -791,26 +837,27 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_EmissionMap_ST", IdentityScaleOffset),
                         ("_EmissionMap_ScrollRotate", ZeroVector),
                     },
-                    new[] { "_UseEmission", "_EmissionMap_UVMode" },
-                    SwitchedModeUv0("_UseEmission", "_EmissionMap_UVMode")),
+                    new[] { "_EmissionMap_UVMode" },
+                    ModeUv0("_EmissionMap_UVMode"),
+                    coordinateSelector: "_EmissionMap_UVMode",
+                    switches: new[] { "_UseEmission" }),
                 new AtlasCompanionRoute(
                     "_ReflectionColorTex",
                     AtlasCompanionSampler.Member,
                     new[] { ("_ReflectionColorTex_ST", IdentityScaleOffset) },
-                    new[] { "_UseReflection" },
-                    SwitchedUv0("_UseReflection")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseReflection" }),
                 new AtlasCompanionRoute(
                     "_MainColorAdjustMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    Array.Empty<string>(),
-                    (material, outlineRow) => AtlasRouteUse.Uv0),
+                    Array.Empty<string>(), Uv0),
                 new AtlasCompanionRoute(
                     "_Main2ndBlendMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseMain2ndTex" },
-                    SwitchedUv0("_UseMain2ndTex")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseMain2ndTex" }),
                 new AtlasCompanionRoute(
                     "_OutlineTex",
                     AtlasCompanionSampler.Own,
@@ -835,8 +882,10 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_Main2ndTex_ST", IdentityScaleOffset),
                         ("_Main2ndTex_ScrollRotate", ZeroVector),
                     },
-                    new[] { "_UseMain2ndTex", "_Main2ndTex_UVMode" },
-                    SwitchedModeUv0("_UseMain2ndTex", "_Main2ndTex_UVMode")),
+                    new[] { "_Main2ndTex_UVMode" },
+                    ModeUv0("_Main2ndTex_UVMode"),
+                    coordinateSelector: "_Main2ndTex_UVMode",
+                    switches: new[] { "_UseMain2ndTex" }),
             };
         }
 

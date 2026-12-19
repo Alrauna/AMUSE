@@ -21,6 +21,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
     {
         internal AlignedLockedSource(
             PoiyomiLockEra era,
+            PoiyomiShaderGeneration generation,
             string suffix,
             IReadOnlyDictionary<string, LockedPropertyState> states,
             IReadOnlyDictionary<string, string> renamedNames,
@@ -32,6 +33,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             string survivingText)
         {
             Era = era;
+            Generation = generation;
             Suffix = suffix;
             States = states;
             RenamedNames = renamedNames;
@@ -44,6 +46,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         internal PoiyomiLockEra Era { get; }
+
+        /// <summary>
+        /// The generation of the original row the facts were aligned
+        /// against. The reproduction and its checks route on it, so no
+        /// 9.3 rule reaches a 10.0 source by inheritance (2026-12-18
+        /// Poiyomi 10.0 lock review, docs/decisions.md "Attestation").
+        /// </summary>
+        internal PoiyomiShaderGeneration Generation { get; }
 
         /// <summary>The rename suffix. Null when no rename happened (A4.2).</summary>
         internal string Suffix { get; }

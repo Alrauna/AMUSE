@@ -498,14 +498,22 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         }
 
         [Test]
-        public void AdmittedSourcesAreTheFourMeasuredRows()
+        public void AdmittedSourcesAreTheMeasuredRows()
         {
             var rows = PoiyomiSourceAttestation.AdmittedSources();
 
             Assert.That(
                 rows.Count,
-                Is.EqualTo(4),
-                "A new row needs the K5 admission measurement first.");
+                Is.EqualTo(8),
+                "A new row needs its dated measurement first.");
+
+            for (var i = 0; i < 4; i++)
+            {
+                Assert.That(
+                    rows[i].Generation,
+                    Is.EqualTo(PoiyomiShaderGeneration.V93));
+                Assert.That(rows[i].AlphaSeparationAdmitted, Is.True);
+            }
 
             Assert.That(rows[0].ShaderName, Is.EqualTo(".poiyomi/Poiyomi Toon"));
             Assert.That(rows[0].IsTwoPass, Is.False);
@@ -566,6 +574,41 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "the bundled rows admit locked originals since stage 7 " +
                 "of the 2026-10-25 bundled locked original admission " +
                 "design, flipped on 2026-10-30");
+
+            // The 10.0 rows (2026-12-17 Poiyomi 10.0 row measurement,
+            // docs/decisions.md "Attestation"): 10.0.29, then 10.0.32.
+            // Both releases admit alpha, atlas and locked originals
+            // (2026-12-19 Poiyomi 10.0.32 lock review).
+            var tenZero = new[]
+            {
+                (".poiyomi/Poiyomi Toon", false,
+                    "e9f30272e2d12c945851329f504df73d",
+                    "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448"),
+                (".poiyomi/Poiyomi Toon Two Pass", true,
+                    "997f84ffc30f9ca439a796739ced421c",
+                    "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25"),
+                (".poiyomi/Poiyomi Toon", false,
+                    "e9f30272e2d12c945851329f504df73d",
+                    "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d"),
+                (".poiyomi/Poiyomi Toon Two Pass", true,
+                    "997f84ffc30f9ca439a796739ced421c",
+                    "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d"),
+            };
+            for (var i = 0; i < tenZero.Length; i++)
+            {
+                var row = rows[4 + i];
+                var (name, isTwoPass, guid, hash) = tenZero[i];
+                Assert.That(row.ShaderName, Is.EqualTo(name));
+                Assert.That(row.IsTwoPass, Is.EqualTo(isTwoPass));
+                Assert.That(row.AssetGuid, Is.EqualTo(guid));
+                Assert.That(row.NormalizedSourceHash, Is.EqualTo(hash));
+                Assert.That(
+                    row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
+                Assert.That(row.AlphaSeparationAdmitted, Is.True);
+                Assert.That(row.AdmitsNineThreeAlpha, Is.False);
+                Assert.That(row.LockedOriginalAdmitted, Is.True);
+                Assert.That(row.AtlasRouteReviewed, Is.True);
+            }
         }
 
         [Test]

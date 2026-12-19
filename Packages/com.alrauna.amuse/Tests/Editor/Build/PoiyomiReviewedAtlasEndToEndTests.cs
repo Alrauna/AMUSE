@@ -1341,6 +1341,193 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 " frame is blind");
         }
 
+        // --- Falsifier 2: a bound texture on a missing mesh channel --------
+        /// <summary>
+        /// Unity feeds UV0 to a shader input whose mesh channel is
+        /// missing. An emission map on selector 1 of a mesh without UV1
+        /// therefore samples UV0. The atlas keeps a selector 1 map bound
+        /// and rewrites UV0, so an admitted use would sample the unmoved
+        /// map at page coordinates. Two slots that would share a page
+        /// must refuse with <c>CoordinateChannelMissing</c> and keep
+        /// their source render.
+        /// </summary>
+        [Test]
+        public void EmissionMapOnAMissingUv1KeepsTheSourceRender()
+        {
+            RunSelectorOneEmissionCase(false);
+        }
+
+        /// <summary>
+        /// The no-op guard of falsifier 2. The same slots on meshes with
+        /// a real UV1 channel share one page set. The emission map stays
+        /// bound, and each built slot renders as its source did.
+        /// </summary>
+        [Test]
+        public void EmissionMapOnARealUv1StaysBoundOnThePage()
+        {
+            RunSelectorOneEmissionCase(true);
+        }
+
+        private void RunSelectorOneEmissionCase(bool meshHasUv1)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var caseName = meshHasUv1 ? "real uv1" : "missing uv1";
+            var root = NewAtlasOnlyRoot("AMUSE reviewed atlas " + caseName);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var texturesA = new PoiyomiReviewedEndToEndTextures(
+                    this, false, caseName + " first");
+                var texturesB = new PoiyomiReviewedEndToEndTextures(
+                    this, false, caseName + " second");
+                // A bound texture stays in the material key, so both
+                // slots bind the same map and can share a page.
+                var emission = texturesA.Companion("emission");
+                var materials = new[] { texturesA.Material, texturesB.Material };
+                // Asset imports can reset material keywords, so the
+                // setup runs after the last import.
+                var alternate = texturesA.Alternate("_EmissionMap");
+                foreach (var material in materials)
+                {
+                    material.SetTexture("_EmissionMap", emission);
+                    material.SetFloat("_EmissionMapUV", 1f);
+                    material.SetFloat("_EnableEmission", 1f);
+                    material.SetFloat("_EmissionStrength", 1f);
+                    material.SetColor("_EmissionColor", Color.white);
+                    SetMultilayerLighting(material);
+                    material.EnableKeyword("_EMISSION");
+                }
+
+                var route = AtlasRouteTable.PoiyomiReviewedMainColor
+                    .CompanionRoutes.Single(
+                        entry => entry.Property == "_EmissionMap");
+                Assert.That(
+                    route.UseOf(materials[0], false),
+                    Is.EqualTo(AtlasRouteUse.OtherCoordinates),
+                    "fixture precondition: selector 1 keeps the map bound");
+
+                var meshes = new[] { NewSubjectMesh(), NewSubjectMesh() };
+                foreach (var mesh in meshes)
+                {
+                    if (meshHasUv1)
+                    {
+                        // A real channel that differs from UV0, so the
+                        // frame shows which channel the shader reads.
+                        var uv1 = mesh.uv
+                            .Select(uv => new Vector2(1f - uv.x, uv.y))
+                            .ToList();
+                        mesh.SetUVs(1, uv1);
+                    }
+
+                    Assert.That(
+                        mesh.HasVertexAttribute(
+                            UnityEngine.Rendering.VertexAttribute.TexCoord1),
+                        Is.EqualTo(meshHasUv1),
+                        "fixture precondition: the UV1 channel");
+                }
+
+                var renderers = new[]
+                {
+                    NewDomeRenderer(
+                        root, caseName + " first", meshes[0], materials[0]),
+                    NewDomeRenderer(
+                        root, caseName + " second", meshes[1], materials[1]),
+                };
+
+                using var harness =
+                    new PoiyomiRenderHarness(EndToEndFrameSize);
+                RenderSettings.ambientLight =
+                    new Color(0.35f, 0.35f, 0.35f);
+                // The first render of the row compiles the variants.
+                harness.Render(materials[0], meshes[0]);
+                var before = new[]
+                {
+                    harness.Render(materials[0], meshes[0]),
+                    harness.Render(materials[1], meshes[1]),
+                };
+                AssertFrameShowsTheSubject(before[0], caseName + " first source");
+                AssertFrameShowsTheSubject(before[1], caseName + " second source");
+
+                // The emission map must change the source frame, so a
+                // wrong coordinate cannot pass unseen.
+                var probe = Track(new Material(materials[0]));
+                probe.SetTexture("_EmissionMap", alternate);
+                var change = LargestChannelDifference(
+                    before[0], harness.Render(probe, meshes[0]));
+                Assert.That(
+                    change, Is.GreaterThan(1),
+                    "the emission map must change the source frame");
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+
+                var after = new Color32[renderers.Length][];
+                for (var index = 0; index < renderers.Length; index++)
+                {
+                    var builtMaterial = renderers[index].sharedMaterial;
+                    var builtMesh = UnityRendererGeometryExtractor
+                        .SharedMeshOf(renderers[index]);
+                    harness.Render(builtMaterial, builtMesh);
+                    after[index] = harness.Render(builtMaterial, builtMesh);
+                }
+
+                Assert.That(
+                    LargestChannelDifference(before[0], after[0]),
+                    Is.LessThanOrEqualTo(1),
+                    "the built first slot must render as its source did");
+                Assert.That(
+                    LargestChannelDifference(before[1], after[1]),
+                    Is.LessThanOrEqualTo(1),
+                    "the built second slot must render as its source did");
+
+                if (!meshHasUv1)
+                {
+                    Assert.That(
+                        state.AtlasUseRefusals.Select(record => record.Cause),
+                        Is.EqualTo(new[]
+                        {
+                            AtlasUseRefusal.CoordinateChannelMissing,
+                            AtlasUseRefusal.CoordinateChannelMissing,
+                        }));
+                    foreach (var record in state.AtlasUseRefusals)
+                    {
+                        Assert.That(
+                            record.Detail,
+                            Does.Contain("'_EmissionMapUV'").And.Contain("UV1"),
+                            "the detail must name the selector and the channel");
+                    }
+
+                    Assert.That(state.AtlasPageSets, Is.Empty);
+                    Assert.That(renderers[0].sharedMaterial, Is.SameAs(materials[0]));
+                    Assert.That(renderers[1].sharedMaterial, Is.SameAs(materials[1]));
+                    return;
+                }
+
+                Assert.That(
+                    state.AtlasUseRefusals.Select(record =>
+                        record.Cause + ": " + record.Detail),
+                    Is.Empty,
+                    "both uses must admit on a real UV1 channel");
+                Assert.That(state.AtlasPageSets, Has.Count.EqualTo(1));
+                Assert.That(state.AtlasPageSets[0].UseCount, Is.EqualTo(2));
+                Assert.That(
+                    state.AtlasPageSets[0].Pages.Count, Is.EqualTo(1),
+                    "the bound map needs no page");
+                var pageMaterial = renderers[0].sharedMaterial;
+                Assert.That(renderers[1].sharedMaterial, Is.SameAs(pageMaterial));
+                Assert.That(
+                    pageMaterial.GetTexture("_EmissionMap"), Is.SameAs(emission),
+                    "the page material keeps the source map bound");
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         /// <summary>
         /// The look of each companion whose feature needs a material
         /// override to show. A look changes floats, colors, or the lighting

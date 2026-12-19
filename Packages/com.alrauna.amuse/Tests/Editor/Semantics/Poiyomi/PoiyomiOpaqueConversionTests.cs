@@ -1537,7 +1537,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "Re-derive the canonical Opaque tuple before changing this pin. " +
                 "A new row needs the K5 admission measurement first.");
 
+            // The recipe serves the rows the 9.3 alpha rules admit. A 10.0
+            // row never reaches it (2026-12-17 Poiyomi 10.0 row
+            // measurement, docs/decisions.md "Attestation").
             var digests = PoiyomiSourceAttestation.AdmittedSources()
+                .Where(row => row.AdmitsNineThreeAlpha)
                 .Select(row => row.NormalizedSourceHash)
                 .ToList();
             Assert.That(

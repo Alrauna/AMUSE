@@ -962,9 +962,36 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
 
     Context 'Opt-in gate variables' {
         BeforeAll {
-            # The four gate names of the repo, so a test can strip them
+            # The gate names of the runner, so a test can strip them
             # without a reference into the script under test.
-            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS')
+            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS', 'AMUSE_POIYOMI_10_0_32')
+        }
+
+        BeforeEach {
+            $inherited = @{}
+            foreach ($gate in $gateNames) {
+                $inherited[$gate] = [Environment]::GetEnvironmentVariable($gate)
+                [Environment]::SetEnvironmentVariable($gate, [NullString]::Value)
+            }
+        }
+
+        AfterEach {
+            foreach ($gate in $gateNames) {
+                [Environment]::SetEnvironmentVariable($gate, ($inherited[$gate] ?? [NullString]::Value))
+            }
+        }
+
+        It 'StripsThePatchGateUnlessExplicitlyRequestedAndRestoresIt' {
+            $gate = 'AMUSE_POIYOMI_10_0_32'
+            [Environment]::SetEnvironmentVariable($gate, 'inherited')
+            $saved = Save-OptInGateVariables @()
+            Test-Path "Env:\$gate" | Should -BeFalse
+            Restore-OptInGateVariables $saved
+            [Environment]::GetEnvironmentVariable($gate) | Should -Be 'inherited'
+            $saved = Save-OptInGateVariables @($gate)
+            [Environment]::GetEnvironmentVariable($gate) | Should -Be '1'
+            Restore-OptInGateVariables $saved
+            [Environment]::GetEnvironmentVariable($gate) | Should -Be 'inherited'
         }
 
         It 'RejectsANameOutsideTheAllowListWithANamedError' {
@@ -973,9 +1000,6 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         }
 
         It 'SetsTheListedGateToOneAndLeavesTheOthersUnset' {
-            foreach ($gate in $gateNames) {
-                [Environment]::SetEnvironmentVariable($gate, [NullString]::Value)
-            }
             $saved = Save-OptInGateVariables @('AMUSE_REAL_THRY_LOCK')
             try {
                 Test-Path 'Env:\AMUSE_REAL_THRY_LOCK' | Should -BeTrue
@@ -983,6 +1007,7 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
                 Test-Path 'Env:\AMUSE_DAO_INTEGRATION' | Should -BeFalse
                 Test-Path 'Env:\AMUSE_PRODUCTION_ORDER_DISPATCH' | Should -BeFalse
                 Test-Path 'Env:\AMUSE_REAL_LAC_PASS' | Should -BeFalse
+                Test-Path 'Env:\AMUSE_POIYOMI_10_0_32' | Should -BeFalse
             }
             finally {
                 Restore-OptInGateVariables $saved
@@ -995,34 +1020,22 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
 
         It 'SavesTheCallerValuesAndRestoresThemAfterTheRun' {
             [Environment]::SetEnvironmentVariable('AMUSE_DAO_INTEGRATION', 'keep-me')
-            try {
-                $saved = Save-OptInGateVariables @()
-                $saved['AMUSE_DAO_INTEGRATION'] | Should -Be 'keep-me'
-                [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -BeNullOrEmpty
-                Restore-OptInGateVariables $saved
-                [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -Be 'keep-me'
-            }
-            finally {
-                # The test set this value, so the test unsets it again. The
-                # runner and the dev machine carry no gate names.
-                [Environment]::SetEnvironmentVariable('AMUSE_DAO_INTEGRATION', $null)
-            }
+            $saved = Save-OptInGateVariables @()
+            $saved['AMUSE_DAO_INTEGRATION'] | Should -Be 'keep-me'
+            [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -BeNullOrEmpty
+            Restore-OptInGateVariables $saved
+            [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -Be 'keep-me'
         }
 
         It 'RemovesAnOptInGateThatTheCallerNeverHadAndKeepsTheSavedValue' {
             [Environment]::SetEnvironmentVariable('AMUSE_DAO_INTEGRATION', 'keep-me')
-            try {
-                $saved = Save-OptInGateVariables @('AMUSE_REAL_THRY_LOCK')
-                Restore-OptInGateVariables $saved
-                # The caller never had the opt-in gate, so the restore must
-                # remove the name. The caller value must come back.
-                Test-Path 'Env:\AMUSE_REAL_THRY_LOCK' | Should -BeFalse
-                Test-Path 'Env:\AMUSE_DAO_INTEGRATION' | Should -BeTrue
-                [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -Be 'keep-me'
-            }
-            finally {
-                [Environment]::SetEnvironmentVariable('AMUSE_DAO_INTEGRATION', [NullString]::Value)
-            }
+            $saved = Save-OptInGateVariables @('AMUSE_REAL_THRY_LOCK')
+            Restore-OptInGateVariables $saved
+            # The caller never had the opt-in gate, so the restore must
+            # remove the name. The caller value must come back.
+            Test-Path 'Env:\AMUSE_REAL_THRY_LOCK' | Should -BeFalse
+            Test-Path 'Env:\AMUSE_DAO_INTEGRATION' | Should -BeTrue
+            [Environment]::GetEnvironmentVariable('AMUSE_DAO_INTEGRATION') | Should -Be 'keep-me'
         }
     }
 

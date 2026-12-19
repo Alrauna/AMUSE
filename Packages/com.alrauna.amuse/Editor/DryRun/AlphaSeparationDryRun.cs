@@ -10,6 +10,7 @@ using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Runtime;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
@@ -118,6 +119,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         private string _inFlightRendererName;
         private IReadOnlyList<Material> _inFlightAdmittedLive;
         private IReadOnlyList<BlockStateEntry> _inFlightBlockState;
+        private Poiyomi100ColorEvidence _inFlightColors;
         private CapturedAnimationEvidence _inFlightEvidence;
         private RuntimeStateResolution.ResolvedRuntimeStates _inFlightResolved;
         private string _inFlightRendererKey;
@@ -555,6 +557,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             _inFlightRendererName = null;
             _inFlightAdmittedLive = null;
             _inFlightBlockState = null;
+            _inFlightColors = null;
             _inFlightEvidence = null;
             _inFlightResolved = null;
             _inFlightRendererKey = null;
@@ -612,9 +615,9 @@ namespace Alrauna.Amuse.Editor.DryRun
             // facts with no capture, so the composite key can be built
             // before any GPU work.
             var refreshOnly = Probe(
-                renderer, rendererPath, rendererTypeName, out var admittedLive);
+                renderer, rendererPath, rendererTypeName, out var admittedLive, out var probeEvidence);
             var body = BuildRendererBody(
-                renderer, rendererPath, rendererTypeName, admittedLive);
+                renderer, rendererPath, rendererTypeName, admittedLive, probeEvidence, out var colors);
             var rendererKey = body;
             var composite = DryRunFingerprint.Composite(_avatarKey, rendererKey);
 
@@ -768,6 +771,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             _inFlightRendererName = renderer.gameObject.name;
             _inFlightAdmittedLive = admittedLive;
             _inFlightBlockState = blockState;
+            _inFlightColors = colors;
             _inFlightEvidence = evidence;
             _inFlightResolved = resolved;
             _inFlightRendererKey = rendererKey;
@@ -876,7 +880,8 @@ namespace Alrauna.Amuse.Editor.DryRun
                     alreadyOpaqueBySlot,
                     coverageVectors.CoveragePercentsBySlot,
                     coverageVectors.PreservePercentsBySlot,
-                    separatorOffBySlot);
+                    separatorOffBySlot,
+                    UnsupportedConversions(plan, coverageVectors.PreservePercentsBySlot, alreadyOpaqueBySlot));
                 var rows = DryRunRowBuilder.BuildRows(
                     _inFlightRenderer,
                     _inFlightRendererPath,
@@ -985,9 +990,9 @@ namespace Alrauna.Amuse.Editor.DryRun
             Renderer renderer,
             string rendererPath,
             string rendererTypeName,
-            out IReadOnlyList<Material> admittedLive)
+            out IReadOnlyList<Material> admittedLive, out CapturedAnimationEvidence probeEvidence)
         {
-            CaptureFor(
+            probeEvidence = CaptureFor(
                 rendererPath,
                 renderer.sharedMaterials,
                 ProbeCapturer,
@@ -1635,18 +1640,24 @@ namespace Alrauna.Amuse.Editor.DryRun
         }
 
         /// <summary>
-        /// Checks whether the original shader tag names an admitted locked
+        /// Checks whether the original shader tags name an admitted locked
         /// original. The check reads the admitted rows (K8.4,
         /// docs/superpowers/specs/2026-10-23-poiyomi-per-shader-
         /// attestation-design.md), so the dry run cannot promise a
-        /// recovery the build refuses.
+        /// recovery the build refuses. The GUID tag decides together with
+        /// the name tag, because the Poiyomi 10.0 main shader shares its
+        /// name with the 9.3.64 release row (2026-12-17 Poiyomi 10.0 row
+        /// measurement, docs/decisions.md "Attestation").
         /// </summary>
         private static bool IsAttestedOriginalShader(Material material)
         {
-            var tag = material.GetTag(
-                LockedMaterialIdentity.OriginalShaderTagName, true, null);
-            return PoiyomiSourceAttestation
-                .IsLockedOriginalAdmittedName(tag);
+            return PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                material.GetTag(
+                    LockedMaterialIdentity.OriginalShaderTagName, true, null),
+                material.GetTag(
+                    LockedMaterialIdentity.OriginalShaderGuidTagName,
+                    true,
+                    null));
         }
 
         private static bool HasUnreadableAlphaStreamingTexture(Material material)
@@ -1745,6 +1756,35 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
         }
 
+        // Use the actual mapping choice, not the presence of a Two Pass
+        // material. A refused swap value can ride a convertible sibling if
+        // its identity mapping also survives the destination block.
+        private bool[] UnsupportedConversions(MeshSeparationPlan plan,
+            IReadOnlyList<int> preserve, bool[] alreadyOpaque)
+        {
+            if (_inFlightColors == null) return null;
+            var conversion = new AlphaSeparationPreparation.ConversionContext(
+                _inFlightEvidence, _inFlightAdmittedLive, _inFlightRendererPath,
+                _inFlightRendererTypeName, _allowDepthTestChange, _inFlightColors);
+            bool[] unsupported = null;
+            foreach (var group in plan.Submeshes.GroupBy(entry => entry.SourceMaterialBindingIndex))
+            {
+                var slot = group.Key;
+                var materials = _inFlightResolved.Slots[slot];
+                if (!materials.AdmittedMaterialIndices.Any(index =>
+                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(_inFlightEvidence.AdmittedMaterials[index])))
+                    continue;
+                var split = group.Any(entry => entry.Disposition == SubmeshSeparationDisposition.Split) &&
+                    !SlotTransformDecision.PreserveSlotQualifies(group.ToList(), preserve[slot]);
+                var refusal = conversion.MapSlot(materials, split, out var mapping);
+                alreadyOpaque[slot] = refusal == AlphaSeparationSlotRefusal.None && !mapping.HasConversion;
+                if (refusal == AlphaSeparationSlotRefusal.None) continue;
+                unsupported ??= new bool[_inFlightResolved.Slots.Count];
+                unsupported[slot] = true;
+            }
+            return unsupported;
+        }
+
         /// <summary>
         /// The per-slot already-opaque flags, read only, through the same
         /// per-family eligibility entries the conversion path consults:
@@ -1753,7 +1793,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         /// state carries every canonical opacity fact. Every other family
         /// keeps the verdict ladder's own answer.
         /// </summary>
-        private static bool[] DeriveAlreadyOpaqueBySlot(
+        internal static bool[] DeriveAlreadyOpaqueBySlot(
             RuntimeStateResolution.ResolvedRuntimeStates resolved,
             CapturedAnimationEvidence evidence,
             IReadOnlyList<Material> admittedLive,
@@ -1763,11 +1803,8 @@ namespace Alrauna.Amuse.Editor.DryRun
             bool allowDepthTestChange)
         {
             var flags = new bool[resolved.CurrentMaterials.Count];
-            var conversionBindings = ConversionBindingsFor(
-                evidence,
-                rendererPath,
-                PoiyomiOpaqueConversion.ConversionEvidenceRequest,
-                rendererTypeName);
+            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> nineThreeBindings = null;
+            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> tenZeroBindings = null;
             for (var slot = 0; slot < flags.Length; slot++)
             {
                 var captured = resolved.CurrentMaterials[slot];
@@ -1782,7 +1819,21 @@ namespace Alrauna.Amuse.Editor.DryRun
                     continue;
                 }
 
+                // The 9.3 opaque rule reads only a record that passed the
+                // 9.3 gate. A measured 10.0 record keeps the family but
+                // never takes the 9.3 verdict: an admitted 10.0 record
+                // takes the 10.0 verdict, and any other one takes none
+                // (2026-12-18 Poiyomi 10.0 alpha review).
                 if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi)
+                {
+                    continue;
+                }
+
+                var tenZero =
+                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
+                if (!tenZero &&
+                    UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
+                        captured))
                 {
                     continue;
                 }
@@ -1798,10 +1849,17 @@ namespace Alrauna.Amuse.Editor.DryRun
                     continue;
                 }
 
+                var conversionBindings = tenZero
+                    ? (tenZeroBindings ??= ConversionBindingsFor(evidence, rendererPath,
+                        Poiyomi100OpaqueConversion.WriteRequest, rendererTypeName))
+                    : (nineThreeBindings ??= ConversionBindingsFor(evidence, rendererPath,
+                        PoiyomiOpaqueConversion.ConversionEvidenceRequest, rendererTypeName));
                 if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
                         captured,
                         conversionBindings,
-                        PoiyomiOpaqueConversion.ConversionEvidenceRequest,
+                        tenZero
+                            ? Poiyomi100OpaqueConversion.ConversionEvidenceRequest
+                            : PoiyomiOpaqueConversion.ConversionEvidenceRequest,
                         out var derived,
                         out _,
                         UnityAnimationEvidenceCapture.TextureScaleOffsetSuffix,
@@ -1814,10 +1872,12 @@ namespace Alrauna.Amuse.Editor.DryRun
 
                 EffectiveRenderState.ReadEffectiveRenderState(
                     live, out var queue, out var renderType);
-                flags[slot] =
-                    PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
+                var eligibility = tenZero
+                    ? Poiyomi100OpaqueConversion.EvaluateVerifiedEligibility(
                         derived, queue, renderType, allowDepthTestChange)
-                        .Outcome ==
+                    : PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
+                        derived, queue, renderType, allowDepthTestChange);
+                flags[slot] = eligibility.Outcome ==
                     PoiyomiOpaqueConversionOutcome.AlreadyOpaque;
             }
 
@@ -1953,7 +2013,9 @@ namespace Alrauna.Amuse.Editor.DryRun
             Renderer renderer,
             string rendererPath,
             string rendererTypeName,
-            IReadOnlyList<Material> admittedLive)
+            IReadOnlyList<Material> admittedLive,
+            CapturedAnimationEvidence probeEvidence,
+            out Poiyomi100ColorEvidence colors)
         {
             var mesh = RendererMesh(renderer);
             var parts = new List<string>
@@ -1962,7 +2024,8 @@ namespace Alrauna.Amuse.Editor.DryRun
                 rendererTypeName,
                 mesh != null ? AssetIdentity(mesh) : "null"
             };
-            foreach (var material in renderer.sharedMaterials)
+            var current = renderer.sharedMaterials;
+            foreach (var material in current)
             {
                 parts.Add(AssetIdentity(material));
                 if (LockedMaterialIdentity.RecognizedLockedIdentity(
@@ -2008,6 +2071,11 @@ namespace Alrauna.Amuse.Editor.DryRun
                     + ":" + entry.VectorValue
                     + ":" + AssetIdentity(entry.TextureValue));
             }
+
+            // Capture both winning stores before lookup. A renderer-wide
+            // value masked at the original index may reach a new index.
+            colors = Poiyomi100ColorEvidence.Capture(renderer, admittedLive, probeEvidence, rendererPath, rendererTypeName);
+            colors?.AppendFingerprint(parts, probeEvidence, rendererPath, rendererTypeName);
 
             return string.Join(BodySeparator, parts);
         }

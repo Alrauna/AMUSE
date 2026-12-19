@@ -194,6 +194,46 @@ namespace Alrauna.Amuse.Editor.Host
 
             return found;
         }
+        // A swap can read a scalar that the current shader never declares.
+        // Probe the requested names directly, not the current shader schema.
+        // Unity uses the indexed block instead of the wide block if present.
+        // A split's appended index has no indexed block. Record its inputs
+        // separately so an override hidden at the old index is revalidated too.
+        internal static IReadOnlyList<BlockStateEntry> CaptureScalarOverrides(
+            Renderer renderer, int slotIndex, string[] names, out bool indexed)
+        {
+            indexed = false;
+            if (!renderer.HasPropertyBlock()) return Array.Empty<BlockStateEntry>();
+
+            var block = new MaterialPropertyBlock();
+            List<BlockStateEntry> entries = null;
+            renderer.GetPropertyBlock(block, slotIndex);
+            indexed = !block.isEmpty;
+            if (!indexed) renderer.GetPropertyBlock(block);
+            Record(slotIndex);
+            if (indexed)
+            {
+                renderer.GetPropertyBlock(block);
+                Record(-1);
+            }
+
+            if (entries == null) return Array.Empty<BlockStateEntry>();
+            return entries.AsReadOnly();
+
+            void Record(int index)
+            {
+                foreach (var name in names)
+                {
+                    if (!block.HasProperty(name)) continue;
+                    entries ??= new List<BlockStateEntry>();
+                    // A non-scalar override is not evidence for a float.
+                    entries.Add(new BlockStateEntry(index, name, ShaderPropertyType.Float,
+                        block.HasFloat(name) ? block.GetFloat(name) : float.NaN,
+                        default, default, null));
+                }
+            }
+        }
+
         /// <summary>
         /// Snapshots the renderer's effective block state: for every slot,
         /// the winning value of each schema entry that slot's material's
@@ -305,7 +345,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
         }
 
-        private readonly struct SchemaEntry
+        internal readonly struct SchemaEntry
         {
             internal SchemaEntry(string name, ShaderPropertyType type)
             {
@@ -317,7 +357,7 @@ namespace Alrauna.Amuse.Editor.Host
             internal ShaderPropertyType Type { get; }
         }
 
-        private static List<SchemaEntry> SchemaFor(
+        internal static List<SchemaEntry> SchemaFor(
             Material material,
             Dictionary<Shader, List<SchemaEntry>> schemas)
         {

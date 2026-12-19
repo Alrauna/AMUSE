@@ -3044,6 +3044,126 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        // --- Falsifier: an admitted 10.0 slot kept off the relevance. ---
+        /// <summary>
+        /// An admitted Poiyomi 10.0.29 material shares the renderer with a
+        /// convertible lilToon cutout slot. The 10.0 slot proves opaque
+        /// through the 10.0 frontend and converts through the 10.0
+        /// conversion, which writes <c>_AddSrcBlend</c>. Its conversion
+        /// request must join the renderer's conversion relevance, so an
+        /// additive-layer curve on that property refuses the candidate
+        /// slots, as it does beside a 9.3 Poiyomi slot. A relevance that
+        /// skipped every measured 10.0 record would convert the 10.0 slot
+        /// under an animated blend factor it never read (2026-12-18
+        /// Poiyomi 10.0 alpha review).
+        /// </summary>
+        [Test]
+        public void AnAdmittedTenZeroPoiyomiSlotJoinsTheConversionRelevance()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject(
+                "AMUSE ten zero sibling conversion relevance");
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            Material cutout = null;
+            Material tenZero = null;
+            Mesh mesh = null;
+            AnimationClip clip = null;
+            AnimatorController controller = null;
+            AmusePlatformFinishState amuse = null;
+            var fixtures = new LilToonCutoutConversionFixtures();
+
+            try
+            {
+                fixtures.BaseSetUp();
+                cutout = new Material(LoadInstalledLilToonShader(
+                    LilToonSourceAttestation.CutoutShaderGuid,
+                    "lilToon cutout shader"));
+                cutout.SetTexture(
+                    "_MainTex",
+                    fixtures.ImportFullyOpaqueMipmap(
+                        "ten_zero_sibling_cutout"));
+                var tenZeroPath = AssetDatabase.GUIDToAssetPath(
+                    PoiyomiSourceAttestation.TenZeroMainShaderGuid);
+                Assert.That(
+                    tenZeroPath, Is.Not.Empty,
+                    "fixture precondition: the installed Poiyomi 10.0 " +
+                    "shader must resolve by its GUID");
+                tenZero = new Material(
+                    AssetDatabase.LoadAssetAtPath<Shader>(tenZeroPath));
+                AddTwoTriangleRenderer(root, cutout, tenZero, out mesh);
+                mesh.uv = new[]
+                {
+                    new Vector2(0.25f, 0.25f),
+                    new Vector2(0.75f, 0.25f),
+                    new Vector2(0.25f, 0.75f),
+                    new Vector2(0.25f, 0.25f),
+                    new Vector2(0.75f, 0.25f),
+                    new Vector2(0.25f, 0.75f),
+                };
+                Assert.That(
+                    cutout.HasProperty("_AddSrcBlend"), Is.False,
+                    "fixture precondition: the curve must name a " +
+                    "Poiyomi-only conversion property");
+                clip = NewFloatClip(
+                    "AMUSE ten zero add blend under additive layer",
+                    string.Empty,
+                    "material._AddSrcBlend",
+                    1f);
+                controller = AlphaSeparationTestLifecycle.NewController(
+                    root, "AMUSE ten zero sibling graph", clip);
+                var layers = controller.layers;
+                layers[0].blendingMode =
+                    AnimatorLayerBlendingMode.Additive;
+                controller.layers = layers;
+
+                amuse = RunProductionBarrier(root);
+
+                Assert.That(amuse.AvatarRefusal,
+                    Is.EqualTo(AvatarAnimationRefusal.None),
+                    "fixture precondition: the curve stays outside the " +
+                    "alpha request");
+                Assert.That(
+                    amuse.OpaqueCandidateTriangleCount, Is.EqualTo(2),
+                    "fixture precondition: the lilToon cutout slot and the " +
+                    "forced-opaque 10.0 slot both prove opaque");
+                Assert.That(
+                    amuse.SlotRefusalCount(
+                        AlphaSeparationSlotRefusal
+                            .ConversionStateUnderAdditiveLayer),
+                    Is.GreaterThan(0),
+                    "the 10.0 conversion reads _AddSrcBlend, so the curve " +
+                    "under an additive layer must refuse");
+                Assert.That(
+                    amuse.Separation == null ||
+                    !amuse.Separation.TryGetOpaque(tenZero, out _),
+                    Is.True,
+                    "the 10.0 material must not convert under the curve");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyGenerated(amuse);
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(
+                    root, controller);
+                if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+                UnityEngine.Object.DestroyImmediate(root);
+                if (cutout != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(cutout);
+                }
+
+                if (tenZero != null)
+                {
+                    UnityEngine.Object.DestroyImmediate(tenZero);
+                }
+
+                if (clip != null) UnityEngine.Object.DestroyImmediate(clip);
+                if (controller != null)
+                    DestroyControllerGraph(controller);
+                fixtures.BaseTearDown();
+            }
+        }
+
         // --- Final review, Important: the Multi boundary is reachable and
         // --- fail-closed until the rows land -------------------------------
 

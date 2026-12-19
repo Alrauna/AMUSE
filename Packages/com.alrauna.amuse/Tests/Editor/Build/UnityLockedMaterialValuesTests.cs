@@ -108,6 +108,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             };
             var source = new AlignedLockedSource(
                 PoiyomiLockEra.Bundled9364,
+                PoiyomiShaderGeneration.V93,
                 null,
                 new Dictionary<string, LockedPropertyState>
                 {

@@ -74,6 +74,51 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             return Track(new Material(LoadInstalledShader(twoPass)));
         }
 
+        /// <summary>
+        /// A fresh material of one installed Poiyomi 10.0 row. The
+        /// 10.0 route tests share the capture of this fixture.
+        /// </summary>
+        internal Material NewTenZeroMaterial(bool twoPass)
+        {
+            var guid = twoPass
+                ? PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid
+                : PoiyomiSourceAttestation.TenZeroMainShaderGuid;
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "asset must resolve by its GUID");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            Assert.That(
+                shader, Is.Not.Null,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "asset must load");
+            return Track(new Material(shader));
+        }
+
+        /// <summary>
+        /// A locked stand-in whose tags name the 10.0 main row as its
+        /// original. The stand-in shader lives in the fixture folder,
+        /// which the tear down deletes.
+        /// </summary>
+        internal Material NewLockedTenZeroStandIn()
+        {
+            var shader = TestShaderWriter.WriteStandInShader(
+                TempFolder + "/LockedTenZeroStandIn.shader",
+                "Hidden/Locked/Alrauna/AmuseTests/PoiyomiReviewedTenZeroStandIn",
+                "_ShaderOptimizerEnabled (\"Lock\", Float) = 0");
+            var material = Track(new Material(shader));
+            material.SetFloat(
+                LockedMaterialIdentity.OptimizerEnabledPropertyName, 1f);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderTagName,
+                PoiyomiSourceAttestation.PoiyomiToonShaderName);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderGuidTagName,
+                PoiyomiSourceAttestation.TenZeroMainShaderGuid);
+            return material;
+        }
+
         private int _routeTextureCounter;
 
         /// <summary>
@@ -276,6 +321,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 new Material[] { Track(NewMaterial(false)) };
         }
 
+        /// <summary>
+        /// The default quad. It holds real UV1, UV2, and UV3 channels, so
+        /// a selector of 1, 2, or 3 reads a channel the mesh has. A test
+        /// of a missing channel passes its own mesh.
+        /// </summary>
         private static Mesh NewQuadMesh()
         {
             var mesh = new Mesh
@@ -295,6 +345,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     new Vector2(1f, 1f),
                 },
             };
+            var square = new List<Vector2>(mesh.uv);
+            for (var channel = 1; channel <= 3; channel++)
+            {
+                mesh.SetUVs(channel, square);
+            }
+
             mesh.SetTriangles(new[] { 0, 2, 1, 2, 3, 1 }, 0);
             return mesh;
         }

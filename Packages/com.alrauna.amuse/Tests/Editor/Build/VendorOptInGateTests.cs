@@ -4,7 +4,7 @@ using NUnit.Framework;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// Pins the vendor opt-in gate contract: the three documented
+    /// Pins the vendor opt-in gate contract: the documented
     /// variable names, the named skip for a variable that is not 1,
     /// and the pass-through when the variable equals 1. Both tests
     /// that touch the environment save the variable first and
@@ -18,6 +18,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 VendorOptInGate.RealThryLock,
                 Is.EqualTo("AMUSE_REAL_THRY_LOCK"));
+            Assert.That(
+                VendorOptInGate.Poiyomi10032,
+                Is.EqualTo("AMUSE_POIYOMI_10_0_32"));
             Assert.That(
                 VendorOptInGate.DaoIntegration,
                 Is.EqualTo("AMUSE_DAO_INTEGRATION"));

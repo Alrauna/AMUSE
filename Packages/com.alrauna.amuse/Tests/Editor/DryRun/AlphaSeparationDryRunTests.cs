@@ -17,6 +17,7 @@ using Alrauna.Amuse.Runtime;
 using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
@@ -1374,14 +1375,24 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         // --- Recorded-cause display precedence (PTM3) -----------------------
 
         /// <summary>
+        /// The bundled 9.3 main name. The locked fixtures record it as
+        /// the original shader name, because the 9.3.64 release name is
+        /// shared with the Poiyomi 10.0 main shader and passes the dry
+        /// run's tag gate only with a 9.3 GUID tag (2026-12-17 Poiyomi
+        /// 10.0 row measurement).
+        /// </summary>
+        private const string BundledMainShaderName =
+            ".poiyomi/Old Versions/9.3/Poiyomi Toon";
+
+        /// <summary>
         /// The name-tag-only locked fixture material. The locked stand-in
         /// shader carries the optimizer flag, and the original shader tag
         /// names the vendor shader without a resolvable asset reference.
         /// The capture therefore records a refused locked identity. The
-        /// tag defaults to the 9.3.64 release name.
+        /// tag defaults to the bundled 9.3 name.
         /// </summary>
         private Material NewNameTagOnlyLockedMaterial(
-            string originalShaderTag = ".poiyomi/Poiyomi Toon")
+            string originalShaderTag = BundledMainShaderName)
         {
             EnsurePoiyomiStandInShader();
             EnsureLockedPoiyomiStandInShader();
@@ -1861,6 +1872,19 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 "name-tag arm defers the slot");
         }
 
+        // Every measured row sharing these names now admits locked
+        // originals. This display-only decision never substitutes for
+        // the mirror or the build's GUID and source check.
+        [TestCase(".poiyomi/Poiyomi Toon")]
+        [TestCase(".poiyomi/Poiyomi Toon Two Pass")]
+        public void MeasuredTenZeroNameDefersBeforeTheMirrorDecides(string name)
+        {
+            var root = _scope.Track(NewAvatarRoot("amuse-dry-run-gate-ten-zero"));
+            var renderer = AddSkinnedRenderer(root, OneTriangleMesh(), NewNameTagOnlyLockedMaterial(name));
+            Assert.That(AlphaSeparationDryRun.IsSlotDeferred(
+                renderer, 0, SemanticsUnknownResult(), GateSlotEvidence()), Is.True);
+        }
+
         // The mirror half of the same stage 7 rule. A pair the mirror
         // refuses must not defer, also when the tag names the bundled
         // row. The scene is the locked-mirror gate scene with the
@@ -1890,14 +1914,265 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 Does.Contain(NoteKind.LockedMaterialNotReproducible));
         }
 
+        // --- Falsifier 54: a proven Two Pass slot advertises an impossible clone. ---
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void TenZeroTwoPassKeepsItsProofAndOnlyAMainSiblingCanConvert(bool twoPass, bool swap)
+        {
+            var root = _scope.Track(NewAvatarRoot("preview"));
+            var optimizer = AddOptimizer(root);
+            var main = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroMainShaderGuid))));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
+            var second = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid))));
+            second.SetFloat("_AlphaForceOpaque2", 1f);
+            AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), twoPass ? second : main);
+            if (swap)
+            {
+                var clip = _scope.Track(new AnimationClip());
+                AddSlotSwap(clip, 0, main, second);
+                root.AddComponent<Animator>().runtimeAnimatorController =
+                    _scope.Track(NewSingleLayerController("swap", clip, false));
+            }
+
+            var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+            Run(run);
+            var row = SlotRows(run).Single();
+            Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+            Assert.That(row.Sentence, Does.StartWith(twoPass ? "Refused:" : "Convertable:"));
+        }
+
+        // --- Falsifier 65: preview examines only the original index's boost. ---
+        [Test]
+        public void TenZeroPreviewRechecksTheAppendedBlockBehindAnIndex()
+        {
+            var root = _scope.Track(NewAvatarRoot("split preview"));
+            var optimizer = AddOptimizer(root);
+            var main = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
+            main.SetTexture("_MainTex", ImportHalfTexture("split_preview", 255));
+            main.SetFloat("_AlphaBoostFA", 0f);
+            var renderer = AddSkinnedRenderer(root, TwoTriangleMesh(), main);
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaBoostFA", 1f);
+            renderer.SetPropertyBlock(block, 0);
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            renderer.SetPropertyBlock(block);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            renderer.SetPropertyBlock(null);
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            main.SetFloat("_AlphaBoostFA", 1f);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+        }
+
+        // --- Falsifier 70: the current shader hides a swap-only alpha input. ---
+        [Test]
+        public void TenZeroPreviewRechecksHiddenPreForceInputsAndCurves()
+        {
+            var root = _scope.Track(NewAvatarRoot("mixed split preview"));
+            var optimizer = AddOptimizer(root);
+            var current = NewRealCutoutMaterial(ImportHalfTexture("mixed_split", 255), 0.5f);
+            var swap = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(true)));
+            swap.SetFloat("_AlphaForceOpaque", 1f);
+            swap.SetFloat("_AlphaForceOpaque2", 1f);
+            swap.SetFloat("_AlphaPremultiply", 1f);
+            swap.SetColor("_Color", new Color(1f, 1f, 1f, 0.5f));
+            var renderer = AddSkinnedRenderer(root, TwoTriangleMesh(), current);
+            var clip = _scope.Track(new AnimationClip());
+            AddSlotSwap(clip, 0, current, swap);
+            root.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(NewSingleLayerController("mixed", clip, false));
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaPremultiply", 1f);
+            renderer.SetPropertyBlock(block, 0);
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            block.SetFloat("_AlphaMod", 0.25f);
+            renderer.SetPropertyBlock(block);
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            renderer.SetPropertyBlock(block, 0);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            var path = AnimationUtility.CalculateTransformPath(renderer.transform, root.transform);
+            clip.SetCurve(path, typeof(SkinnedMeshRenderer), "material._AlphaPremultiply",
+                AnimationCurve.Constant(0f, 1f, 0f));
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            clip.SetCurve(path, typeof(SkinnedMeshRenderer), "material._AlphaPremultiply",
+                AnimationCurve.Constant(0f, 1f, 1f));
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            clip.SetCurve(path,
+                typeof(SkinnedMeshRenderer), "material._LightingMinLightBrightness",
+                AnimationCurve.Constant(0f, 1f, 0.5f));
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+        }
+
+        // --- Falsifier 58: preview ignores a boost that refuses the build. ---
+        [TestCase(0f)]
+        [TestCase(1f)]
+        public void TenZeroPreviewConsultsTheEffectiveForwardAddBoost(float boost)
+        {
+            var root = _scope.Track(NewAvatarRoot("preview"));
+            var optimizer = AddOptimizer(root);
+            var material = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroMainShaderGuid))));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(material, 3);
+            var renderer = AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), material);
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaBoostFA", boost);
+            renderer.SetPropertyBlock(block);
+            var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+            Run(run);
+            var row = SlotRows(run).Single();
+            Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+            Assert.That(row.Sentence, Does.StartWith(boost < 1f ? "Refused:" : "Convertable:"));
+        }
+
+        // --- Falsifier 60: an override hidden by the current shader survives a cached preview. ---
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TenZeroSwapBoostChangesAnExistingPreview(bool split)
+        {
+            var root = _scope.Track(NewAvatarRoot("mixed preview"));
+            var optimizer = AddOptimizer(root);
+            var current = NewRealCutoutMaterial(split ? ImportHalfTexture("mixed_color", 255) : null, 0.5f);
+            var swap = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(swap, 3);
+            swap.SetFloat("_AddBlendOp", 0f);
+            swap.SetFloat("_AlphaBoostFA", 0f);
+            var renderer = AddSkinnedRenderer(root, split ? TwoTriangleMesh() : _scope.Track(OneTriangleMesh()), current);
+            var clip = _scope.Track(new AnimationClip());
+            AddSlotSwap(clip, 0, current, swap);
+            root.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(NewSingleLayerController("mixed", clip, false));
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            Assert.That(Preview(), Does.StartWith(split ? "Splittable:" : "Convertable:"));
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AddBlendOp", 4f);
+            if (split) renderer.SetPropertyBlock(block, 0);
+            else renderer.SetPropertyBlock(block);
+            // F59 wideCutout: the cutout converts, the swap value maps to itself.
+            // A new index, unlike an in-place mapping, loses the indexed Max.
+            Assert.That(Preview(), Does.StartWith(split ? "Refused:" : "Convertable:"));
+        }
+
+        // --- Falsifier: an already-opaque read keyed on the family alone. ---
+        // The closed capture keeps a measured Poiyomi 10.0 material with
+        // the Poiyomi family. A read that checks only the family runs the
+        // 9.3 opaque rule on it, and a read that keeps every measured 10.0
+        // record off the opaque rules never answers it. Both materials
+        // below carry every canonical opacity fact. The 9.3 material is
+        // the no-op guard. The admitted 10.0.29 material takes the 10.0
+        // verdict through the 10.0 conversion (2026-12-18 Poiyomi 10.0
+        // alpha review).
+        [Test]
+        public void ATenZeroPoiyomiSlotTakesTheTenZeroAlreadyOpaqueVerdict()
+        {
+            Assert.That(
+                DeriveAlreadyOpaqueFor(
+                    PoiyomiSourceAttestation.CanonicalShaderGuid),
+                Is.EqualTo(new[] { true }),
+                "no-op guard: the bundled 9.3 material in the canonical " +
+                "opaque state classifies as already opaque");
+            Assert.That(
+                DeriveAlreadyOpaqueFor(
+                    PoiyomiSourceAttestation.TenZeroMainShaderGuid),
+                Is.EqualTo(new[] { true }),
+                "an admitted 10.0 slot takes the 10.0 already-opaque verdict");
+        }
+
+        /// <summary>
+        /// Runs the production capture over one material on the shader
+        /// that the GUID loads, in the canonical 9.3 opaque state, and
+        /// returns the dry run's already-opaque flags for its one slot.
+        /// </summary>
+        private bool[] DeriveAlreadyOpaqueFor(string shaderGuid)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(shaderGuid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed shader must resolve " +
+                "by its GUID");
+            var material = _scope.Track(new Material(
+                AssetDatabase.LoadAssetAtPath<Shader>(path)));
+            foreach (var (property, value) in
+                     PoiyomiOpaqueConversion.CanonicalOpaqueProperties)
+            {
+                material.SetFloat(property, value);
+            }
+
+            material.renderQueue = 2000;
+            material.SetOverrideTag("RenderType", "Opaque");
+
+            var root = _scope.Track(
+                new GameObject("amuse-dry-run-already-opaque"));
+            var bindings = VRChatPlatformAnimatorBindings.Instance;
+            var graph = CommittedControllerGraph.Enumerate(root, bindings);
+            var evidence = UnityAnimationEvidenceCapture.Capture(
+                string.Empty,
+                new[] { material },
+                graph,
+                bindings,
+                AlphaPolicyBounds.Inert,
+                out var admittedLive);
+            var current = evidence.CurrentMaterialIndices
+                .Select(index => evidence.AdmittedMaterials[index])
+                .ToList();
+            Assert.That(
+                current.Single().Family,
+                Is.EqualTo(CapturedAlphaMaterialFamily.Poiyomi),
+                "fixture precondition: the capture keeps the material in " +
+                "the Poiyomi family");
+            var resolved = new RuntimeStateResolution.ResolvedRuntimeStates(
+                RendererAnalysisRefusal.None,
+                current,
+                Array.Empty<CapturedMaterialSlotEvidence>(),
+                Array.Empty<SlotResolutionResult>());
+            return AlphaSeparationDryRun.DeriveAlreadyOpaqueBySlot(
+                resolved,
+                evidence,
+                admittedLive,
+                Array.Empty<BlockStateEntry>(),
+                string.Empty,
+                typeof(SkinnedMeshRenderer).FullName,
+                false);
+        }
+
         // --- Locked mirror gate (A8.5) ---------------------------------------
 
         /// <summary>
         /// One locked gate scene: the alignable fixture pair on one
         /// renderer slot. The recorded name tag names an admitted locked
         /// original, so the display-only locked arm trips the way a real
-        /// 9.3.64 lock trips it. The recorded GUID keeps the resolvable
-        /// synthetic original the mirror reads.
+        /// bundled 9.3 lock trips it. The recorded GUID keeps the
+        /// resolvable synthetic original the mirror reads.
         /// </summary>
         private sealed class LockedGatePair
         {
@@ -1915,7 +2190,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             var root = _scope.Track(NewAvatarRoot(
                 "amuse-dry-run-locked-gate-" + fixtureId));
             var renderer = AddSkinnedRenderer(
@@ -2250,7 +2525,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             var root = _scope.Track(NewAvatarRoot(
                 "amuse-dry-run-locked-holders-" + fixtureId));
             var first = AddSkinnedRenderer(root, OneTriangleMesh(), locked);
@@ -2473,7 +2748,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             var locked = _scope.Track(fixture.Locked("LockedCape"));
             locked.SetOverrideTag(
                 LockedMaterialIdentity.OriginalShaderTagName,
-                ".poiyomi/Poiyomi Toon");
+                BundledMainShaderName);
             AssertLockedGateGuard(fixture, locked);
 
             // The second slot holds a material the selector admits, so

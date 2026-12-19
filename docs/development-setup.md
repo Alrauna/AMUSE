@@ -71,6 +71,8 @@ Tests run through the Unity Test Runner, EditMode mode. Run a focused filter fir
 
 A suite fixture runs once before the first test of the product assembly. It fails the suite start when a locked vendor version mismatches its installed version, with both versions named. It records an absent optional vendor and an accepted patch drift inside the locked Thry line in one dated console line, never as a failure. A test whose own vendor is absent skips with the missing package and its locked version in the reason.
 
+The Poiyomi qualification gate has one exact exception as of 2026-12-19. The lock must still say 10.0.29. Unity must report 10.0.32. The suite checks the Main and Two Pass shader digests before it runs even one selected test. The run record shows both versions.
+
 After the last test, the product assembly prints one dated run record block. The block records the counts, the durations, the opt-in gates that were set, the gated fixtures the run excluded, the per-test skip reasons, the effective vendor environment, the observable scripting defines, and the changed setting lines. The record observes vendor writes and never prevents them.
 
 ### Vendor side effects and licenses
@@ -87,10 +89,69 @@ The installed vendors act on the project and on the editor. The suites record th
 Some fixtures write project-level vendor state. Each of them sits behind a named opt-in environment variable. An unset gate reports a named skip with its disclosure. Set a gate to 1 only in a disposable project, never in a project whose state matters.
 
 - `AMUSE_DAO_INTEGRATION`: the d4rkAvatarOptimizer combined-sequence tests. They delete project-level d4rkAvatarOptimizer output.
-- `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated end-to-end unlock-window tests on the two bundled Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
+- `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated unlock-window tests on the bundled and installed Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
+- `AMUSE_POIYOMI_10_0_32`: the Poiyomi Toon 10.0.32 source and feature checks. This selects a different package for the tests. It does not enable the real Thry lock or change which materials AMUSE accepts.
 - `AMUSE_PRODUCTION_ORDER_DISPATCH`: the production-order fixtures that build through the SDK callback dispatcher. The dispatcher runs VRCFury, and VRCFury writes generated controllers under `Packages/com.vrcfury.temp` during the build.
 - `AMUSE_REAL_LAC_PASS`: the ground check that runs the real Avatar Compressor pass. The pass writes generated build assets and reads the LAC editor preferences. The fixture freezes both preferences for its build and restores them.
 - `AMUSE_MERGE_MEASUREMENT`: the merge measurement that sets the Extra Memory values of the presets. It writes fixture assets under `Assets/AmuseMergeMeasurement` and deletes them at the end. It builds AssetBundles under `Build/AmuseMergeMeasurement` and keeps them. lilToon's build processor may rewrite its project settings during the bundle builds.
+
+### Check Poiyomi Toon 10.0.32 for a release
+
+As of 2026-12-19, normal runs check 10.0.29 and skip the 10.0.32 qualification fixture. Run the extra check in a new PowerShell 7 session at the root of a prepared checkout. Use a committed revision. The clone gets the other locked packages from that checkout. Do not run the package resolver in the clone.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$wt = (Get-Location).Path
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())
+$project = Join-Path $tmp 'project'
+git clone --quiet --no-hardlinks --single-branch $wt $project
+if ($LASTEXITCODE) { throw 'Clone failed' }
+$packages = Join-Path $project 'Packages'
+$manifest = Get-Content -Raw "$wt/Packages/vpm-manifest.json" | ConvertFrom-Json -AsHashtable
+foreach ($id in $manifest.locked.Keys) {
+    if ($id -ne 'com.poiyomi.toon') { Copy-Item -Recurse -Force "$wt/Packages/$id" $packages }
+}
+$index = Invoke-RestMethod 'https://poiyomi.github.io/vpm/index.json'
+$entry = $index.packages.'com.poiyomi.toon'.versions.'10.0.32'
+$url = 'https://github.com/poiyomi/PoiyomiToonShader/releases/download/v10.0.32/com.poiyomi.toon-10.0.32.zip'
+# The 2026-12-17 row measurement in docs/decisions.md
+$pin = 'e6cafd6d0f4dc43573874e38874d1caa211e8043ce0b6720efa08cbeaf506b60'
+if ($entry.url -cne $url -or $entry.zipSHA256 -ne $pin) { throw 'Unexpected release' }
+$zip = Join-Path $tmp 'toon.zip'
+Invoke-WebRequest $url -OutFile $zip
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $pin) { throw 'Wrong package bytes' }
+Expand-Archive $zip "$packages/com.poiyomi.toon"
+$toon = Get-Content -Raw "$packages/com.poiyomi.toon/package.json" | ConvertFrom-Json
+if ($toon.name -cne 'com.poiyomi.toon' -or $toon.version -cne '10.0.32') { throw 'Wrong package' }
+$oldGate = $env:AMUSE_POIYOMI_10_0_32
+$oldLock = $env:AMUSE_REAL_THRY_LOCK
+Remove-Item Env:AMUSE_REAL_THRY_LOCK -ErrorAction SilentlyContinue
+$env:AMUSE_POIYOMI_10_0_32 = '1'
+try {
+    unity open $project --batchmode --until-ready --timeout 600 --args '-force-d3d11 -noUpmNetwork'
+    if ($LASTEXITCODE) { throw 'Editor did not start' }
+}
+finally {
+    [Environment]::SetEnvironmentVariable('AMUSE_POIYOMI_10_0_32', ($oldGate ?? [NullString]::Value))
+    [Environment]::SetEnvironmentVariable('AMUSE_REAL_THRY_LOCK', ($oldLock ?? [NullString]::Value))
+}
+unity command console status --project-path $project
+unity command test run --mode editor --filter Poiyomi100PatchQualificationTests --project-path $project
+```
+
+Check that both qualification cases ran and passed. A skip is not evidence. A missing package, a wrong version or a different shader digest must fail. The two cases check alpha and atlas capture on Main and Two Pass. The gate does not admit a locked original.
+
+Use the same test command for each `Poiyomi100` fixture under `Tests/Editor`, one fixture at a time. Include the missing UV channel cases and the EarlyZ render cases. `Poiyomi100RealLockTests` must skip without the separate real lock gate. Also run `PoiyomiAttestationTests`, `PoiyomiSourceAttestationTests`, `AtlasUseCaptureTests` and `LockedMaterialIdentityTests`. Record the counts and any failures. Source checks alone do not qualify a feature.
+
+As of 2026-12-19, both measured releases also admit locked originals. To qualify locks separately, use a new disposable clone and set `AMUSE_REAL_THRY_LOCK` to `1` instead of removing it before launch. Keep the patch gate on. Only do this with permission to run the lock and its network call. Run `Poiyomi100RealLockTests` and the `RealLockedTenZero` cases. Check both builds. Main can convert to opaque. Two Pass must return to the locked original.
+
+Close only the disposable Editor. Delete the clone and zip after it exits.
+
+```powershell
+unity close $project --discard
+if ($LASTEXITCODE) { throw 'Check the disposable Editor before cleanup' }
+Remove-Item -Recurse -Force $tmp
+```
 
 ### Duration
 
@@ -143,7 +204,7 @@ The licensed jobs of both workflows share one concurrency group. They queue in o
 
 ### Opt-in gates in CI
 
-`scripts/ci/run-tests.ps1` unsets all four opt-in gates before every Editor run. The `-OptIn` parameter then sets only the named gates to 1 for the Editor process. The parameter accepts only the four gate names. The script restores the caller values after the run. As of 2026-11-20, `release.yml` passes `AMUSE_REAL_LAC_PASS` to the product run. `canary.yml` passes all four. The research run passes none. A Pester test for each workflow fails when a name leaves the step.
+As of 2026-12-19, `scripts/ci/run-tests.ps1` unsets five gates before every Editor run. They are the four vendor integration gates and `AMUSE_POIYOMI_10_0_32`. The `-OptIn` parameter accepts only those names. It sets only the named gates to 1 for the Editor process. The script restores the caller values after the run. `release.yml` passes `AMUSE_REAL_LAC_PASS` to the product run. `canary.yml` passes the four integration gates. Neither workflow selects 10.0.32. The research run passes none. A Pester test for each workflow fails when a name leaves the step.
 
 A test can skip itself for a gate. Its skip text starts with `The opt-in variable NAME is not set to 1.` As of 2026-11-14, a CI run allows only this kind of skip, and only for a gate that `-OptIn` did not set. The run fails in four cases. A skip names a gate that `-OptIn` set. That means the variable did not reach the test. A skip comes from an absent vendor package. CI installs every locked vendor, so that skip means an install broke. A skip has any other reason or no reason. The reader finds fewer skipped tests than the run counts. That means the reader is inert. The run prints one line per unset gate with its skip count. The check reads the skip reasons in `TestResults.xml`. A failure message holds the gate name or the reason text that the test author wrote. It holds no test name.
 

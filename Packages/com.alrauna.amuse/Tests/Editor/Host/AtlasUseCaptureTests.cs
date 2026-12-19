@@ -2,8 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using AlphaUnknownKind = Alrauna.Amuse.Editor.Semantics.AlphaUnknownKind;
+using CapturedAlphaMaterialFamily =
+    Alrauna.Amuse.Editor.Semantics.CapturedAlphaMaterialFamily;
+using RegisteredSourceIdentity =
+    Alrauna.Amuse.Editor.Semantics.RegisteredSourceIdentity;
+using UnityMaterialSemantics =
+    Alrauna.Amuse.Editor.Semantics.UnityMaterialSemantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -233,6 +242,17 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         {
             var mesh = NewQuadMesh();
             mesh.SetUVs(1, new List<Vector2>(FullSquareQuadUvs()));
+            return mesh;
+        }
+
+        /// <summary>
+        /// A quad mesh with UV0 and one extra channel. The extra channel
+        /// is present, so a read of it keeps today's outcome.
+        /// </summary>
+        private static Mesh NewQuadWithUv0And(int channel)
+        {
+            var mesh = NewQuadMesh();
+            mesh.SetUVs(channel, new List<Vector2>(FullSquareQuadUvs()));
             return mesh;
         }
 
@@ -1118,6 +1138,205 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             AssertRefused(outcome, AtlasUseRefusal.UnattestedShader);
         }
 
+        // --- Poiyomi 10.0 rows -----------------------------------------------
+
+        private const string TenZeroMainGuid =
+            "e9f30272e2d12c945851329f504df73d";
+
+        private const string TenZeroTwoPassGuid =
+            "997f84ffc30f9ca439a796739ced421c";
+
+        private const string TenZeroLockedStandInShaderName =
+            "Hidden/Locked/Alrauna/AmuseTests/AtlasTenZeroLockedStandIn";
+
+        private static Shader LoadInstalledTenZeroShader(string guid)
+        {
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "must resolve by its package GUID");
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            Assert.That(
+                shader, Is.Not.Null,
+                "fixture precondition: the installed Poiyomi 10.0 shader " +
+                "must load");
+            return shader;
+        }
+
+        private GameObject NewTenZeroRoot(Shader shader, string name)
+        {
+            var root = Track(new GameObject(name));
+            var material = Track(new Material(shader));
+            material.SetTexture("_MainTex", ImportMainTexture(name));
+            AddSkinnedRenderer(
+                root, "Body", Track(NewQuadMesh()), new[] { material });
+            return root;
+        }
+
+        // --- Falsifier 1: a gate that checks the hash only. A 10.0 material never gets a 9.3 route table. ---
+        // Both measured releases use the 10.0 table (P10-AT-083).
+        [TestCase(TenZeroMainGuid)]
+        [TestCase(TenZeroTwoPassGuid)]
+        public void ATenZeroMaterialTakesOnlyTheTenZeroRouteTable(
+            string guid)
+        {
+            var root = NewTenZeroRoot(
+                LoadInstalledTenZeroShader(guid), "ten_zero_atlas");
+            var material = root
+                .GetComponentInChildren<SkinnedMeshRenderer>()
+                .sharedMaterial;
+
+            Assert.That(
+                AtlasUseCapture.AttestRow(material, out _, out var table),
+                Is.EqualTo(AtlasUseRefusal.None));
+            Assert.That(
+                table,
+                Is.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .Poiyomi100ReviewedMainColor));
+            Assert.That(
+                table,
+                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .PoiyomiMainColor));
+            Assert.That(
+                table,
+                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
+                    .PoiyomiReviewedMainColor));
+            AssertAdmitted(SingleOutcome(CaptureUses(root)));
+        }
+
+        // --- Review Focus 2: an unmeasured 10.0 byte stream. ---
+        // The test changes one byte of the installed 10.0 file on disk,
+        // keeps the length, and restores the bytes and the write time in
+        // the finally block, so the asset database never sees a change.
+        // The production recipe reads the file text, so the changed byte
+        // reaches every gate.
+        [Test]
+        public void ATenZeroShaderWithOneChangedByteRefusesEveryFeatureWithoutConsent()
+        {
+            var shader = LoadInstalledTenZeroShader(TenZeroMainGuid);
+            var path = AssetDatabase.GetAssetPath(shader);
+            var root = NewTenZeroRoot(shader, "ten_zero_changed_byte");
+            var material = root
+                .GetComponentInChildren<SkinnedMeshRenderer>()
+                .sharedMaterial;
+            var locked = NewTenZeroLockedStandIn(shader.name);
+
+            // Both measured releases must pass all three gates before the edit.
+            AssertAdmitted(SingleOutcome(CaptureUses(root)));
+            Assert.That(
+                UnityMaterialSemantics.AnalyzeAlphaMaterial(
+                    UnityMaterialSemantics.CaptureAlphaMaterials(
+                        new[] { material })[0])
+                    .Semantics.Alpha.IsComplete,
+                Is.True,
+                "fixture precondition: the unchanged bytes match the " +
+                "10.0 row, whose alpha the 10.0 frontend proves");
+            Assert.That(
+                LockedMaterialIdentity.OriginalShaderAttested(locked),
+                Is.True, "the unchanged locked original must attest");
+
+            var original = File.ReadAllBytes(path);
+            var stamp = File.GetLastWriteTimeUtc(path);
+            var changed = (byte[])original.Clone();
+            changed[IndexOfAscii(changed, "Properties")] = (byte)'p';
+            try
+            {
+                File.WriteAllBytes(path, changed);
+                PoiyomiSourceAttestation.ClearSourceHashMemo();
+
+                AssertRefused(
+                    SingleOutcome(CaptureUses(root)),
+                    AtlasUseRefusal.UnattestedShader);
+
+                var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
+                    new[] { material });
+                Assert.That(
+                    UnityMaterialSemantics.AnalyzeAlphaMaterial(captured[0])
+                        .AlphaUnknownReason.Kind,
+                    Is.EqualTo(AlphaUnknownKind.UnattestedShader));
+
+                var consent = UnityMaterialSemantics.CollectTransferConsent(
+                    new[] { material });
+                Assert.That(
+                    consent.Subjects, Is.Empty,
+                    "Poiyomi has no version consent");
+                Assert.That(consent.GrantedShaderNames, Is.Empty);
+                UnityMaterialSemantics
+                    .TryCaptureClosedAlphaMaterialsTransferred(
+                        new[] { material },
+                        new[] { CapturedAlphaMaterialFamily.Poiyomi },
+                        PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                        AlphaPolicyBounds.Inert,
+                        consent.GrantedShaderNames,
+                        out var transferred,
+                        RegisteredSourceIdentity.Resolve);
+                Assert.That(
+                    transferred.UnattestedOrdinals,
+                    Is.EqualTo(new[] { 0 }),
+                    "the build's capturer must not admit the changed " +
+                    "bytes");
+
+                Assert.That(
+                    LockedMaterialIdentity.PreCheckRefusal(locked),
+                    Is.EqualTo(
+                        RendererAnalysisRefusal
+                            .LockedPoiyomiOriginalShaderUnattested));
+            }
+            finally
+            {
+                File.WriteAllBytes(path, original);
+                File.SetLastWriteTimeUtc(path, stamp);
+                PoiyomiSourceAttestation.ClearSourceHashMemo();
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+                Assert.That(File.GetLastWriteTimeUtc(path), Is.EqualTo(stamp));
+            }
+        }
+
+        /// <summary>
+        /// A synthetic locked material whose identity tags name the
+        /// installed 10.0 main shader. No in-memory shader can carry the
+        /// locked name prefix, so the fixture writes a stand-in asset.
+        /// </summary>
+        private Material NewTenZeroLockedStandIn(string originalName)
+        {
+            var lockedShader = TestShaderWriter.WriteStandInShader(
+                TempFolder + "/AtlasTenZeroLockedStandIn.shader",
+                TenZeroLockedStandInShaderName,
+                "_ShaderOptimizerEnabled (\"Lock\", Float) = 0");
+            var material = Track(new Material(lockedShader));
+            material.SetFloat(
+                LockedMaterialIdentity.OptimizerEnabledPropertyName, 1f);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderTagName, originalName);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderGuidTagName,
+                TenZeroMainGuid);
+            return material;
+        }
+
+        private static int IndexOfAscii(byte[] bytes, string text)
+        {
+            var needle = Encoding.ASCII.GetBytes(text);
+            for (var start = 0; start + needle.Length <= bytes.Length; start++)
+            {
+                var match = true;
+                for (var k = 0; k < needle.Length && match; k++)
+                {
+                    match = bytes[start + k] == needle[k];
+                }
+
+                if (match)
+                {
+                    return start;
+                }
+            }
+
+            throw new InvalidOperationException(
+                "fixture precondition: the shader text holds '" + text +
+                "'");
+        }
+
         // --- the member texture ---------------------------------------------
 
         [Test]
@@ -1900,12 +2119,50 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             AssertRefused(outcome, AtlasUseRefusal.RequiredValueNotHeld);
         }
 
+        // --- Falsifier: a lilToon UDIM discard on a missing channel ---
+        // Unity feeds UV0 to a missing mesh channel, and the atlas
+        // rewrites UV0, so the discard grid would follow the page.
+        [TestCase(1f, "UV1")]
+        [TestCase(2f, "UV2")]
+        [TestCase(3f, "UV3")]
+        public void LilToonUdimDiscardOnAMissingChannelRefuses(
+            float selector, string channel)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UDIMDiscardUV", selector);
+            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_UDIMDiscardUV'").And.Contain(channel));
+        }
+
+        // No-op guard: the named channel is present.
+        [TestCase(1f)]
+        [TestCase(2f)]
+        [TestCase(3f)]
+        public void LilToonUdimDiscardOnAPresentChannelIsAdmitted(
+            float selector)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0And((int)selector));
+            fixture.Material.SetFloat("_UDIMDiscardUV", selector);
+            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // No-op guard: a grid without a row flag discards nothing.
         [Test]
-        public void LilToonUdimDiscardOnUv1IsAdmitted()
+        public void LilToonUdimSelectorWithoutRowFlagsOnAMissingUv1IsAdmitted()
         {
             var fixture = NewLilToonFixture();
             fixture.Material.SetFloat("_UDIMDiscardUV", 1f);
-            fixture.Material.SetFloat("_UDIMDiscardRow0_0", 1f);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));
 
@@ -1949,12 +2206,86 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             AssertRefused(outcome, AtlasUseRefusal.RequiredValueNotHeld);
         }
 
-        [Test]
-        public void LilToonIdMaskFromUv1IsAdmitted()
+        // --- Falsifier: a lilToon ID mask source on a missing channel ---
+        // The shader truncates the source to an integer. 1 to 7 read UV1
+        // to UV7, and a missing channel reads UV0.
+        [TestCase(1f, "UV1")]
+        [TestCase(1.5f, "UV1")]
+        [TestCase(4f, "UV4")]
+        [TestCase(7f, "UV7")]
+        public void LilToonIdMaskFromAMissingChannelRefuses(
+            float source, string channel)
         {
             var fixture = NewLilToonFixture();
-            fixture.Material.SetFloat("_IDMaskFrom", 1f);
+            fixture.Material.SetFloat("_IDMaskFrom", source);
             fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_IDMaskFrom'").And.Contain(channel));
+        }
+
+        // No-op guard: the channel the source picks is present.
+        [TestCase(1f)]
+        [TestCase(1.5f)]
+        [TestCase(4f)]
+        [TestCase(7f)]
+        public void LilToonIdMaskFromAPresentChannelIsAdmitted(float source)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0And((int)source));
+            fixture.Material.SetFloat("_IDMaskFrom", source);
+            fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // No-op guard: source 8 reads the vertex ID, not a mesh channel.
+        [Test]
+        public void LilToonIdMaskFromTheVertexIdIsAdmitted()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_IDMaskFrom", 8f);
+            fixture.Material.SetFloat("_IDMask1", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertAdmitted(outcome);
+        }
+
+        // --- Falsifier: an empty lilToon Main2nd layer on a missing UV1 ---
+        // The decal mask reads the layer coordinate with no texture
+        // assigned.
+        [Test]
+        public void LilToonEmptyMain2ndDecalOnAMissingUv1Refuses()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseMain2ndTex", 1f);
+            fixture.Material.SetFloat("_Main2ndTex_UVMode", 1f);
+            fixture.Material.SetFloat("_Main2ndTexIsDecal", 1f);
+
+            var outcome = SingleOutcome(CaptureUses(fixture.Root));
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'_Main2ndTex_UVMode'").And.Contain("UV1"));
+        }
+
+        // No-op guard: the same layer on a mesh with UV1.
+        [Test]
+        public void LilToonEmptyMain2ndDecalOnAPresentUv1IsAdmitted()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Renderer.sharedMesh = Track(NewQuadWithUv0AndUv1());
+            fixture.Material.SetFloat("_UseMain2ndTex", 1f);
+            fixture.Material.SetFloat("_Main2ndTex_UVMode", 1f);
+            fixture.Material.SetFloat("_Main2ndTexIsDecal", 1f);
 
             var outcome = SingleOutcome(CaptureUses(fixture.Root));
 
@@ -2195,6 +2526,54 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 "not split groups");
         }
 
+        // Falsifier 36: the block can turn on a material-inert route.
+        [Test]
+        public void LilToonBlockActivatedBumpMapRefuses(
+            [Values(false, true)] bool rendererWide)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseBumpMap", 0f);
+            Assert.That(fixture.Material.GetTexture("_BumpMap"), Is.Null);
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_BumpMap", ImportRouteTexture("switched bump", 32));
+            fixture.Renderer.SetPropertyBlock(block);
+            AssertAdmitted(CaptureLilToon(fixture));
+
+            fixture.Renderer.SetPropertyBlock(null);
+            block.SetFloat("_UseBumpMap", 1f);
+            if (rendererWide)
+            {
+                fixture.Renderer.SetPropertyBlock(block);
+            }
+            else
+            {
+                fixture.Renderer.SetPropertyBlock(block, 0);
+            }
+
+            AssertRefused(
+                CaptureLilToon(fixture),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty);
+        }
+
+        // Falsifier 35, shared capture: a block can also supply
+        // lilToon's bump map while the material slot is empty.
+        [Test]
+        public void LilToonBlockOnlyBumpMapRefusesWhenActive()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseBumpMap", 1f);
+            Assert.That(fixture.Material.GetTexture("_BumpMap"), Is.Null);
+            AssertAdmitted(CaptureLilToon(fixture));
+
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_BumpMap", ImportRouteTexture("block bump", 32));
+            fixture.Renderer.SetPropertyBlock(block);
+
+            AssertRefused(
+                CaptureLilToon(fixture),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty);
+        }
+
         [Test]
         public void BumpMapAtHalfSizeBecomesACompanion()
         {
@@ -2257,6 +2636,7 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             var second = NewLilToonFixture();
             foreach (var fixture in new[] { first, second })
             {
+                fixture.Renderer.sharedMesh = Track(NewQuadWithUv0AndUv1());
                 fixture.Material.SetFloat("_UseEmission", 1f);
                 fixture.Material.SetFloat("_EmissionMap_UVMode", 1f);
             }
@@ -2276,6 +2656,32 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 Is.Not.EqualTo(firstOutcome.Use.MaterialKey),
                 "a texture on another UV channel stays bound, so it must" +
                 " split groups");
+        }
+
+        /// <summary>
+        /// Unity feeds UV0 to a shader input whose mesh channel is
+        /// missing. lilToon UV modes 1 to 3 read UV1 to UV3, so a mode
+        /// on a missing channel reads UV0, which the atlas rewrites.
+        /// The no-op guard is
+        /// <see cref="EmissionOnUv1StaysKeyedAndAdmits"/>.
+        /// </summary>
+        [TestCase("_EmissionMap", "_UseEmission", "_EmissionMap_UVMode")]
+        [TestCase("_Main2ndTex", "_UseMain2ndTex", "_Main2ndTex_UVMode")]
+        public void LilToonTextureOnAMissingUv1Refuses(
+            string texture, string featureSwitch, string uvMode)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetTexture(
+                texture, ImportRouteTexture("missing uv1 " + texture, 64));
+            fixture.Material.SetFloat(featureSwitch, 1f);
+            fixture.Material.SetFloat(uvMode, 1f);
+
+            var outcome = CaptureLilToon(fixture);
+
+            AssertRefused(outcome, AtlasUseRefusal.CoordinateChannelMissing);
+            Assert.That(
+                outcome.Detail,
+                Does.Contain("'" + uvMode + "'").And.Contain("UV1"));
         }
 
         [Test]

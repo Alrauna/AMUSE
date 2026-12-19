@@ -17,6 +17,7 @@ namespace Alrauna.Amuse.Editor.Analysis
         CoverageBelowMinimum,
         AnisotropyDifferences,
         AlreadyOpaque,
+        OpaqueConversionRefused,
 
         /// <summary>
         /// A slot the owner excluded by a separator sub-switch. A policy
@@ -75,7 +76,8 @@ namespace Alrauna.Amuse.Editor.Analysis
             IReadOnlyList<bool> alreadyOpaqueBySlot,
             IReadOnlyList<int> minimumOpaqueCoveragePercents,
             IReadOnlyList<int> minimumOpaqueCoverageToPreservePercents,
-            IReadOnlyList<bool> separatorOffBySlot = null)
+            IReadOnlyList<bool> separatorOffBySlot = null,
+            IReadOnlyList<bool> unsupportedConversionBySlot = null)
         {
             if (plan == null) throw new ArgumentNullException(nameof(plan));
             if (minimumOpaqueCoveragePercents == null)
@@ -147,7 +149,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             {
                 verdicts.Add(DecideSlot(
                     entriesByBindingIndex, slotIndex, slotResults,
-                    alreadyOpaqueBySlot, separatorOffBySlot,
+                    alreadyOpaqueBySlot, separatorOffBySlot, unsupportedConversionBySlot,
                     minimumOpaqueCoveragePercents,
                     minimumOpaqueCoverageToPreservePercents));
             }
@@ -282,6 +284,7 @@ namespace Alrauna.Amuse.Editor.Analysis
             IReadOnlyList<SlotResolutionResult> slotResults,
             IReadOnlyList<bool> alreadyOpaqueBySlot,
             IReadOnlyList<bool> separatorOffBySlot,
+            IReadOnlyList<bool> unsupportedConversionBySlot,
             IReadOnlyList<int> minimumOpaqueCoveragePercents,
             IReadOnlyList<int> minimumOpaqueCoverageToPreservePercents)
         {
@@ -329,6 +332,12 @@ namespace Alrauna.Amuse.Editor.Analysis
                      separatorOffBySlot[slotIndex])
             {
                 outcome = SlotTransformOutcome.SeparatorOffByPolicy;
+            }
+            else if (unsupportedConversionBySlot != null &&
+                     slotIndex < unsupportedConversionBySlot.Count &&
+                     unsupportedConversionBySlot[slotIndex])
+            {
+                outcome = SlotTransformOutcome.OpaqueConversionRefused;
             }
             else if (hasEntries &&
                      PreserveSlotQualifies(

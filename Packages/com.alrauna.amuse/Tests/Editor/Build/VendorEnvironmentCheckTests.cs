@@ -30,6 +30,33 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(entry.Note, Is.Null);
         }
 
+        // --- Falsifier 8: accepting either measured release under the patch gate. ---
+        [TestCase("10.0.29", "10.0.32", true)]
+        [TestCase("10.0.29", "10.0.29", false)]
+        [TestCase("10.0.29", "10.0.33", false)]
+        [TestCase("10.0.29", null, false)]
+        [TestCase("10.0.32", "10.0.32", false)]
+        public void PatchQualificationRequiresExactlyTheOtherRelease(
+            string locked, string installed, bool qualifies)
+        {
+            const string package = "com.poiyomi.toon";
+            var actual = installed == null
+                ? new Dictionary<string, string>()
+                : SingleEntryMap(package, installed);
+            var pin = SingleEntryMap(package, locked);
+            var entry = VendorEnvironmentCheck.Evaluate(
+                actual, pin, qualifyPoiyomi10032: true)[0];
+            Assert.That(entry.State, Is.EqualTo(qualifies
+                ? VendorVersionState.PoiyomiQualification
+                : VendorVersionState.Mismatch));
+            if (qualifies)
+            {
+                Assert.That(VendorEnvironmentCheck.Evaluate(actual, pin)[0].State,
+                    Is.EqualTo(VendorVersionState.Mismatch),
+                    "ordinary qualification must still refuse this install");
+            }
+        }
+
         [Test]
         public void ThryeditorMinorBumpFails()
         {

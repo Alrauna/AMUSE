@@ -46,11 +46,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// True when the material carries an Animated override tag for
-        /// the name and the tag text is not exactly "0", as Thry 2.74.4
-        /// reads it (Y3). Strict mode reads it for an isNotAnimated
-        /// clause.
+        /// the name and the tag text is not exactly "0". This is the
+        /// Thry 2.74.4 rule (ShaderOptimizer.cs:703-706) for both
+        /// generations (Y3, P10-LK-007). Strict mode reads it for an
+        /// isNotAnimated clause, and a 10.0 isAnimated clause reads it in
+        /// both modes.
         /// </summary>
-        bool HasNonZeroAnimatedTag(string propertyName);
+        bool HasThryAnimatedTag(string propertyName);
     }
 
     /// <summary>
@@ -67,11 +69,21 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
     /// 10 condition with a trailing comment requires. A condition
     /// outside the accepted forms of spec fact 10 is Unsupported, so
     /// the caller refuses.
+    /// <para>
+    /// A 10.0 source adds three forms (2026-12-18 Poiyomi 10.0 lock
+    /// review, docs/decisions.md "Attestation"). A leaf wrapped in one
+    /// paren group reads as its inner text, as the vendor parser reads
+    /// it (P10-LK-010). isAnimated(P) reads the real Animated tag in
+    /// both modes (P10-LK-011). Under a `||` join a removal proves only
+    /// that some branch held, so there isNotAnimated reads the real tag
+    /// in both modes too (P10-LK-012). A 9.3 source keeps the 9.3 forms.
+    /// </para>
     /// </summary>
     internal static class PoiyomiLockCondition
     {
         private const string RenderQueueName = "RenderQueue";
         private const string IsNotAnimatedName = "isNotAnimated";
+        private const string IsAnimatedName = "isAnimated";
         private const int JoinLength = 2;
 
         // The vendor version operands sit outside the fact 10 forms (A6.2).
@@ -79,12 +91,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// Evaluates the whole condition text against the lock-time
-        /// values in the given mode (Y3).
+        /// values in the given mode (Y3), with the forms of the source
+        /// generation.
         /// </summary>
         internal static PoiyomiLockConditionOutcome Evaluate(
             string conditionText,
             IPoiyomiLockConditionValues values,
-            PoiyomiLockConditionMode mode)
+            PoiyomiLockConditionMode mode,
+            PoiyomiShaderGeneration generation)
         {
             if (conditionText == null)
             {
@@ -96,16 +110,21 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 throw new ArgumentNullException(nameof(values));
             }
 
-            return EvaluateRange(conditionText, 0, conditionText.Length, values, mode);
+            return EvaluateRange(
+                conditionText, 0, conditionText.Length, values, mode,
+                generation, false);
         }
 
         /// <summary>
         /// Lists the property names that comparisons read, in first order
         /// and without repeats. The list serves the unused property check
         /// (A6.3). A name inside isNotAnimated is no comparison operand, so
-        /// the list leaves it out.
+        /// the list leaves it out. A 10.0 source lists the comparisons
+        /// inside a paren group too (P10-LK-010).
         /// </summary>
-        internal static IReadOnlyList<string> ComparisonOperands(string conditionText)
+        internal static IReadOnlyList<string> ComparisonOperands(
+            string conditionText,
+            PoiyomiShaderGeneration generation)
         {
             if (conditionText == null)
             {
@@ -113,7 +132,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             }
 
             var names = new List<string>();
-            CollectComparisonOperands(conditionText, 0, conditionText.Length, names);
+            CollectComparisonOperands(
+                conditionText, 0, conditionText.Length, generation, names);
             return names;
         }
 
@@ -122,16 +142,25 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             int start,
             int end,
             IPoiyomiLockConditionValues values,
-            PoiyomiLockConditionMode mode)
+            PoiyomiLockConditionMode mode,
+            PoiyomiShaderGeneration generation,
+            bool underDisjunction)
         {
             var join = TopLevelJoinIndex(text, start, end, out var isAnd);
             if (join < 0)
             {
-                return EvaluateLeaf(text, start, end, values, mode);
+                return EvaluateLeaf(
+                    text, start, end, values, mode, generation,
+                    underDisjunction);
             }
 
-            var left = EvaluateRange(text, start, join, values, mode);
-            var right = EvaluateRange(text, join + JoinLength, end, values, mode);
+            var childUnderDisjunction = underDisjunction || !isAnd;
+            var left = EvaluateRange(
+                text, start, join, values, mode, generation,
+                childUnderDisjunction);
+            var right = EvaluateRange(
+                text, join + JoinLength, end, values, mode, generation,
+                childUnderDisjunction);
 
             // One unsupported clause makes the whole verdict unsupported.
             // The caller refuses, so the join fails closed (A6.2).
@@ -154,18 +183,29 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// Evaluates one join-free part of the condition. The accepted leaf
         /// forms are the function call isNotAnimated(P) and one comparison.
+        /// A 10.0 source also accepts isAnimated(P) and one paren group.
         /// </summary>
         private static PoiyomiLockConditionOutcome EvaluateLeaf(
             string text,
             int start,
             int end,
             IPoiyomiLockConditionValues values,
-            PoiyomiLockConditionMode mode)
+            PoiyomiLockConditionMode mode,
+            PoiyomiShaderGeneration generation,
+            bool underDisjunction)
         {
             TrimRange(text, ref start, ref end);
             if (start >= end)
             {
                 return PoiyomiLockConditionOutcome.Unsupported;
+            }
+
+            if (generation == PoiyomiShaderGeneration.V100 &&
+                IsWrappedGroup(text, start, end))
+            {
+                return EvaluateRange(
+                    text, start + 1, end - 1, values, mode, generation,
+                    underDisjunction);
             }
 
             var nameEnd = IdentifierEnd(text, start, end);
@@ -174,7 +214,23 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 if (IsName(text, start, nameEnd, IsNotAnimatedName) &&
                     EndsAtBalancedCloseParen(text, nameEnd, end))
                 {
-                    return EvaluateIsNotAnimated(text, nameEnd, end, values, mode);
+                    // A removal proves the clause only when no `||` sits
+                    // above it. A 9.3 source holds no `||` join.
+                    if (mode == PoiyomiLockConditionMode.RemovalEvidence &&
+                        !(generation == PoiyomiShaderGeneration.V100 &&
+                            underDisjunction))
+                    {
+                        return PoiyomiLockConditionOutcome.True;
+                    }
+
+                    return ReadAnimatedTag(text, nameEnd, end, values, false);
+                }
+
+                if (generation == PoiyomiShaderGeneration.V100 &&
+                    IsName(text, start, nameEnd, IsAnimatedName) &&
+                    EndsAtBalancedCloseParen(text, nameEnd, end))
+                {
+                    return ReadAnimatedTag(text, nameEnd, end, values, true);
                 }
 
                 // Any other function, or text after the close paren, sits
@@ -195,25 +251,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// Answers one isNotAnimated clause. RemovalEvidence mode holds,
-        /// because the removal proves the clause held at lock time
-        /// (A6.2). Strict mode reads the real Animated tag (Y3). The
-        /// clause holds when the tag is absent or exactly "0". An
+        /// Answers one isNotAnimated or isAnimated clause from the real
+        /// Animated tag (Y3). A property counts as animated when its tag
+        /// is present and not exactly "0", the Thry 2.74.4 rule
+        /// (P10-LK-007). A 9.3 and a 10.0 source read the same rule. An
         /// operand that is not one bare identifier sits outside the
-        /// accepted forms, so strict mode refuses it.
+        /// accepted forms, so the clause refuses.
         /// </summary>
-        private static PoiyomiLockConditionOutcome EvaluateIsNotAnimated(
+        private static PoiyomiLockConditionOutcome ReadAnimatedTag(
             string text,
             int openIndex,
             int end,
             IPoiyomiLockConditionValues values,
-            PoiyomiLockConditionMode mode)
+            bool wantAnimated)
         {
-            if (mode == PoiyomiLockConditionMode.RemovalEvidence)
-            {
-                return PoiyomiLockConditionOutcome.True;
-            }
-
             // The close paren ends the leaf (EndsAtBalancedCloseParen).
             var operandStart = openIndex + 1;
             var operandEnd = end - 1;
@@ -226,7 +277,39 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
             var propertyName = text.Substring(
                 operandStart, operandEnd - operandStart);
-            return Verdict(!values.HasNonZeroAnimatedTag(propertyName));
+            return Verdict(
+                values.HasThryAnimatedTag(propertyName) == wantAnimated);
+        }
+
+        /// <summary>
+        /// True when the range is one paren group: it opens with a paren
+        /// and that paren closes at the last character of the range.
+        /// </summary>
+        private static bool IsWrappedGroup(string text, int start, int end)
+        {
+            if (text[start] != '(' || text[end - 1] != ')')
+            {
+                return false;
+            }
+
+            var depth = 0;
+            for (var i = start; i < end; i++)
+            {
+                if (text[i] == '(')
+                {
+                    depth++;
+                }
+                else if (text[i] == ')')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        return i == end - 1;
+                    }
+                }
+            }
+
+            return false;
         }
 
         private static PoiyomiLockConditionOutcome Compare(
@@ -346,19 +429,29 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             string text,
             int start,
             int end,
+            PoiyomiShaderGeneration generation,
             List<string> names)
         {
             var join = TopLevelJoinIndex(text, start, end, out _);
             if (join >= 0)
             {
-                CollectComparisonOperands(text, start, join, names);
-                CollectComparisonOperands(text, join + JoinLength, end, names);
+                CollectComparisonOperands(text, start, join, generation, names);
+                CollectComparisonOperands(
+                    text, join + JoinLength, end, generation, names);
                 return;
             }
 
             TrimRange(text, ref start, ref end);
             if (start >= end)
             {
+                return;
+            }
+
+            if (generation == PoiyomiShaderGeneration.V100 &&
+                IsWrappedGroup(text, start, end))
+            {
+                CollectComparisonOperands(
+                    text, start + 1, end - 1, generation, names);
                 return;
             }
 
