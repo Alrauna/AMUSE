@@ -132,6 +132,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             VendorSessionStateGuard.AssertNoKnownPluginDisabled();
             var entries = CollectEntries();
             AssertNoMismatch(entries);
+            if (VendorOptInGate.QualifyPoiyomi10032)
+            {
+                // Fail even a filtered run on a mixed or relabelled package.
+                Semantics.Poiyomi.V100.TenZeroSource.ReadVerified(false, out _);
+                Semantics.Poiyomi.V100.TenZeroSource.ReadVerified(true, out _);
+            }
             AssertVrcAvatarsDefineMatchesTheInstalledPackages();
             AssertTierACategoryPresent();
             RecordTheEffectiveEnvironment(entries);
@@ -146,8 +152,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 return EntriesOverride();
             }
-            return VendorEnvironmentCheck.Evaluate(
-                ReadInstalledVersions(), ReadLockedVersions());
+            var locked = ReadLockedVersions();
+            var qualify = VendorOptInGate.QualifyPoiyomi10032;
+            if (qualify)
+            {
+                Assert.That(locked.ContainsKey(VendorEnvironmentCheck.PoiyomiPackage),
+                    Is.True, "Poiyomi qualification requires the dev lock");
+            }
+            return VendorEnvironmentCheck.Evaluate(ReadInstalledVersions(), locked, qualify);
         }
 
         private static void AssertNoMismatch(
@@ -157,6 +169,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 if (entry.State == VendorVersionState.Mismatch)
                 {
+                    if (entry.Package == VendorEnvironmentCheck.PoiyomiPackage &&
+                        VendorOptInGate.QualifyPoiyomi10032)
+                    {
+                        Assert.Fail(VendorOptInGate.Poiyomi10032 +
+                            " requires com.poiyomi.toon locked at 10.0.29 and installed at 10.0.32." +
+                            " Found " + entry.Locked + " and " + (entry.Installed ?? "absent") + ".");
+                    }
                     Assert.Fail(
                         "The installed vendor environment is not the locked"
                         + " one. " + entry.Package + " is locked at "

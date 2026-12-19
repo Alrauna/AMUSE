@@ -962,9 +962,27 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
 
     Context 'Opt-in gate variables' {
         BeforeAll {
-            # The four gate names of the repo, so a test can strip them
+            # The gate names of the runner, so a test can strip them
             # without a reference into the script under test.
-            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS')
+            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS', 'AMUSE_POIYOMI_10_0_32')
+        }
+
+        It 'StripsThePatchGateUnlessExplicitlyRequestedAndRestoresIt' {
+            $gate = 'AMUSE_POIYOMI_10_0_32'
+            $original = [Environment]::GetEnvironmentVariable($gate)
+            try {
+                [Environment]::SetEnvironmentVariable($gate, 'inherited')
+                $saved = Save-OptInGateVariables @()
+                Test-Path "Env:\$gate" | Should -BeFalse
+                Restore-OptInGateVariables $saved
+                [Environment]::GetEnvironmentVariable($gate) | Should -Be 'inherited'
+                $saved = Save-OptInGateVariables @($gate)
+                [Environment]::GetEnvironmentVariable($gate) | Should -Be '1'
+                Restore-OptInGateVariables $saved
+            }
+            finally {
+                [Environment]::SetEnvironmentVariable($gate, ($original ?? [NullString]::Value))
+            }
         }
 
         It 'RejectsANameOutsideTheAllowListWithANamedError' {

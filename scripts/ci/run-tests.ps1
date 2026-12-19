@@ -6,10 +6,10 @@
 # Editor arguments after the -- separator. The Editor always gets
 # -force-d3d11 and never -nographics, because the tests need a Direct3D 11
 # device. The CLI gets no --timeout. This script keeps its own deadline,
-# tree stop and hang report. The four opt-in fixture variables of the repo
+# tree stop and hang report. The opt-in fixture variables listed below
 # stay unset, so this script removes them from the environment before the
 # Editor starts and restores them after the run. -OptIn names one or more of
-# the four gates. The named gates go to the Editor child process with the
+# these gates. The named gates go to the Editor child process with the
 # value 1. Every other name is an error.
 #
 # The verdict comes from Complete-TestRun in lib/Common.ps1 and from nothing
@@ -51,12 +51,12 @@ Set-StrictMode -Version Latest
 # The opt-in fixtures of the repo. An unset variable gives a named skip, so
 # the gate keeps them unset. Without the strip, a gate exported on a dev
 # machine leaks into an ungated CI-style run. -OptIn may name only these
-# four gates.
-$optInGateVariables = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS')
+# gates.
+$optInGateVariables = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS', 'AMUSE_POIYOMI_10_0_32')
 
-# Saves the caller values of the four opt-in gates, removes all four, and
+# Saves the caller values of the opt-in gates, removes them, and
 # sets each named gate to 1 for the Editor child process. Returns the saved
-# values for Restore-OptInGateVariables. A name outside the four gates is an
+# values for Restore-OptInGateVariables. A name outside the list is an
 # error. The removal passes NullString, because a plain $null binds as an
 # empty string on pwsh 7.6.9 and leaves the name in the environment. Pure
 # helper, so the tests can check every value without an Editor.

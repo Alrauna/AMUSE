@@ -15,8 +15,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// <summary>
     /// The reviewed atlas route of the Poiyomi 10.0.29 rows. The
     /// source tests check the route data against the installed
-    /// 10.0.29 files. The capture tests run the real capture on
-    /// materials of the installed 10.0.29 shaders. The row IDs name
+    /// 10.0 files. The capture tests run the real capture on
+    /// materials of the installed 10.0 shaders. The row IDs name
     /// the ledger rows of the 2026-12-18 Poiyomi 10.0 atlas review
     /// (docs/decisions.md "Attestation"). This fixture holds the main
     /// route, the table and the source tests over every group; each
@@ -30,25 +30,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// </summary>
     public sealed class Poiyomi100AtlasRoutesTests
     {
-        private const string TenZero29MainHash =
-            "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
-        private const string TenZero29TwoPassHash =
-            "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
-
-        private static TenZeroSource[] sources;
-
         internal static TenZeroSource SourceOf(bool twoPass)
         {
-            sources ??= new[]
-            {
-                TenZeroSource.Load(
-                    PoiyomiSourceAttestation.TenZeroMainShaderGuid,
-                    TenZero29MainHash),
-                TenZeroSource.Load(
-                    PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid,
-                    TenZero29TwoPassHash),
-            };
-            return sources[twoPass ? 1 : 0];
+            return Poiyomi100LiveValuesTests.Sources()[twoPass ? 1 : 0];
         }
 
         internal static AtlasRouteTable Table =>
@@ -71,8 +55,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             foreach (var row in tenZero)
             {
                 var reviewed =
-                    row.NormalizedSourceHash == TenZero29MainHash ||
-                    row.NormalizedSourceHash == TenZero29TwoPassHash;
+                    row.NormalizedSourceHash == TenZeroSource.Main29 ||
+                    row.NormalizedSourceHash == TenZeroSource.TwoPass29;
                 Assert.That(
                     row.AtlasRouteReviewed, Is.EqualTo(reviewed),
                     "only the 10.0.29 rows carry the atlas flag: " +
@@ -93,7 +77,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         /// <summary>
         /// Every <c>shader_feature</c> set of the file with two or more
         /// keywords and no <c>_</c> placeholder, in order of first
-        /// declaration. Every <c>multi_compile</c> set of both 10.0.29
+        /// declaration. Every <c>multi_compile</c> set of both 10.0
         /// files has a <c>_</c> placeholder, which the second assertion
         /// of the test pins.
         /// </summary>
@@ -150,7 +134,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                     .Select(set => string.Join(" ", set)),
                 Is.EqualTo(derived.Select(set => string.Join(" ", set))),
                 "the table must list every placeholder free set of the" +
-                " 10.0.29 file in declaration order");
+                " 10.0 file in declaration order");
             Assert.That(
                 multiCompile, Is.Empty,
                 "every multi_compile set must keep its '_' placeholder");
@@ -189,7 +173,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// Every allowed keyword is a shader_feature keyword of both
-        /// 10.0.29 files, classified by the live-value review, and not
+        /// 10.0 files, classified by the live-value review, and not
         /// refused there.
         /// </summary>
         [Test]
@@ -320,7 +304,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// The reviewed lines of the main route. Each names its ledger
-        /// row. The two 10.0.29 files hold the same lines.
+        /// row. The two 10.0 files hold the same lines.
         /// </summary>
         private static readonly (string Row, string Text)[] MainReviewedLines =
         {

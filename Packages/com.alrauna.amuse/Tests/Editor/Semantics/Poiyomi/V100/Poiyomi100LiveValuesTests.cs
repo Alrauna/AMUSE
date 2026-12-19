@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Tests.Editor.Build;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -15,20 +16,15 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// Data tests for the reviewed live value model of the Poiyomi
-    /// 10.0.29 rows. The model drops dead families from the material
+    /// 10.0 rows. The model drops dead families from the material
     /// key, so a wrong member can merge two materials that render
     /// differently. Every test checks the pinned data against the
-    /// installed 10.0.29 shaders, never against the model itself.
+    /// installed 10.0 shaders, never against the model itself.
     /// The row IDs name the ledger rows of the 2026-12-18 Poiyomi 10.0
     /// live-value review (docs/decisions.md "Attestation").
     /// </summary>
     public sealed class Poiyomi100LiveValuesTests
     {
-        private const string TenZero29MainHash =
-            "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
-        private const string TenZero29TwoPassHash =
-            "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
-
         private static readonly (string Row, string Keyword, string Member)[]
             MembersReadOutsideTheKeyword =
         {
@@ -155,26 +151,17 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         private static IReadOnlyList<TenZeroSource> sources;
 
         /// <summary>
-        /// Both installed 10.0.29 files, read once per run. A guard
-        /// first proves they are the 10.0.29 bytes, because the model
-        /// was reviewed against 10.0.29 only.
+        /// Both installed 10.0 files. The gate, not the installed
+        /// package, selects the required digests.
         /// </summary>
-        private static IReadOnlyList<TenZeroSource> Sources()
+        internal static IReadOnlyList<TenZeroSource> Sources()
         {
             if (sources != null)
             {
                 return sources;
             }
 
-            sources = new[]
-            {
-                TenZeroSource.Load(
-                    PoiyomiSourceAttestation.TenZeroMainShaderGuid,
-                    TenZero29MainHash),
-                TenZeroSource.Load(
-                    PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid,
-                    TenZero29TwoPassHash),
-            };
+            sources = new[] { TenZeroSource.Load(false), TenZeroSource.Load(true) };
             return sources;
         }
 
@@ -182,7 +169,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// The pinned list is exactly the declared surface of both
-        /// 10.0.29 files under the extraction rules of the list. A
+        /// 10.0 files under the extraction rules of the list. A
         /// missing name could hide a live saved value behind a stale
         /// name.
         /// </summary>
@@ -207,10 +194,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "the extraction must see the full source surface");
             Assert.That(
                 extracted.Except(pinned), Is.Empty,
-                "every declared 10.0.29 name must be pinned");
+                "every declared 10.0 name must be pinned");
             Assert.That(
                 pinned.Except(extracted), Is.Empty,
-                "every pinned name must be a declared 10.0.29 name");
+                "every pinned name must be a declared 10.0 name");
         }
 
         // --- Falsifier 1: a 9.3 uniform list. A uniform that only 10.0 declares is live. ---
@@ -231,7 +218,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             Assert.That(
                 tenZeroOnly, Is.Not.Empty,
-                "no-op guard: 10.0.29 must declare names that the 9.3" +
+                "no-op guard: 10.0 must declare names that the 9.3" +
                 " list lacks, or a copied 9.3 list would pass");
             Assert.That(
                 tenZeroOnly.Contains("_UdonLightVolume"), Is.True,
@@ -249,9 +236,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // --- P10-LV-002 and the keyword split -----------------------
 
         /// <summary>
-        /// The shader_feature keywords of both 10.0.29 files split
+        /// The shader_feature keywords of both 10.0 files split
         /// exactly into the classified list and the refused list. A
-        /// keyword the review did not classify from the 10.0.29 text
+        /// keyword the review did not classify from the 10.0 text
         /// sits on the refused list.
         /// </summary>
         [Test]
@@ -272,7 +259,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Assert.That(
                     features.Count, Is.EqualTo(104),
                     "no-op guard: " + source.Path + " declares 104" +
-                    " shader_feature keywords in 10.0.29");
+                    " shader_feature keywords in 10.0");
                 var unclassed = features
                     .Where(keyword => !refused.Contains(keyword) &&
                                       !classified.Contains(keyword))
@@ -288,7 +275,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                     .ToList();
                 Assert.That(
                     foreign, Is.Empty,
-                    "every listed keyword must be a 10.0.29" +
+                    "every listed keyword must be a 10.0" +
                     " shader_feature keyword. Foreign: " +
                     string.Join(", ", foreign));
             }
@@ -312,7 +299,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Poiyomi100LiveValues.RefusedKeywords,
                 Is.EquivalentTo(expected),
                 "P10-LV-002: the refused list is the five kept 9.3" +
-                " refusals and the eight keywords 10.0.29 adds");
+                " refusals and the eight keywords 10.0 adds");
             foreach (var keyword in NineThreeRefusedKeywordsTenZeroKeeps)
             {
                 Assert.That(
@@ -347,10 +334,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 tenZero,
                 Is.EquivalentTo(nineThree.Where(features.Contains)),
                 "P10-LV-003: the 10.0 KeyOnly families are the 9.3" +
-                " KeyOnly keywords that 10.0.29 still declares");
+                " KeyOnly keywords that 10.0 still declares");
             Assert.That(
                 nineThree.Count - tenZero.Count, Is.EqualTo(3),
-                "no-op guard: 10.0.29 drops three 9.3 KeyOnly keywords");
+                "no-op guard: 10.0 drops three 9.3 KeyOnly keywords");
             var modelNames = Poiyomi100LiveValues.Model.Families
                 .Select(family => family.Name)
                 .ToList();
@@ -472,7 +459,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 .ToList();
             Assert.That(
                 unknown, Is.Empty,
-                "every family member must be a declared 10.0.29 name." +
+                "every family member must be a declared 10.0 name." +
                 " Unknown: " + string.Join(", ", unknown));
         }
 
@@ -561,7 +548,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                     .Any(read => source.CompilesWithout(
                         read.Condition, keyword))),
                 Is.True,
-                "10.0.29 reads the member without the keyword");
+                "10.0 reads the member without the keyword");
         }
 
         [Test]
@@ -574,7 +561,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "no-op guard: the 9.3 family holds the member");
             Assert.That(
                 Poiyomi100LiveValues.Model.Declares(member), Is.False,
-                "10.0.29 does not declare the member");
+                "10.0 does not declare the member");
             Assert.That(
                 TenZeroFamily(keyword).Properties, Does.Not.Contain(member));
         }
@@ -593,7 +580,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Sources().Any(source =>
                     TokensOf(member).SelectMany(source.ReadsOf).Any()),
                 Is.True,
-                "10.0.29 reads the member");
+                "10.0 reads the member");
         }
 
         [Test]
@@ -605,7 +592,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "no-op guard: 9.3 has the family");
             Assert.That(
                 Sources()[0].ShaderFeatureKeywords.Contains(keyword),
-                Is.False, "10.0.29 declares no such keyword");
+                Is.False, "10.0 declares no such keyword");
             Assert.That(
                 Poiyomi100LiveValues.Model.Families.Any(family =>
                     family.Name == keyword),
@@ -762,7 +749,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     }
 
     /// <summary>
-    /// One installed 10.0.29 file, read for the family proof. It keeps
+    /// One installed 10.0 file, read for the family proof. It keeps
     /// the conditional compilation condition of every line after
     /// <c>SubShader</c> and indexes every identifier read there. A
     /// declaration line is no read. A <c>#define</c> body counts as a
@@ -838,21 +825,46 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Scan(StripComments(text));
         }
 
-        internal static TenZeroSource Load(string guid, string expectedHash)
+        // Independent pins from the 2026-12-17 row measurement.
+        // The gate selects a pair, never a choice of two valid hashes.
+        internal const string Main29 =
+            "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
+        internal const string TwoPass29 =
+            "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
+        private const string Main32 =
+            "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
+        private const string TwoPass32 =
+            "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d";
+
+        internal static string ExpectedHash(bool twoPass)
         {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            Assert.That(
-                path, Is.Not.Empty,
-                "fixture precondition: the 10.0 shader resolves by GUID " +
-                guid);
+            if (VendorOptInGate.QualifyPoiyomi10032)
+            {
+                return twoPass ? TwoPass32 : Main32;
+            }
+            return twoPass ? TwoPass29 : Main29;
+        }
+
+        internal static TenZeroSource Load(bool twoPass)
+        {
+            var text = ReadVerified(twoPass, out var path);
+            return new TenZeroSource(path, text);
+        }
+
+        internal static string ReadVerified(bool twoPass, out string path)
+        {
+            var guid = twoPass
+                ? PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid
+                : PoiyomiSourceAttestation.TenZeroMainShaderGuid;
+            path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(path, Does.StartWith("Packages/com.poiyomi.toon/"),
+                "the shader GUID must resolve inside the installed package: " + guid);
             var raw = File.ReadAllText(path, Encoding.UTF8);
             Assert.That(
                 PoiyomiSourceAttestation.ComputeNormalizedSourceHash(raw),
-                Is.EqualTo(expectedHash),
-                "fixture precondition: the installed file " + path +
-                " must be the 10.0.29 bytes the model was reviewed on");
-            var text = raw.Replace("\r\n", "\n").Replace('\r', '\n');
-            return new TenZeroSource(path, text);
+                Is.EqualTo(ExpectedHash(twoPass)),
+                path + " must match the release selected by " + VendorOptInGate.Poiyomi10032);
+            return raw.Replace("\r\n", "\n").Replace('\r', '\n');
         }
 
         internal IEnumerable<Read> ReadsOf(string token)
@@ -1248,7 +1260,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     }
 
     /// <summary>
-    /// One node of a preprocessor condition of a 10.0.29 file.
+    /// One node of a preprocessor condition of a 10.0 file.
     /// </summary>
     internal sealed class ConditionNode
     {

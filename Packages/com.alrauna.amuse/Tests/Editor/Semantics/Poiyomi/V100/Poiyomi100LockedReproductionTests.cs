@@ -11,6 +11,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using InstalledSource = Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100.TenZeroSource;
 using FakeValues = Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
     .LockedSourceReproductionTests.FakeValues;
 
@@ -22,7 +23,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// The row IDs name the ledger rows of the 2026-12-18 Poiyomi 10.0
     /// lock review (docs/decisions.md "Attestation"). The hand-built
     /// texts hold synthetic names. The tests that read vendor text read
-    /// the installed 10.0.29 shaders at run time and commit none of it.
+    /// the installed 10.0 shaders at run time and commit none of it.
     /// The real lock round trip is the gated Poiyomi100RealLockTests.
     /// </summary>
     public sealed class Poiyomi100LockedReproductionTests
@@ -44,12 +45,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         private const string PipelineCoreInclude =
             "#include \"Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl\"";
-
-        private const string TenZero29MainHash =
-            "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
-
-        private const string TenZero29TwoPassHash =
-            "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
 
         // --- The locked 10.0 shapes the lock review found (P10-LK-010 to 013) ---
         // The removed shadow block reads isAnimated under `||` joins. The
@@ -162,7 +157,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         // --- Falsifier 1: a 9.3 removed-block list applied to 10.0. A block that only 10.0 removes is recorded. ---
         // The condition is a real removed-block condition of the
-        // installed 10.0.29 source that the bundled 9.3 source never
+        // installed 10.0 source that the bundled 9.3 source never
         // holds. A wrong implementation that keeps the 9.3 condition
         // forms cannot read it, so it refuses the plan or drops the
         // block check. The 10.0 rules record the block, build the plan,
@@ -262,7 +257,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // --- Falsifier 8: an Animated tag that is not a whole number reads as not animated. ---
         // Thry 2.74.4 counts any tag other than "0" as animated
         // (ShaderOptimizer.cs:703-706). With the light volumes tag
-        // "true" the first group of the real 10.0.29 condition is false
+        // "true" the first group of the real 10.0 condition is false
         // for the vendor, and the specular value 1 makes the second
         // false, so the vendor keeps the block. A wrong implementation
         // that reads only whole numbers takes "true" as not animated,
@@ -276,8 +271,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         {
             const string volumes = "_LightingEnableLightVolumes";
             const string specular = "_LightingLightVolumesSpecular";
-            var condition = InstalledConditions(
-                    PoiyomiSourceAttestation.TenZeroMainShaderGuid, TenZero29MainHash)
+            var condition = InstalledConditions(InstalledSource.ReadVerified(false, out _))
                 .First(text => text.Contains("isNotAnimated(" + specular + ")")
                     && text.Contains("isNotAnimated(" + volumes + ")") && text.Contains("||"));
             var properties = new[]
@@ -503,14 +497,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         // The lock review read every removed-block condition of both
-        // installed 10.0.29 files (P10-LK-010 to 012). Each must read
+        // installed 10.0 files (P10-LK-010 to 012). Each must read
         // under the 10.0 forms. The guard shows that the 9.3 forms
         // could not read them all.
         [Test]
         public void EveryConditionOfTheInstalledTenZeroSourceReads()
         {
-            var conditions = InstalledConditions(PoiyomiSourceAttestation.TenZeroMainShaderGuid, TenZero29MainHash)
-                .Concat(InstalledConditions(PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid, TenZero29TwoPassHash))
+            var conditions = InstalledConditions(InstalledSource.ReadVerified(false, out _))
+                .Concat(InstalledConditions(InstalledSource.ReadVerified(true, out _)))
                 .Distinct()
                 .ToList();
             Assert.That(conditions.Count, Is.GreaterThan(100), "fixture precondition");
@@ -587,8 +581,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             foreach (var row in tenZero)
             {
                 var reviewed =
-                    row.NormalizedSourceHash == TenZero29MainHash ||
-                    row.NormalizedSourceHash == TenZero29TwoPassHash;
+                    row.NormalizedSourceHash == InstalledSource.Main29 ||
+                    row.NormalizedSourceHash == InstalledSource.TwoPass29;
                 Assert.That(
                     LockedMaterialIdentity.AttestsLockedOriginal(row.ShaderName, EvidenceOf(row)),
                     Is.EqualTo(reviewed),
@@ -614,29 +608,18 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         private static string FirstTenZeroOnlyCondition(string marker)
         {
+            var path = AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.CanonicalShaderGuid);
+            Assert.That(path, Is.Not.Empty, "fixture precondition: the 9.3 shader resolves");
             var nineThree = new HashSet<string>(
-                InstalledConditions(PoiyomiSourceAttestation.CanonicalShaderGuid, null));
-            var condition = InstalledConditions(PoiyomiSourceAttestation.TenZeroMainShaderGuid, TenZero29MainHash)
+                InstalledConditions(File.ReadAllText(path, Encoding.UTF8)));
+            var condition = InstalledConditions(InstalledSource.ReadVerified(false, out _))
                 .FirstOrDefault(text => text.Contains(marker) && !nineThree.Contains(text));
             Assert.That(condition, Is.Not.Null, "fixture precondition: a 10.0-only condition exists");
             return condition;
         }
 
-        // Reads every ifex condition of one installed shader. A pinned
-        // hash proves the file is the reviewed release.
-        private static IEnumerable<string> InstalledConditions(string guid, string expectedHash)
+        private static IEnumerable<string> InstalledConditions(string text)
         {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            Assert.That(path, Is.Not.Empty, "fixture precondition: the installed shader resolves");
-            var text = File.ReadAllText(path, Encoding.UTF8);
-            if (expectedHash != null)
-            {
-                Assert.That(
-                    PoiyomiSourceAttestation.ComputeNormalizedSourceHash(text),
-                    Is.EqualTo(expectedHash),
-                    "fixture precondition: the installed shader is the reviewed 10.0.29 file");
-            }
-
             foreach (var line in text.Split('\n'))
             {
                 var trimmed = line.Trim();

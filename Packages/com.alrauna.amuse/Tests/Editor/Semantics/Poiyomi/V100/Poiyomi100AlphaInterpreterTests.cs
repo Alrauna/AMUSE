@@ -1,11 +1,10 @@
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Tests.Editor.Build;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -14,8 +13,8 @@ using CoreWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The alpha rules of the Poiyomi Toon 10.0.29 rows on the installed
-    /// 10.0.29 shaders. The families mirror the 9.3 alpha fixtures (base
+    /// The alpha rules of the Poiyomi Toon 10.0 rows on the installed
+    /// 10.0 shaders. The families mirror the 9.3 alpha fixtures (base
     /// color, alpha mask, cutout, Two Pass, outline, decal, rim), and
     /// each Changed or New row of the 2026-12-18 Poiyomi 10.0 alpha
     /// review (docs/decisions.md "Attestation") has its own case. The
@@ -53,12 +52,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             var path = AssetDatabase.GUIDToAssetPath(guid);
             Assert.That(
                 path, Is.Not.Empty,
-                "fixture precondition: the installed 10.0.29 shader must " +
+                "fixture precondition: the installed 10.0 shader must " +
                 "resolve by its GUID");
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(path);
             Assert.That(
                 shader, Is.Not.Null,
-                "fixture precondition: the installed 10.0.29 shader must load");
+                "fixture precondition: the installed 10.0 shader must load");
             return shader;
         }
 
@@ -548,11 +547,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "_DepthAlphaToggle");
         }
 
-        // Every function of the Base passes of both installed 10.0.29
-        // files that writes poiFragData.alpha, with the parameters (or
-        // the keyword) that keep its write off at exactly zero. The base
-        // reads (applyMainColor, poiApplyAlphaMask) and the fragment body
-        // (force opaque, cutout, proximity color, second-pass power) have
+        // Every function in either file that writes poiFragData.alpha,
+        // with the parameters or keyword that keep its write off. The
+        // main, mask and outline reads and the fragment body (force
+        // opaque, cutout, proximity color, second-pass power) have
         // their own cases.
         private static readonly Dictionary<string, string[]>
             ReviewedAlphaWriterGates = new()
@@ -591,6 +589,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 ["applyTruchet"] = new[] { "_TruchetOverrideAlpha" },
                 ["applyMainColor"] = new string[0],
                 ["poiApplyAlphaMask"] = new string[0],
+                ["applyOutlineColor"] = new string[0],
                 ["frag"] = new string[0],
             };
 
@@ -605,50 +604,147 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             "return", "else", "if", "for", "while", "switch", "case",
         };
 
+        // P10-AS-043 (2026-12-19 Poiyomi 10.0.32 source qualification).
+        // Keep the two Base/Add pairs distinct. A set union alone would
+        // not notice an omitted pass or a missing EarlyZ cutoff.
         private static SortedSet<string> AlphaWriterFunctions(bool twoPass)
         {
-            var lines = File.ReadAllText(
-                    AssetDatabase.GetAssetPath(LoadTenZeroShader(twoPass)),
-                    Encoding.UTF8)
-                .Replace("\r", string.Empty)
-                .Split('\n');
-            var writers = new SortedSet<string>(System.StringComparer.Ordinal);
-            var basePasses = 0;
-            for (var i = 0; i < lines.Length; i++)
-            {
-                if (lines[i].Trim() != "Name \"Base\"")
-                {
-                    continue;
-                }
+            var lines = TenZeroSource.ReadVerified(twoPass, out _).Split('\n');
+            var passes = Enumerable.Range(0, lines.Length)
+                .Where(i => lines[i].StartsWith("\t\t\tName \""))
+                .ToArray();
+            var names = passes.Select(i => lines[i].Split('"')[1]).ToArray();
+            Assert.That(names, Is.EqualTo(twoPass
+                ? new[] { "EarlyZ", "Base", "Add", "Base", "Add", "Outline", "ShadowCaster" }
+                : new[] { "EarlyZ", "Base", "Add", "Outline", "ShadowCaster" }));
 
-                basePasses++;
+            var writers = new SortedSet<string>(System.StringComparer.Ordinal);
+            var early = new Dictionary<string, int>();
+            var firstBase = new Dictionary<string, int>();
+            for (var p = 0; p < passes.Length; p++)
+            {
+                var end = p + 1 < passes.Length ? passes[p + 1] : lines.Length;
+                var clips = new List<string>();
+                var passWriters = new HashSet<string>();
                 string function = null;
-                for (var j = i + 1;
-                     j < lines.Length && lines[j].Trim() != "Name \"Add\"" &&
-                     lines[j].Trim() != "Name \"Base\"";
-                     j++)
+                var start = -1;
+                for (var j = passes[p] + 1; j < end; j++)
                 {
                     var line = lines[j];
                     var header = FunctionHeader.Match(line);
-                    if (header.Success &&
-                        !line.TrimEnd().EndsWith(";") &&
+                    if (header.Success && !line.TrimEnd().EndsWith(";") &&
                         !StatementWords.Contains(header.Groups[1].Value))
                     {
                         function = header.Groups[2].Value;
+                        start = j;
                     }
 
-                    if (!line.TrimStart().StartsWith("//") &&
-                        AlphaWrite.IsMatch(line))
+                    if (line.TrimStart().StartsWith("//"))
                     {
-                        writers.Add(function);
+                        continue;
+                    }
+                    if (AlphaWrite.IsMatch(line) && passWriters.Add(function))
+                    {
+                        if (p == 0)
+                        {
+                            early.Add(function, start);
+                        }
+                        if (p == 1)
+                        {
+                            firstBase.Add(function, start);
+                        }
+                    }
+                    if (line.Contains("clip("))
+                    {
+                        clips.Add(function + ":" + line.Trim().Split(';')[0]);
                     }
                 }
-            }
 
-            Assert.That(
-                basePasses, Is.EqualTo(twoPass ? 2 : 1),
-                "fixture precondition: the Base passes of the file");
+                Assert.That(passWriters.Count, Is.EqualTo(names[p] switch
+                {
+                    "EarlyZ" => VendorOptInGate.QualifyPoiyomi10032 ? 11 : 1,
+                    "Outline" => 15,
+                    "ShadowCaster" => 12,
+                    _ => 19,
+                }), names[p]);
+                Assert.That(passWriters.Contains("applyOutlineColor"), Is.EqualTo(names[p] == "Outline"));
+                writers.UnionWith(passWriters);
+                AssertClips(names[p], twoPass && (p == 3 || p == 4), clips);
+            }
+            AssertEarlyZCopies(lines, early, firstBase);
             return writers;
+        }
+
+        private const string Cutoff = "clip(poiFragData.alpha - _Cutoff)";
+        private const string EnableEarlyZ = "clip(_RenderingEarlyZEnabled - 1.0)";
+
+        private static void AssertClips(string pass, bool second, List<string> clips)
+        {
+            var expected = new List<string>();
+            if (pass == "Outline")
+            {
+                expected.Add("applyOutlineColor:clip(_EnableOutlines - 0.01)");
+                expected.Add("applyOutlineColor:clip(OutlineMask * lineWidth - 0.001)");
+            }
+            var hasAlpha = pass != "EarlyZ" || VendorOptInGate.QualifyPoiyomi10032;
+            if (hasAlpha)
+            {
+                expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
+                expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
+            }
+            if (pass == "EarlyZ")
+            {
+                expected.Add("frag:" + EnableEarlyZ);
+            }
+            if (pass == "ShadowCaster")
+            {
+                expected.Add("frag:clip(-1)");
+                expected.Add("frag:clip(-1)");
+            }
+            if (hasAlpha)
+            {
+                expected.Add(second ? "frag:clip(alphaToClip - _TwoPassAlphaCutoff)" : "frag:" + Cutoff);
+            }
+            Assert.That(clips, Is.EqualTo(expected), pass + " clip sites in order");
+        }
+
+        private static void AssertEarlyZCopies(
+            string[] lines, Dictionary<string, int> early, Dictionary<string, int> firstBase)
+        {
+            foreach (var writer in early)
+            {
+                var i = writer.Value;
+                var j = firstBase[writer.Key];
+                // These top-level writer bodies end at a three-tab brace.
+                var end = System.Array.IndexOf(lines, "\t\t\t}", i);
+                Assert.That(end, Is.GreaterThan(i), writer.Key);
+                if (writer.Key != "frag")
+                {
+                    for (; i <= end; i++, j++)
+                    {
+                        Assert.That(lines[i], Is.EqualTo(lines[j]), writer.Key);
+                    }
+                    continue;
+                }
+
+                // After the BIRP enable clip, through the alpha cutoff,
+                // each EarlyZ line must occur in order in the Base fragment.
+                Assert.That(lines[i + 3].Trim(), Is.EqualTo(EnableEarlyZ + ";"));
+                Assert.That(lines[i + 4].Trim(), Is.EqualTo("#endif"));
+                var cutoff = System.Array.IndexOf(lines, "\t\t\t\t" + Cutoff + ";", i);
+                var baseCutoff = System.Array.IndexOf(lines, "\t\t\t\t" + Cutoff + ";", j);
+                Assert.That(cutoff, Is.InRange(i + 6, end));
+                Assert.That(baseCutoff, Is.InRange(j + 1, System.Array.IndexOf(lines, "\t\t\t}", j)));
+                for (i += 5; i <= cutoff; i++)
+                {
+                    while (j <= baseCutoff && lines[i] != lines[j])
+                    {
+                        j++;
+                    }
+                    Assert.That(j, Is.LessThanOrEqualTo(baseCutoff), "EarlyZ line " + (i + 1));
+                    j++;
+                }
+            }
         }
 
         // A writer the review missed fails the first assertion; a writer
@@ -661,7 +757,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Assert.That(
                     AlphaWriterFunctions(twoPass),
                     Is.EquivalentTo(ReviewedAlphaWriterGates.Keys),
-                    "the alpha writers of the installed 10.0.29 source " +
+                    "the alpha writers of the installed 10.0 source " +
                     "must match the reviewed list");
             }
 
@@ -738,9 +834,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         {
             foreach (var twoPass in new[] { false, true })
             {
-                var text = File.ReadAllText(
-                    AssetDatabase.GetAssetPath(LoadTenZeroShader(twoPass)),
-                    Encoding.UTF8);
+                var text = TenZeroSource.ReadVerified(twoPass, out _);
                 foreach (var keyword in ReviewRefusedKeywords
                              .Concat(new[] { "POI_PARALLAX" }))
                 {

@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
@@ -12,7 +10,6 @@ using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using NUnit.Framework;
-using UnityEditor;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
@@ -50,13 +47,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         internal static List<(string Name, string Value)> PresetActions(
             bool twoPass, int value)
         {
-            var path = AssetDatabase.GetAssetPath(
-                Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(twoPass));
-            var line = File.ReadAllLines(path, Encoding.UTF8).First(
-                text => Regex.IsMatch(
-                    text,
-                    @"^\s*\{value:" + value.ToString(CultureInfo.InvariantCulture) +
-                    @",actions:\["));
+            var text = TenZeroSource.ReadVerified(twoPass, out _);
+            var preset = Regex.Match(text,
+                @"^[ \t]*\{value:" + value.ToString(CultureInfo.InvariantCulture) +
+                @",actions:\[.*$", RegexOptions.Multiline);
+            Assert.That(preset.Success, Is.True, "the installed _Mode preset " + value);
+            var line = preset.Value;
             return Regex.Matches(line, @"data:([A-Za-z_0-9]+)=([^}\s]+)\}")
                 .Cast<Match>()
                 .Select(m => (m.Groups[1].Value, m.Groups[2].Value))

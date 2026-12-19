@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
 using UnityEditor;
@@ -103,11 +104,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             }
         }
 
-        // The installed Poiyomi 10.0.29 files, loaded by their package
-        // GUIDs. The production recipe reads the bytes on disk, so these
-        // rows prove that the 10.0.29 row digests are the digests the
-        // production recipe measures (2026-12-17 Poiyomi 10.0 row
-        // measurement, docs/decisions.md "Attestation").
+        // Match the selected release, not just any measured 10.0 row
+        // (2026-12-17 Poiyomi 10.0 row measurement, docs/decisions.md).
         private const string TenZeroMainGuid =
             "e9f30272e2d12c945851329f504df73d";
 
@@ -144,6 +142,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             var hash = PoiyomiSourceAttestation.ComputeNormalizedSourceHash(
                 File.ReadAllText(path, Encoding.UTF8));
+            Assert.That(hash, Is.EqualTo(V100.TenZeroSource.ExpectedHash(expectedTwoPass)));
 
             Assert.That(
                 PoiyomiSourceAttestation.TryMatchAdmittedSource(
@@ -153,22 +152,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             Assert.That(
                 row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
             Assert.That(row.IsTwoPass, Is.EqualTo(expectedTwoPass));
-            Assert.That(
-                row.AlphaSeparationAdmitted, Is.True,
-                "the 2026-12-18 Poiyomi 10.0 alpha review read the " +
-                "installed 10.0.29 source");
+            // Until separate qualification, only the dev pin admits these features.
+            var devPin = !VendorOptInGate.QualifyPoiyomi10032;
+            Assert.That(row.AlphaSeparationAdmitted, Is.EqualTo(devPin));
             Assert.That(
                 row.AdmitsNineThreeAlpha, Is.False,
                 "no 10.0 row reaches the 9.3 alpha rules");
-            Assert.That(
-                row.AtlasRouteReviewed, Is.True,
-                "the 2026-12-18 Poiyomi 10.0 atlas review read the " +
-                "installed 10.0.29 source");
-            Assert.That(
-                row.LockedOriginalAdmitted,
-                Is.True,
-                "the 2026-12-18 Poiyomi 10.0 lock review read the installed " +
-                "10.0.29 source and its real Thry 2.74.4 lock");
+            Assert.That(row.AtlasRouteReviewed, Is.EqualTo(devPin));
+            Assert.That(row.LockedOriginalAdmitted, Is.EqualTo(devPin));
         }
     }
 }
