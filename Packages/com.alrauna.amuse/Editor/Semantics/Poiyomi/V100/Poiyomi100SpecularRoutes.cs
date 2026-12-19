@@ -212,7 +212,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// (:34286-34298, :34316-34328). The shader tests each switch
         /// at 0.5; here a value other than exactly 0, NaN included,
         /// counts as on. The UV0 rule conservatively includes the plain
-        /// read, but the bound map skips it when every channel splits.
+        /// read. A bound map needs no channel if all PBR switches are
+        /// off (:34261), or no plain channel if every channel splits.
         /// </summary>
         private static AtlasCompanionRoute PbrRgbMapRoute(string texture, string keyword)
         {
@@ -370,15 +371,22 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 standard.CoordinateSelector,
                 customBoundReads: (material, channels) =>
                 {
-                    // P10-AT-210/213: Mochie always samples the plain map.
-                    // RGB skips it only when all four split flags are on.
+                    // P10-AT-210/213: Mochie always samples its plain map.
+                    // RGB's outer gate and split test are independent:
+                    // one enabled PBR channel and any unsplit flag suffice.
+                    var enabled = alwaysSamplePlain;
                     var plain = alwaysSamplePlain;
-                    foreach (var read in reads)
+                    if (!alwaysSamplePlain)
                     {
-                        if (plain || material.GetFloat(read.Gates[0]) != 1f)
+                        foreach (var read in reads)
                         {
-                            plain = true;
-                            break;
+                            enabled |= material.GetFloat(read.Gates[1]) != 0f;
+                            plain |= material.GetFloat(read.Gates[0]) != 1f;
+                        }
+
+                        if (!enabled)
+                        {
+                            return;
                         }
                     }
 

@@ -90,6 +90,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 "_UDIMFaceDiscardUV",
                 "_UVTileDissolveEnabled",
                 "_UVTileDissolveUV",
+                "_DissolveType",
                 "_DissolveP2PWorldLocal",
                 "_DissolveP2PUV",
                 "_PathSource",
@@ -151,15 +152,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             yield return PoiyomiCompanionRoutes.Standard(
                 "_DissolveNoiseTexture", AtlasCompanionSampler.Member, new[] { Dissolve }, false);
 
-            // P10-AT-279: :11852-11853 sample the detail noise at LOD 0 with
-            // the inline linear repeat sampler at its selector, transform
-            // and pan, the standard pattern written out (fragment :12145,
-            // vertex :12838).
-            yield return PoiyomiCompanionRoutes.Standard(
-                "_DissolveDetailNoise",
-                AtlasCompanionSampler.InlineLinearRepeat,
-                new[] { Dissolve },
-                false);
+            // P10-AT-279: the fragment and vertex calls (:12144, :12852)
+            // require detail enabled. Mode 1 uses world-space dot noise
+            // instead of the map (:11849-11862).
+            yield return Poiyomi100CompanionRoutes.BoundReadWhen(
+                PoiyomiCompanionRoutes.Standard(
+                    "_DissolveDetailNoise",
+                    AtlasCompanionSampler.InlineLinearRepeat,
+                    new[] { Dissolve },
+                    false),
+                material => material.GetFloat("_DissolveDetailNoiseEnabled") != 0f &&
+                            material.GetFloat("_DissolveDetailNoiseMode") != 1f,
+                "_DissolveDetailNoiseEnabled", "_DissolveDetailNoiseMode");
 
             // P10-AT-282 and P10-AT-284: :35514-35518 and :35560.
             yield return PathingMapRoute();
@@ -308,14 +312,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// <summary>
         /// P10-AT-281: the point to point gradient reads the selected
         /// coordinate as its position in the UV space (:11990, :12155,
-        /// :12836). The shader switches on the integer part of the space;
-        /// only the exact local, world and vertex color spaces (0, 1, 2)
-        /// leave the coordinate unread.
+        /// :12836). Only type 2 calls it (:12026, :12152). Bypass only
+        /// the other exact reviewed types and non-UV spaces, since the
+        /// shader can truncate a fractional value to a live mode.
         /// </summary>
         private static string UnheldDissolvePointToPoint(
             Material material, AtlasMeshChannelReads reads)
         {
             if (!material.IsKeywordEnabled(Dissolve))
+            {
+                return null;
+            }
+
+            var type = material.GetFloat("_DissolveType");
+            if (type == 1f || type == 3f || type == 4f)
             {
                 return null;
             }

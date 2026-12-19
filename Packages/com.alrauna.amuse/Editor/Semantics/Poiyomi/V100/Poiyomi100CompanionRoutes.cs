@@ -35,6 +35,30 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 customBoundReads: route.CustomBoundReads);
         }
 
+        // Only a bound texture needs the extra channel check. Keep the
+        // normal UV0 page rules, and protect every switch the check uses
+        // from both animation and property blocks on the assigned route.
+        internal static AtlasCompanionRoute BoundReadWhen(
+            AtlasCompanionRoute standard, Func<Material, bool> readsSelector,
+            params string[] conditions)
+        {
+            return new AtlasCompanionRoute(
+                standard.Property,
+                standard.Sampler,
+                standard.TransformProperties.ToArray(),
+                standard.ConditionProperties.Concat(conditions).ToArray(),
+                standard.UseOf,
+                standard.UnheldRequiredValue,
+                standard.CoordinateSelector,
+                customBoundReads: (material, reads) =>
+                {
+                    if (readsSelector(material))
+                    {
+                        standard.RecordBoundReads(material, reads);
+                    }
+                });
+        }
+
         /// <summary>
         /// A route for a texture that the shader samples only at a
         /// coordinate that no page moves, such as a lookup at a light

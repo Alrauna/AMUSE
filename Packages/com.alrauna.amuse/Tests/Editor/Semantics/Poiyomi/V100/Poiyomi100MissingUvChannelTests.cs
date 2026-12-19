@@ -112,13 +112,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             NeedsChannel(material, selector, 2);
         }
 
-        [Test]
-        public void FullySplitRgbDoesNotReadThePlainSelector()
+        [TestCase("_RGBAMetallicMaps")]
+        [TestCase("_RGBASmoothnessMaps")]
+        public void FullySplitRgbDoesNotReadThePlainSelector(string map)
         {
             var material = NewMaterial();
             Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
-            material.SetTexture("_RGBAMetallicMaps", texture);
-            material.SetFloat("_RGBAMetallicMapsUV", 3f);
+            material.SetTexture(map, texture);
+            material.SetFloat(map + "UV", 3f);
             foreach (var channel in new[] { "Red", "Green", "Blue", "Alpha" })
             {
                 material.SetFloat("_RGBA" + channel + "PBRSplitMaskSample", 1f);
@@ -129,7 +130,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             material.SetFloat("_RGBARedEnable", 1f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
             material.SetFloat("_RGBARedPBRSplitMaskSample", 0f);
-            NeedsChannel(material, "_RGBAMetallicMapsUV", 3);
+            NeedsChannel(material, map + "UV", 3);
         }
 
         [Test]
@@ -168,6 +169,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             var material = NewMaterial(true);
             material.SetFloat(selector, 2f);
             if (selector == "_UDIMFaceDiscardUV") material.SetFloat("_EnableUDIMFaceDiscardOptions", 1f);
+            if (selector == "_DissolveP2PUV") material.SetFloat("_DissolveType", 2f);
             material.EnableKeyword(keyword);
             if (selector.StartsWith("_AL", StringComparison.Ordinal) || keyword == "AUTO_EXPOSURE")
             {
@@ -248,9 +250,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             if (keyword == "POI_PATHING") material.SetFloat("_PathSource", 1f);
             material.SetFloat(property, 5f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            AssertProtected(material, property, 1f);
+        }
+
+        private void AssertProtected(Material material, string property, float active)
+        {
             var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
             var block = new MaterialPropertyBlock();
-            block.SetFloat(property, 1f);
+            block.SetFloat(property, active);
             renderer.SetPropertyBlock(block);
             PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
                 AtlasUseRefusal.PropertyBlockOnRouteProperty, property);
@@ -279,6 +286,124 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
             material.EnableKeyword("POI_BACKLIGHT");
             NeedsChannel(material, "_BacklightColorTexUV", 1);
+        }
+
+        // --- Falsifier 44: RGB PBR needs an enabled PBR channel, not just map keywords ---
+        [Test]
+        public void OnlyALivePlainRgbSampleNeedsTheMapChannel(
+            [Values(false, true)] bool twoPass,
+            [Values("_RGBAMetallicMaps", "_RGBASmoothnessMaps")] string map)
+        {
+            var material = NewMaterial(twoPass);
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
+            material.SetTexture(map, texture);
+            material.SetFloat(map + "UV", 3f);
+            foreach (var channel in new[] { "Red", "Green", "Blue", "Alpha" })
+            {
+                material.SetFloat("_RGBAPBR" + channel + "Enabled", 0f);
+                material.SetFloat("_RGBA" + channel + "PBRSplitMaskSample", 0f);
+            }
+
+            material.SetFloat("_RGBAAlphaEnable", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_RGBAPBRAlphaEnabled", 1f);
+            NeedsChannel(material, map + "UV", 3);
+        }
+
+        // --- Falsifier 45: the basic, spherical and center-out gradients ignore P2P UV ---
+        [TestCase(1f)]
+        [TestCase(3f)]
+        [TestCase(4f)]
+        public void OnlyPointToPointUsesTheGradientCoordinate(float type)
+        {
+            var material = NewMaterial();
+            Poiyomi100UvEffectsRoutesTests.Dissolve(material);
+            material.SetFloat("_DissolveP2PWorldLocal", 3f);
+            material.SetFloat("_DissolveP2PUV", 1f);
+            material.SetFloat("_DissolveType", type);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_DissolveType", 2f);
+            NeedsChannel(material, "_DissolveP2PUV", 1);
+        }
+
+        // --- Falsifier 46: disabled detail or 3D dot noise does not sample the map ---
+        [TestCase(0f, 0f)]
+        [TestCase(1f, 1f)]
+        public void OnlyTextureDetailNeedsItsChannel(float enabled, float mode)
+        {
+            var material = NewMaterial(true);
+            Poiyomi100UvEffectsRoutesTests.Dissolve(material);
+            material.SetTexture("_DissolveDetailNoise", texture);
+            material.SetFloat("_DissolveDetailNoiseUV", 2f);
+            material.SetFloat("_DissolveVertexHeightEnabled", 1f);
+            material.SetFloat("_DissolveDetailNoiseEnabled", enabled);
+            material.SetFloat("_DissolveDetailNoiseMode", mode);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_DissolveDetailNoiseEnabled", 1f);
+            material.SetFloat("_DissolveDetailNoiseMode", 0f);
+            NeedsChannel(material, "_DissolveDetailNoiseUV", 2);
+        }
+
+        // --- Falsifier 47: vertex color replaces the RGB mask texture ---
+        [Test]
+        public void VertexColorDoesNotRequireTheMaskChannel([Values(false, true)] bool twoPass)
+        {
+            var material = NewMaterial(twoPass);
+            EnableRgbMask(material);
+            material.SetFloat("_RGBMaskType", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_RGBMaskType", 0f);
+            NeedsChannel(material, "_RGBMaskUV", 1);
+        }
+
+        private void EnableRgbMask(Material material)
+        {
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
+            material.SetFloat("_RGBAPBRRedEnabled", 1f);
+            material.SetTexture("_RGBMask", texture);
+            material.EnableKeyword("PROP_RGBMASK");
+            material.SetFloat("_RGBMaskUV", 1f);
+        }
+
+        // --- Falsifier 48: a block or animation can reactivate a skipped sample ---
+        [TestCase("_RGBMaskType", 0f)]
+        [TestCase("_RGBAPBRAlphaEnabled", 1f)]
+        [TestCase("_DissolveType", 2f)]
+        [TestCase("_DissolveDetailNoiseEnabled", 1f)]
+        [TestCase("_DissolveDetailNoiseMode", 0f)]
+        public void DynamicModesCannotHideAMissingChannel(string property, float active)
+        {
+            var material = NewMaterial();
+            switch (property)
+            {
+                case "_RGBMaskType":
+                    EnableRgbMask(material);
+                    material.SetFloat(property, 1f);
+                    break;
+                case "_RGBAPBRAlphaEnabled":
+                    Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
+                    material.SetTexture("_RGBAMetallicMaps", texture);
+                    material.SetFloat("_RGBAMetallicMapsUV", 1f);
+                    material.SetFloat("_RGBAAlphaEnable", 1f);
+                    material.SetFloat(property, 0f);
+                    break;
+                case "_DissolveType":
+                    Poiyomi100UvEffectsRoutesTests.Dissolve(material);
+                    material.SetFloat(property, 1f);
+                    material.SetFloat("_DissolveP2PWorldLocal", 3f);
+                    material.SetFloat("_DissolveP2PUV", 1f);
+                    break;
+                default:
+                    Poiyomi100UvEffectsRoutesTests.Dissolve(material);
+                    material.SetTexture("_DissolveDetailNoise", texture);
+                    material.SetFloat("_DissolveDetailNoiseUV", 1f);
+                    var dot = property == "_DissolveDetailNoiseMode";
+                    material.SetFloat("_DissolveDetailNoiseEnabled", dot ? 1f : 0f);
+                    material.SetFloat("_DissolveDetailNoiseMode", dot ? 1f : 0f);
+                    break;
+            }
+
+            AssertProtected(material, property, active);
         }
     }
 }

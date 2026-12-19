@@ -94,15 +94,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                     true);
             }
 
-            // P10-AT-190: :26911 and :27010, the standard pattern with
-            // the sampler of _MainTex, inside the RGB mask block.
+            // P10-AT-190: normals, color and PBR all replace the mask
+            // with vertex color in mode 1 (:26915, :27014, :34272).
             yield return Poiyomi100CompanionRoutes.InsideBlock(
                 RgbMask,
-                PoiyomiCompanionRoutes.Standard(
-                    "_RGBMask",
-                    AtlasCompanionSampler.Member,
-                    new[] { "PROP_RGBMASK" },
-                    false));
+                Poiyomi100CompanionRoutes.BoundReadWhen(
+                    PoiyomiCompanionRoutes.Standard(
+                        "_RGBMask",
+                        AtlasCompanionSampler.Member,
+                        new[] { "PROP_RGBMASK" },
+                        false),
+                    material => material.GetFloat("_RGBMaskType") != 1f,
+                    "_RGBMaskType"));
 
             // P10-AT-191: :26943-26982 and :27020-27029.
             foreach (var channel in RgbChannels)

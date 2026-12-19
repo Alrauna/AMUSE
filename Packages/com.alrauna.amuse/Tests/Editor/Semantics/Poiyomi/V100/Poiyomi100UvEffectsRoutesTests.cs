@@ -201,7 +201,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             yield return new FeatureCase
             {
                 Name = "dissolve",
-                Setup = Dissolve,
+                Setup = material =>
+                {
+                    Dissolve(material);
+                    material.SetFloat("_DissolveDetailNoiseEnabled", 1f);
+                    material.SetFloat("_DissolveDetailNoiseMode", 0f);
+                },
                 Textures = new[]
                 {
                     "_DissolveMask", "_DissolveToTexture",
@@ -685,6 +690,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             var onUvOne = NewMainMaterial(fixture, twoPass);
             Dissolve(onUvOne);
+            onUvOne.SetFloat("_DissolveType", 2f);
             onUvOne.SetFloat("_UVTileDissolveEnabled", 1f);
             onUvOne.SetFloat("_UVTileDissolveUV", 1f);
             onUvOne.SetFloat("_DissolveP2PWorldLocal", 3f);
