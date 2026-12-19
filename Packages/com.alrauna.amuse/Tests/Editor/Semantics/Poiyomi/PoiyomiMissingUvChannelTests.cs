@@ -286,5 +286,173 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 AtlasUseRefusal.CoordinateChannelMissing,
                 "'_MatcapUVToBlend'");
         }
+
+        private Material NewCase(bool twoPass)
+        {
+            var material = _fixture.NewMaterial(twoPass);
+            material.SetTexture("_MainTex", _fixture.NewRouteTexture(64));
+            return material;
+        }
+
+        // --- Falsifier 3: pathing uses the gradient for every nonzero source.
+        [Test]
+        public void NonzeroPathSourceReadsTheSelectedChannel(
+            [Values(false, true)] bool twoPass,
+            [Values(2f, float.NaN)] float source)
+        {
+            var material = NewCase(twoPass);
+            material.EnableKeyword("POI_PATHING");
+            material.SetFloat("_PathingUVSelect", 1f);
+            material.SetFloat("_PathSource", 0f);
+            var mesh = NewQuad();
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, mesh));
+
+            material.SetFloat("_PathSource", source);
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, NewQuad(1)));
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, mesh),
+                AtlasUseRefusal.CoordinateChannelMissing, "'_PathingUVSelect'");
+
+            material.SetFloat("_PathingUVSelect", 0f);
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, mesh),
+                AtlasUseRefusal.RequiredValueNotHeld, "'_PathSource'");
+        }
+
+        // --- Falsifier 4: the direction indexes a component, not another UV.
+        [Test]
+        public void AudioLinkReadsYOfUv2WithoutUv1(
+            [Values(false, true)] bool twoPass)
+        {
+            var material = NewCase(twoPass);
+            material.SetFloat("_ALVolumeColorUV", 2f);
+            material.SetFloat("_ALVolumeColorDirection", 1f);
+            material.EnableKeyword("POI_AUDIOLINK");
+            material.EnableKeyword("POI_AL_VOLUMECOLOR");
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, NewQuad(1)),
+                AtlasUseRefusal.CoordinateChannelMissing, "'_ALVolumeColorUV'");
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, NewQuad(2)));
+        }
+
+        // --- Falsifier 5: split PBR coordinates are independent of the plain read.
+        [Test]
+        public void PackedMapNeedsOnlyTheChannelsSampled(
+            [Values(false, true)] bool twoPass,
+            [Values("_RGBAMetallicMaps", "_RGBASmoothnessMaps")] string map)
+        {
+            var material = NewCase(twoPass);
+            material.SetTexture(map, _fixture.NewRouteTexture(64));
+            material.SetFloat(map + "UV", 3f);
+            material.EnableKeyword("VIGNETTE");
+            material.EnableKeyword("PROP_" + map.Substring(1).ToUpperInvariant());
+            var mesh = NewQuad(2);
+            var channels = new[] { "Red", "Green", "Blue", "Alpha" };
+            foreach (var channel in channels)
+            {
+                material.SetFloat("_RGBAPBR" + channel + "Enabled", 0f);
+                material.SetFloat("_RGBA" + channel + "PBRSplitMaskSample", 0f);
+            }
+
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, mesh));
+            material.SetFloat("_RGBAPBRRedEnabled", 1f);
+            material.SetFloat("_RGBARedEnable", 1f);
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, mesh),
+                AtlasUseRefusal.CoordinateChannelMissing, map + "UV");
+
+            foreach (var channel in channels)
+            {
+                material.SetFloat("_RGBA" + channel + "PBRSplitMaskSample", 1f);
+            }
+
+            material.SetFloat("_RGBARedPBRUV", 2f);
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, mesh));
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, NewQuad(3)),
+                AtlasUseRefusal.CoordinateChannelMissing, "'_RGBARedPBRUV'");
+        }
+
+        // --- Falsifier 6: the center-out sample uses the view, not the map UV.
+        [Test]
+        public void CenterOutMapNeedsNoMeshChannel(
+            [Values(false, true)] bool twoPass,
+            [Values("", "1", "2", "3")] string slot)
+        {
+            var material = NewCase(twoPass);
+            var map = "_EmissionMap" + slot;
+            material.SetTexture(map, _fixture.NewRouteTexture(64));
+            material.SetFloat(map + "UV", 1f);
+            material.SetFloat("_EnableEmission" + slot, 1f);
+            material.SetFloat("_ScrollingEmission" + slot, 0f);
+            material.EnableKeyword(slot == "" ? "_EMISSION" : "POI_EMISSION_" + slot);
+            var mesh = NewQuad();
+            material.SetFloat("_EmissionCenterOutEnabled" + slot, 0f);
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, mesh),
+                AtlasUseRefusal.CoordinateChannelMissing, map + "UV");
+            material.SetFloat("_EmissionCenterOutEnabled" + slot, 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, mesh));
+        }
+
+        private Material NewRgbMask(bool twoPass)
+        {
+            var material = NewCase(twoPass);
+            material.SetTexture("_RGBMask", _fixture.NewRouteTexture(64));
+            material.SetFloat("_RGBMaskUV", 1f);
+            material.EnableKeyword("VIGNETTE");
+            material.EnableKeyword("PROP_RGBMASK");
+            return material;
+        }
+
+        // --- Falsifier 7: vertex color replaces the RGB mask sample.
+        [Test]
+        public void VertexColorMaskNeedsNoMeshChannel(
+            [Values(false, true)] bool twoPass)
+        {
+            var material = NewRgbMask(twoPass);
+            var mesh = NewQuad();
+            material.SetFloat("_RGBMaskType", 0f);
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, mesh),
+                AtlasUseRefusal.CoordinateChannelMissing, "'_RGBMaskUV'");
+            material.SetFloat("_RGBMaskType", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(
+                _fixture.CaptureSingle(material, mesh));
+        }
+
+        [Test]
+        public void DynamicViewOrVertexModeCannotHideAMissingChannel(
+            [Values("_RGBMaskType", "_EmissionCenterOutEnabled")] string mode,
+            [Values(false, true)] bool animated)
+        {
+            var material = mode == "_RGBMaskType"
+                ? NewRgbMask(false)
+                : NewEmissionMaterial(1f, true);
+            material.SetFloat(mode, 1f);
+            if (animated)
+            {
+                _fixture.AnimateScalar(_fixture.Root, mode);
+            }
+            else
+            {
+                var block = new MaterialPropertyBlock();
+                block.SetFloat(mode, 0f);
+                _fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>()
+                    .SetPropertyBlock(block);
+            }
+
+            PoiyomiReviewedFixture.AssertRefused(
+                _fixture.CaptureSingle(material, NewQuad()),
+                animated ? AtlasUseRefusal.AnimatedRouteProperty
+                    : AtlasUseRefusal.PropertyBlockOnRouteProperty,
+                mode);
+        }
     }
 }

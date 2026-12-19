@@ -45,6 +45,8 @@ namespace Alrauna.Amuse.Editor.Semantics
 
         private readonly Func<Material, string> unheldRequiredValue;
 
+        private readonly Func<Material, bool> readsBoundCoordinate;
+
         internal AtlasCompanionRoute(
             string property,
             AtlasCompanionSampler sampler,
@@ -52,7 +54,8 @@ namespace Alrauna.Amuse.Editor.Semantics
             string[] conditionProperties,
             Func<Material, bool, AtlasRouteUse> use,
             Func<Material, string> unheldRequiredValue = null,
-            string coordinateSelector = null)
+            string coordinateSelector = null,
+            Func<Material, bool> readsBoundCoordinate = null)
         {
             Property = property;
             Sampler = sampler;
@@ -61,6 +64,22 @@ namespace Alrauna.Amuse.Editor.Semantics
             this.use = use;
             this.unheldRequiredValue = unheldRequiredValue;
             CoordinateSelector = coordinateSelector;
+            this.readsBoundCoordinate = readsBoundCoordinate;
+        }
+
+        /// <summary>
+        /// A texture can stay bound even when its sample uses a view
+        /// coordinate or does not run. The route conditions must guard
+        /// each switch that can enable the selector.
+        /// </summary>
+        internal void RecordBoundCoordinate(
+            Material material, AtlasMeshChannelReads reads)
+        {
+            if (CoordinateSelector != null &&
+                (readsBoundCoordinate == null || readsBoundCoordinate(material)))
+            {
+                reads.Record(CoordinateSelector, material.GetFloat(CoordinateSelector));
+            }
         }
 
         /// <summary>
