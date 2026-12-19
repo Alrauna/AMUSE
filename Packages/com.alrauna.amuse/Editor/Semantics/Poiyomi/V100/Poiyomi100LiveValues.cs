@@ -3,16 +3,16 @@ using System.Collections.Generic;
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The reviewed live value model of the Poiyomi Toon 10.0.29 rows,
+    /// The reviewed live value model of the Poiyomi Toon 10.0 rows,
     /// main and Two Pass. It mirrors <see cref="PoiyomiLiveValues"/>
     /// but reuses no 9.3 rule: every list and family is rebuilt from
-    /// the 10.0.29 source text (2026-12-18 Poiyomi 10.0 live-value
+    /// the 10.0 source text (2026-12-18 Poiyomi 10.0 live-value
     /// review, docs/decisions.md "Attestation").
     /// <para>
     /// A family holds the properties that turn dead when its keyword
     /// is off. A property enters a family only when every read of it,
     /// of its <c>_ST</c>, <c>_TexelSize</c> and <c>_HDR</c> companions,
-    /// and of its <c>sampler</c> state, in both 10.0.29 files, sits
+    /// and of its <c>sampler</c> state, in both 10.0 files, sits
     /// inside a conditional compilation block that cannot compile
     /// without the keyword. The review reads the blocks with
     /// <c>OPTIMIZER_ENABLED</c> undefined, as for an unlocked
@@ -23,7 +23,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     internal static class Poiyomi100LiveValues
     {
         /// <summary>
-        /// Every name that either 10.0.29 file declares: the
+        /// Every name that either 10.0 file declares: the
         /// Properties entries (commented ones too), the typed uniform
         /// declarations, the texture and sampler declarations, and the
         /// script-set global forms (<c>uniform Texture2D</c>,
@@ -3980,9 +3980,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         };
 
         /// <summary>
-        /// The 10.0.29 keywords that atlasing must refuse
+        /// The 10.0 keywords that atlasing must refuse
         /// (P10-LV-002): the five refused features of the 9.3 review
-        /// that 10.0.29 keeps, and every keyword that 10.0.29 adds.
+        /// that 10.0 keeps, and every keyword that 10.0 adds.
         /// Each one still carries its dead value family, so a stale
         /// texture of the feature leaves the key while the keyword is
         /// off. A later review may move a keyword off this list only
@@ -4006,8 +4006,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         };
 
         /// <summary>
-        /// The 10.0.29 keywords that the review classified from the
-        /// 10.0.29 source text and that stay off
+        /// The 10.0 keywords that the review classified from the
+        /// 10.0 source text and that stay off
         /// <see cref="RefusedKeywords"/>. Each row states what the
         /// keyword gates and which members turn dead when it is off.
         /// The two lists split the shader_feature keywords of both
@@ -4111,10 +4111,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// The families of the keywords that the 9.3 review classed
-        /// KeyOnly and that 10.0.29 keeps (P10-LV-003).
+        /// KeyOnly and that 10.0 keeps (P10-LV-003).
         /// <c>POI_VERTEX_GLITCHING_TEXTURE</c>,
         /// <c>POI_NORMALCORRECT</c> and <c>BSSBLOOMFOGTYPE_HEIGHT</c>
-        /// are no 10.0.29 keywords.
+        /// are no 10.0 keywords.
         /// </summary>
         internal static IEnumerable<AtlasDeadValueFamily> KeyOnlyFamilies()
         {
@@ -4361,7 +4361,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// <summary>
         /// One dead value family per keyword. The only switch is the
         /// keyword. Every family keyword is a <c>shader_feature</c>
-        /// keyword of both 10.0.29 files that neither file defines
+        /// keyword of both 10.0 files that neither file defines
         /// itself (P10-LV-005).
         /// </summary>
         private static AtlasDeadValueFamily KeywordFamily(
@@ -8909,11 +8909,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         };
 
         /// <summary>
-        /// The model of the 10.0.29 rows (P10-LV-004). It was reviewed
-        /// against the 10.0.29 source only. The 10.0.32 rows ship
-        /// different bytes and must not route to this model until a
-        /// 10.0.32 review exists. That review needs a new download of
-        /// the 10.0.32 release, which is not authorized yet.
+        /// Both measured releases use this model. The new EarlyZ reads
+        /// keep the same gates (2026-12-19 Poiyomi 10.0.32 admission,
+        /// P10-LV-004 and P10-LV-212).
         /// </summary>
         internal static readonly AtlasLiveValueModel Model =
             new AtlasLiveValueModel(Families(), DeclaredUniforms);

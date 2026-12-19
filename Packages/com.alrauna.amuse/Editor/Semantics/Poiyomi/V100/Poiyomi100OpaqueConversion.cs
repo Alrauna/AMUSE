@@ -7,16 +7,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The opaque conversion of the Poiyomi Toon 10.0 main shader: the
-    /// attested and admitted 10.0.29 material is normalized to the
+    /// attested and admitted 10.0 material is normalized to the
     /// vendor's own Opaque preset, on a transient clone that keeps its
     /// shader. The Two Pass shader never converts.
     /// <para>
-    /// The recipe is the <c>_Mode</c> value 0 action list of the 10.0.29
-    /// files (Poiyomi Toon.shader:48, Two Pass :48): 22 property writes,
+    /// The recipe is the <c>_Mode</c> value 0 action list in both
+    /// releases (line 48 of each file): 22 property writes,
     /// the render queue 2000, and the RenderType tag Opaque, plus
     /// <c>_Mode</c> itself (P10-AS-037). The review found every fact the
     /// 9.3 eligibility argument stands on in the 10.0 text unchanged: the
-    /// clip <c>clip(alpha - _Cutoff)</c> in all four shading passes
+    /// cutoff <c>clip(alpha - _Cutoff)</c> in four passes of 10.0.29
     /// (:38790, :58698, :74750, :82170), the premultiply in three passes
     /// (:38536, :58538, :74636), the pass blend states, and an add pass
     /// whose new color scaling is the identity at alpha one (:58711,
@@ -25,6 +25,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     /// installed preset and to the 9.3 recipe
     /// (2026-12-18 Poiyomi 10.0 alpha review, docs/decisions.md
     /// "Attestation").
+    /// </para>
+    /// <para>
+    /// 10.0.32 adds a fifth Main cutoff in EarlyZ (:16249). The
+    /// opaque preset forces alpha one and cutoff zero. The reviewed
+    /// gates exclude later alpha changes, so the moved triangle also
+    /// survives this depth pass. The extra Two Pass cutoff (:16381)
+    /// follows first Base, not the second pass cutoff. Two Pass remains
+    /// ineligible for conversion (2026-12-19 Poiyomi 10.0.32 admission,
+    /// P10-AS-043).
     /// </para>
     /// </summary>
     internal static class Poiyomi100OpaqueConversion

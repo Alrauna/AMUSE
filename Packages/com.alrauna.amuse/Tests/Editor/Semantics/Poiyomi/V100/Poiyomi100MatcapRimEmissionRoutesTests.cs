@@ -12,7 +12,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The feature groups Q4 (emission) and Q3 (matcaps and rim) of the
-    /// reviewed atlas route of the Poiyomi 10.0.29 rows (ledger rows
+    /// reviewed atlas route of the Poiyomi 10.0 rows (ledger rows
     /// P10-AT-100 to P10-AT-146, 2026-12-18 Poiyomi 10.0 atlas review,
     /// docs/decisions.md "Attestation"). The source and table tests
     /// over every group sit in <see cref="Poiyomi100AtlasRoutesTests"/>.
@@ -33,7 +33,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// The reviewed lines of the group. Each names its ledger row.
-        /// The two 10.0.29 files hold the same lines. The line test of
+        /// Both installed 10.0 files hold the same lines. The line test of
         /// <see cref="Poiyomi100AtlasRoutesTests"/> reads them.
         /// </summary>
         internal static readonly (string Row, string Text)[] ReviewedLines =

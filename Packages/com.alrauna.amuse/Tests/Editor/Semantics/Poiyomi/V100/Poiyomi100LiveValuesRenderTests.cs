@@ -13,7 +13,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The render oracle for the dead value families of the Poiyomi
-    /// 10.0.29 rows (2026-12-18 Poiyomi 10.0 live-value review,
+    /// 10.0 rows (2026-12-18 Poiyomi 10.0 live-value review,
     /// docs/decisions.md "Attestation"). The model drops the values of
     /// a dead family from the material key. A wrong member would merge
     /// two materials that render differently. Each case renders a lit
@@ -77,7 +77,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         /// <summary>
-        /// One dead family on one 10.0.29 row. The no-op guards prove
+        /// One dead family on one 10.0 row. The no-op guards prove
         /// that every perturbed name is a family member that the dead
         /// set of the model holds, so the case never perturbs nothing.
         /// </summary>
@@ -146,7 +146,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         /// <summary>
         /// 9.3 reads <c>_RimBlur</c> only under the lilToon rim style,
-        /// so its family drops the value when that style is off. 10.0.29
+        /// so its family drops the value when that style is off. 10.0
         /// also passes <c>_RimBlur</c> to the Poiyomi rim style. With
         /// the Poiyomi style on and the lilToon style off, the value
         /// moves the render, so the 10.0 model must keep it live.

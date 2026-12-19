@@ -8,7 +8,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The feature group Q6 (UV and surface effects) of the reviewed
-    /// Poiyomi 10.0.29 route (2026-12-18 Poiyomi 10.0 atlas review, group
+    /// Poiyomi 10.0 route (2026-12-18 Poiyomi 10.0 atlas review, group
     /// Q6, docs/decisions.md "Attestation"; ledger rows P10-AT-260 to
     /// P10-AT-299). <see cref="Poiyomi100AtlasRoutes"/> joins it into the
     /// table. Line numbers name Poiyomi Toon.shader 10.0.29.

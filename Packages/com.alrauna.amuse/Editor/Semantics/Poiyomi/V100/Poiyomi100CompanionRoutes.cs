@@ -6,7 +6,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// Route builders that the feature groups of the reviewed Poiyomi
-    /// 10.0.29 route share (2026-12-18 Poiyomi 10.0 atlas review,
+    /// 10.0 route share (2026-12-18 Poiyomi 10.0 atlas review,
     /// docs/decisions.md "Attestation"). The standard pattern itself
     /// is <see cref="PoiyomiCompanionRoutes.Standard"/>.
     /// </summary>

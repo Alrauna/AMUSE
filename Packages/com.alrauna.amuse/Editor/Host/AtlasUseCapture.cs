@@ -1071,8 +1071,8 @@ namespace Alrauna.Amuse.Editor.Host
         /// source. A 10.0 row never gets a 9.3 table, because no 9.3
         /// rule applies to 10.0 by inheritance (2026-12-17 Poiyomi 10.0
         /// row measurement, docs/decisions.md "Attestation"). The
-        /// 2026-12-18 Poiyomi 10.0 atlas review read the 10.0.29 source,
-        /// so a 10.0 row with the reviewed flag takes the 10.0 table.
+        /// 2026-12-18 atlas review and 2026-12-19 Poiyomi 10.0.32 admission
+        /// cover only flagged rows (P10-AT-083). They take the 10.0 table.
         /// Every other 10.0 row refuses with NoRouteTable. The seam
         /// mirrors the lilToon version gate above.
         /// </summary>

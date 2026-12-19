@@ -831,9 +831,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
         internal const string TwoPass29 =
             "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25";
-        private const string Main32 =
+        internal const string Main32 =
             "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
-        private const string TwoPass32 =
+        internal const string TwoPass32 =
             "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d";
 
         internal static string ExpectedHash(bool twoPass)

@@ -221,8 +221,9 @@ namespace Alrauna.Amuse.Editor.Semantics
                 PoiyomiReviewedPlaceholderFreeKeywordSets);
 
         /// <summary>
-        /// The reviewed Poiyomi 10.0.29 main color route. The two 10.0.29
-        /// rows share it. It reuses no 9.3 route entry: the member, the
+        /// The four reviewed 10.0 rows share this main color route
+        /// (2026-12-19 Poiyomi 10.0.32 admission, P10-AT-300). No 9.3
+        /// route entry carries over. The member, the
         /// keywords, the neutrals, the companions, the table rule and
         /// the keyword sets come from the 2026-12-18 Poiyomi 10.0 atlas
         /// review (<see cref="Poiyomi100AtlasRoutes"/>), and the live

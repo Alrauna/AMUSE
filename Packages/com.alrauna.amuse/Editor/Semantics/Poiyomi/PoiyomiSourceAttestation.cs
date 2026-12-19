@@ -67,9 +67,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// Whether an atlas route review of this row's generation read
         /// the source of this row: the keyword review of 2026-11-23 for
-        /// the two bundled 9.3 rows, and the 2026-12-18 Poiyomi 10.0
-        /// atlas review for the two 10.0.29 rows. Only these rows take a
-        /// reviewed route table.
+        /// the two bundled 9.3 rows and the 2026-12-18 and 2026-12-19
+        /// reviews for the four measured 10.0 rows.
         /// </summary>
         internal bool AtlasRouteReviewed { get; }
 
@@ -217,16 +216,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // rules, the keyword-set check included. A gated real lock
             // of the P10-LK-020 pair (an empty rim style set) refuses
             // since that check, so the two 10.0.29 rows admit locked
-            // originals. The 2026-12-18 Poiyomi 10.0 alpha review read the
-            // installed 10.0.29 source, so only the two 10.0.29 rows
-            // admit alpha separation, through the 10.0 frontend
-            // (Poiyomi100MaterialSemantics); no 9.3 alpha rule reads them.
-            // The 2026-12-18 Poiyomi 10.0 atlas review read the same
-            // source, so the two 10.0.29 rows take the 10.0 atlas route
-            // (Poiyomi100AtlasRoutes); no 9.3 route reads them.
-            // No 10.0.32 source is installed, so the 10.0.32 rows stay
-            // unreviewed for every feature (H4). Every other feature flag
-            // stays false until its own review.
+            // originals. The 2026-12-18 alpha and atlas reviews and the
+            // 2026-12-19 Poiyomi 10.0.32 admission (P10-AS-043, P10-AT-300,
+            // P10-LV-212) admit both releases through the 10.0 frontend
+            // and its own table and live-value model. Neither .32 row has
+            // a real lock review (P10-LK-021).
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,
                 false,
@@ -251,18 +245,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZeroMainShaderGuid,
                 TenZero32MainNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
-                alphaSeparationAdmitted: false,
+                alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
-                atlasRouteReviewed: false),
+                atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiTwoPassShaderName,
                 true,
                 TenZeroTwoPassShaderGuid,
                 TenZero32TwoPassNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
-                alphaSeparationAdmitted: false,
+                alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: false,
-                atlasRouteReviewed: false),
+                atlasRouteReviewed: true),
         };
 
         // A read-only view. A caller cannot cast it back to the array and

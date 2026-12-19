@@ -15,7 +15,7 @@ using UnityEngine;
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The opaque conversion of the Poiyomi Toon 10.0.29 main shader.
+    /// The opaque conversion of the Poiyomi Toon 10.0 main shader.
     /// The expected recipe is read from the installed source's own
     /// <c>_Mode</c> presets, never from the production tuple
     /// (2026-12-18 Poiyomi 10.0 alpha review, rows P10-AS-036 to

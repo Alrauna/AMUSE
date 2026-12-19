@@ -90,7 +90,7 @@ Some fixtures write project-level vendor state. Each of them sits behind a named
 
 - `AMUSE_DAO_INTEGRATION`: the d4rkAvatarOptimizer combined-sequence tests. They delete project-level d4rkAvatarOptimizer output.
 - `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated end-to-end unlock-window tests on the two bundled Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
-- `AMUSE_POIYOMI_10_0_32`: the Poiyomi Toon 10.0.32 source checks. This selects a different package for the tests. It does not enable the real Thry lock or change which materials AMUSE accepts.
+- `AMUSE_POIYOMI_10_0_32`: the Poiyomi Toon 10.0.32 source and feature checks. This selects a different package for the tests. It does not enable the real Thry lock or change which materials AMUSE accepts.
 - `AMUSE_PRODUCTION_ORDER_DISPATCH`: the production-order fixtures that build through the SDK callback dispatcher. The dispatcher runs VRCFury, and VRCFury writes generated controllers under `Packages/com.vrcfury.temp` during the build.
 - `AMUSE_REAL_LAC_PASS`: the ground check that runs the real Avatar Compressor pass. The pass writes generated build assets and reads the LAC editor preferences. The fixture freezes both preferences for its build and restores them.
 - `AMUSE_MERGE_MEASUREMENT`: the merge measurement that sets the Extra Memory values of the presets. It writes fixture assets under `Assets/AmuseMergeMeasurement` and deletes them at the end. It builds AssetBundles under `Build/AmuseMergeMeasurement` and keeps them. lilToon's build processor may rewrite its project settings during the bundle builds.
@@ -123,6 +123,8 @@ if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $pin) { throw 'Wrong package 
 Expand-Archive $zip "$packages/com.poiyomi.toon"
 $toon = Get-Content -Raw "$packages/com.poiyomi.toon/package.json" | ConvertFrom-Json
 if ($toon.name -cne 'com.poiyomi.toon' -or $toon.version -cne '10.0.32') { throw 'Wrong package' }
+$oldGate = $env:AMUSE_POIYOMI_10_0_32
+$oldLock = $env:AMUSE_REAL_THRY_LOCK
 Remove-Item Env:AMUSE_REAL_THRY_LOCK -ErrorAction SilentlyContinue
 $env:AMUSE_POIYOMI_10_0_32 = '1'
 try {
@@ -130,13 +132,16 @@ try {
     if ($LASTEXITCODE) { throw 'Editor did not start' }
 }
 finally {
-    Remove-Item Env:AMUSE_POIYOMI_10_0_32
+    [Environment]::SetEnvironmentVariable('AMUSE_POIYOMI_10_0_32', ($oldGate ?? [NullString]::Value))
+    [Environment]::SetEnvironmentVariable('AMUSE_REAL_THRY_LOCK', ($oldLock ?? [NullString]::Value))
 }
 unity command console status --project-path $project
 unity command test run --mode editor --filter Poiyomi100PatchQualificationTests --project-path $project
 ```
 
-Check that both qualification cases ran and passed. A skip is not evidence. A missing package, a wrong version or a different shader digest must fail. Use the same test command for each `Poiyomi100` fixture under `Tests/Editor`, one fixture at a time. Leave `Poiyomi100RealLockTests` for the separate real-lock run. Record the counts and any failures. Source checks alone do not qualify a feature.
+Check that both qualification cases ran and passed. A skip is not evidence. A missing package, a wrong version or a different shader digest must fail. The two cases check alpha and atlas capture on Main and Two Pass. The gate does not admit a locked original.
+
+Use the same test command for each `Poiyomi100` fixture under `Tests/Editor`, one fixture at a time. Include the missing UV channel cases and the EarlyZ render cases. `Poiyomi100RealLockTests` must skip without the separate real lock gate. Also run `PoiyomiAttestationTests`, `PoiyomiSourceAttestationTests`, `AtlasUseCaptureTests` and `LockedMaterialIdentityTests`. Record the counts and any failures. Source checks alone do not qualify a feature.
 
 Close only the disposable Editor. Delete the clone and zip after it exits.
 

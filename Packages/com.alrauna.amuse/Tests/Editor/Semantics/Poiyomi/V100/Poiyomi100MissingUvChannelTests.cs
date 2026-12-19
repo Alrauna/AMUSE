@@ -52,6 +52,19 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(missing.Detail, Does.Contain("no UV" + channel));
         }
 
+        // --- Falsifier 49: EarlyZ reads a bound mask on a missing channel ---
+        [Test]
+        public void EarlyZMaskNeedsTheSelectedChannel(
+            [Values(false, true)] bool twoPass, [Values(1, 2, 3)] int channel)
+        {
+            var material = NewMaterial(twoPass);
+            material.SetFloat("_RenderingEarlyZEnabled", 1f);
+            material.SetFloat("_MainAlphaMaskMode", 1f);
+            material.SetFloat("_AlphaMaskUV", channel);
+            material.SetTexture("_AlphaMask", texture);
+            NeedsChannel(material, "_AlphaMaskUV", channel);
+        }
+
         // --- Falsifier 39: the selector is lost by a wrapper or an irregular route ---
         [TestCase("_AlphaMask", null, "_MainAlphaMaskMode")]
         [TestCase("_EmissionMap", "_EMISSION")]

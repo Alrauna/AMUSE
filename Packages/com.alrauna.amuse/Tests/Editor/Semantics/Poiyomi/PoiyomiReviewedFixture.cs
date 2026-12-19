@@ -75,7 +75,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// A fresh material of one installed Poiyomi 10.0.29 row. The
+        /// A fresh material of one installed Poiyomi 10.0 row. The
         /// 10.0 route tests share the capture of this fixture.
         /// </summary>
         internal Material NewTenZeroMaterial(bool twoPass)

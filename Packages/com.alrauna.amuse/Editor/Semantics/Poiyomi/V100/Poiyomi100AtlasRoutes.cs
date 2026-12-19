@@ -7,18 +7,16 @@ using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The reviewed atlas route data of the Poiyomi Toon 10.0.29 rows,
-    /// main and Two Pass. Every entry comes from the 10.0.29 source
-    /// text, not from the 9.3 route (2026-12-18 Poiyomi 10.0 atlas
-    /// review, docs/decisions.md "Attestation"). Each entry cites its
-    /// ledger row.
+    /// The reviewed atlas routes for Main and Two Pass on both measured
+    /// 10.0 releases. See the 2026-12-18 Poiyomi 10.0 atlas review and
+    /// 2026-12-19 Poiyomi 10.0.32 admission (P10-AT-300, docs/decisions.md
+    /// "Attestation"). Source line numbers refer to 10.0.29.
     /// <para>
     /// The review admits a keyword only when the code that it adds to
     /// the admitted variants reads no mesh coordinate and samples no
     /// texture, or when every such read is a reviewed route. The
     /// allowed list is an allow list, so every other keyword refuses
-    /// with <c>KeywordNotAllowed</c>. Most feature keywords are not
-    /// reviewed yet and stay off the list.
+    /// with <c>KeywordNotAllowed</c>.
     /// </para>
     /// <para>
     /// This class holds the main color route, the table rule, the
@@ -36,7 +34,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     {
         /// <summary>
         /// The keywords of the main route. The first six are the
-        /// keywords of a fresh 10.0.29 material (P10-AT-040 to
+        /// keywords of a fresh 10.0 material (P10-AT-040 to
         /// P10-AT-045). The next 30 add no mesh coordinate read and no
         /// texture sample to the admitted variants (P10-AT-046 to
         /// P10-AT-075). Hextile sampling adds reads that the main rules
@@ -98,7 +96,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             .ToArray();
 
         /// <summary>
-        /// The textures a fresh 10.0.29 material assigns, besides the
+        /// The textures a fresh 10.0 material assigns, besides the
         /// member, that no admitted variant reads: only a keyword off
         /// the allowed list samples them (P10-AT-030). The ramp and the
         /// skin and cloth lookups are read under admitted lighting
@@ -147,7 +145,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 .ToArray();
 
         /// <summary>
-        /// The keyword sets of both 10.0.29 rows that a material
+        /// The keyword sets of all four 10.0 rows that a material
         /// controls, that hold two or more keywords, and that declare
         /// no <c>_</c> placeholder, in declaration order (P10-AT-080).
         /// Unity draws the first keyword of such a set when a material
@@ -201,7 +199,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// the only gate. The Uzumore mask has no route, so an assigned
         /// one refuses as unlisted (P10-AT-024). The routes of each
         /// feature group follow. Most follow the standard Poiyomi
-        /// pattern in 10.0.29: the selector <c>&lt;T&gt;UV</c>, the
+        /// pattern in 10.0: the selector <c>&lt;T&gt;UV</c>, the
         /// transform <c>&lt;T&gt;_ST</c> and the pan
         /// <c>&lt;T&gt;Pan</c>. The selector meanings are those of
         /// P10-AT-009.

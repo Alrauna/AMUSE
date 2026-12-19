@@ -152,14 +152,13 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             Assert.That(
                 row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
             Assert.That(row.IsTwoPass, Is.EqualTo(expectedTwoPass));
-            // Until separate qualification, only the dev pin admits these features.
-            var devPin = !VendorOptInGate.QualifyPoiyomi10032;
-            Assert.That(row.AlphaSeparationAdmitted, Is.EqualTo(devPin));
+            Assert.That(row.AlphaSeparationAdmitted, Is.True);
             Assert.That(
                 row.AdmitsNineThreeAlpha, Is.False,
                 "no 10.0 row reaches the 9.3 alpha rules");
-            Assert.That(row.AtlasRouteReviewed, Is.EqualTo(devPin));
-            Assert.That(row.LockedOriginalAdmitted, Is.EqualTo(devPin));
+            Assert.That(row.AtlasRouteReviewed, Is.True);
+            Assert.That(row.LockedOriginalAdmitted,
+                Is.EqualTo(!VendorOptInGate.QualifyPoiyomi10032));
         }
     }
 }

@@ -8,7 +8,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The feature groups Q4 (emission) and Q3 (matcaps and rim) of
-    /// the reviewed Poiyomi 10.0.29 route (2026-12-18 Poiyomi 10.0
+    /// the reviewed Poiyomi 10.0 route (2026-12-18 Poiyomi 10.0
     /// atlas review, groups Q4, Q8 and Q3, docs/decisions.md
     /// "Attestation"; ledger rows P10-AT-100 to P10-AT-146).
     /// <see cref="Poiyomi100AtlasRoutes"/> joins them into the table.

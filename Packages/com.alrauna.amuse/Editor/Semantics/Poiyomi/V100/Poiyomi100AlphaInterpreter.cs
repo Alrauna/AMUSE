@@ -8,10 +8,10 @@ using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The alpha rules of the Poiyomi Toon 10.0.29 rows, main and Two
-    /// Pass. Each rule is anchored in the installed 10.0.29 source by a
-    /// row of the 2026-12-18 Poiyomi 10.0 alpha review (docs/decisions.md
-    /// "Attestation", rows P10-AS-001 to P10-AS-042). No 9.3 rule
+    /// The alpha rules of the measured Poiyomi Toon 10.0 rows, Main and
+    /// Two Pass. See the 2026-12-18 Poiyomi 10.0 alpha review and the
+    /// 2026-12-19 Poiyomi 10.0.32 admission (docs/decisions.md
+    /// "Attestation", rows P10-AS-001 to P10-AS-043). No 9.3 rule
     /// applies by inheritance: a rule the review marks Same is restated
     /// here against the 10.0 text, and every alpha input the review did
     /// not read answers Unknown.
@@ -244,7 +244,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             };
 
         // The alpha request initializers below read this schema. Every
-        // name is declared by both 10.0.29 files (P10-AS-001).
+        // name is declared by both 10.0 files (P10-AS-001).
         internal static readonly string[] AlphaRequiredSchemaProperties =
         {
             "shader_master_label",

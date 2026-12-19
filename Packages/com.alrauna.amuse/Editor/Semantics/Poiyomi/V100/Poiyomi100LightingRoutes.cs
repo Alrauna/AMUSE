@@ -8,7 +8,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The feature group Q1 (lighting modes and light data) of the
-    /// reviewed Poiyomi 10.0.29 route (2026-12-18 Poiyomi 10.0 atlas
+    /// reviewed Poiyomi 10.0 route (2026-12-18 Poiyomi 10.0 atlas
     /// review, groups Q1 and Q5, docs/decisions.md "Attestation";
     /// ledger rows P10-AT-150 to P10-AT-174).
     /// <see cref="Poiyomi100AtlasRoutes"/> joins it into the table.

@@ -1175,8 +1175,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         // --- Falsifier 1: a gate that checks the hash only. A 10.0 material never gets a 9.3 route table. ---
-        // The 2026-12-18 Poiyomi 10.0 atlas review admits the installed
-        // 10.0.29 rows through their own table.
+        // Both measured releases use the 10.0 table (P10-AT-083).
         [TestCase(TenZeroMainGuid)]
         [TestCase(TenZeroTwoPassGuid)]
         public void ATenZeroMaterialTakesOnlyTheTenZeroRouteTable(
@@ -1223,9 +1222,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 .sharedMaterial;
             var locked = NewTenZeroLockedStandIn(shader.name);
 
-            // No-op guard: the unchanged bytes attest to the 10.0.29 row,
-            // whose atlas route the 10.0 review admits, so each refusal
-            // below comes from the changed byte alone.
+            // Both releases admit atlas and alpha. Only the dev pin has
+            // a positive control for locked originals before the edit.
             AssertAdmitted(SingleOutcome(CaptureUses(root)));
             Assert.That(
                 UnityMaterialSemantics.AnalyzeAlphaMaterial(
@@ -1234,12 +1232,11 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                     .Semantics.Alpha.IsComplete,
                 Is.True,
                 "fixture precondition: the unchanged bytes match the " +
-                "10.0.29 row, whose alpha the 10.0 frontend proves");
+                "10.0 row, whose alpha the 10.0 frontend proves");
             Assert.That(
                 LockedMaterialIdentity.OriginalShaderAttested(locked),
-                Is.True,
-                "fixture precondition: the 10.0.29 row admits locked " +
-                "originals");
+                Is.EqualTo(!Build.VendorOptInGate.QualifyPoiyomi10032),
+                "only 10.0.29 admits the unchanged locked original");
 
             var original = File.ReadAllBytes(path);
             var stamp = File.GetLastWriteTimeUtc(path);

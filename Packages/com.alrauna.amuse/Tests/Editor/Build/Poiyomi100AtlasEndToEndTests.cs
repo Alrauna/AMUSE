@@ -16,9 +16,9 @@ using UnityEngine;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The end to end atlas path of the reviewed Poiyomi 10.0.29
+    /// The end to end atlas path of the reviewed Poiyomi 10.0
     /// route. It mirrors <see cref="PoiyomiReviewedAtlasEndToEndTests"/>
-    /// on the installed 10.0.29 shaders. Two materials of one row
+    /// on the installed 10.0 shaders. Two materials of one row
     /// share one page set, and each built slot must render as its
     /// source did, within one of 255 per channel. Each companion must
     /// change the source frame when its texture changes, so a wrong
@@ -553,6 +553,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             [Values(false, true)] bool twoPass)
         {
             RunCase(twoPass, "main only", material => { });
+        }
+
+        // P10-AT-300: .32 also samples the main page in EarlyZ.
+        [Test]
+        public void EarlyZSharesOnePageSet([Values(false, true)] bool twoPass)
+        {
+            RunCase(twoPass, "EarlyZ", material => material.SetFloat("_RenderingEarlyZEnabled", 1f));
         }
 
         /// <summary>

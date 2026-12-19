@@ -351,11 +351,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [Test]
         public void ALockedTenZeroMaterialAttestsOnlyThroughAnAdmittedTenZeroRow()
         {
-            var row = TenZeroMainRow();
-            var unadmitted = PoiyomiSourceAttestation.AdmittedSources().Single(
+            var installed = TenZeroMainRow();
+            var other = PoiyomiSourceAttestation.AdmittedSources().Single(
                 candidate => candidate.Generation == PoiyomiShaderGeneration.V100 &&
-                    candidate.ShaderName == row.ShaderName &&
-                    candidate.NormalizedSourceHash != row.NormalizedSourceHash);
+                    candidate.ShaderName == installed.ShaderName &&
+                    candidate.NormalizedSourceHash != installed.NormalizedSourceHash);
+            var patch = VendorOptInGate.QualifyPoiyomi10032;
+            var row = patch ? other : installed;
+            var unadmitted = patch ? installed : other;
             Assert.That(
                 row.ShaderName,
                 Is.EqualTo(ReleaseMainRow().ShaderName),
@@ -402,24 +405,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "the shared name without a GUID tag cannot tell 9.3 from " +
                 "10.0, so it refuses");
 
-            var material = NewTenZeroLockedMaterial(row);
+            var material = NewTenZeroLockedMaterial(installed);
+            Assert.That(LockedMaterialIdentity.OriginalShaderAttested(material), Is.EqualTo(!patch));
             Assert.That(
-                LockedMaterialIdentity.OriginalShaderAttested(material),
-                Is.True,
-                "the installed 10.0.29 bytes attest");
-            Assert.That(
-                LockedMaterialIdentity.PreCheckRefusal(material),
-                Is.Not.EqualTo(
-                    RendererAnalysisRefusal
-                        .LockedPoiyomiOriginalShaderUnattested));
+                LockedMaterialIdentity.PreCheckRefusal(material) ==
+                    RendererAnalysisRefusal.LockedPoiyomiOriginalShaderUnattested,
+                Is.EqualTo(patch),
+                "the stand-in resolves to the installed bytes, not the other row with the same GUID");
         }
 
         private const string TenZeroLockedStandInShaderName =
             "Hidden/Locked/Alrauna/AmuseTests/TenZeroPrecheckStandIn";
 
         /// <summary>
-        /// The 10.0 main row that the installed file matches, so the
-        /// synthetic lock resolves to bytes that attest.
+        /// Resolve the installed row independently of lock admission.
         /// </summary>
         private static PoiyomiAdmittedSource TenZeroMainRow()
         {

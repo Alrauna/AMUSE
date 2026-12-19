@@ -13,7 +13,7 @@ using UnityEngine.Rendering;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// A real build over an unlocked Poiyomi Toon 10.0.29 cutout
+    /// A real build over an unlocked Poiyomi Toon 10.0 cutout
     /// material: the production selection, capture, 10.0 alpha frontend,
     /// separation, 10.0 opaque conversion, and apply. The quad renders
     /// the same before and after (2026-12-18 Poiyomi 10.0 alpha review,
@@ -132,8 +132,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return max;
         }
 
-        [Test]
-        public void ATenZeroCutoutQuadSeparatesAndRendersTheSame()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ATenZeroCutoutQuadSeparatesAndRendersTheSame(bool earlyZ)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = new GameObject("AMUSE ten zero cutout end to end");
@@ -147,6 +148,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var material = _scope.Track(new Material(
                     Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
                 Poiyomi100OpaqueConversionTests.ApplyPreset(material, 1);
+                material.SetFloat("_RenderingEarlyZEnabled", earlyZ ? 1f : 0f);
                 material.SetTexture("_MainTex", ImportCutoutTexture());
                 material.SetColor("_Color", Color.white);
                 var mesh = _scope.Track(NewQuad());
@@ -157,6 +159,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var before = harness.Render(new[] { material }, mesh);
                 var background = harness.Render(
                     new[] { material }, _scope.Track(new Mesh()));
+
+                if (earlyZ)
+                {
+                    // With Equal the color pass needs the depth prepass.
+                    // This comparison fails if the fixture never draws EarlyZ.
+                    var probe = _scope.Track(new Material(material));
+                    probe.SetFloat("_ZTest", (float)CompareFunction.Equal);
+                    var withDepth = harness.Render(new[] { probe }, mesh);
+                    probe.SetFloat("_RenderingEarlyZEnabled", 0f);
+                    var withoutDepth = harness.Render(new[] { probe }, mesh);
+                    Assert.That(MaxChannelDifference(withDepth, withoutDepth), Is.GreaterThan(16));
+                }
 
                 BuildContext context;
                 using (new AlphaSeparationApplyTests.ProductionCaptureScope())
@@ -186,6 +200,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(state.Separation, Is.Not.Null);
                 Assert.That(state.Separation.CreatedClones, Has.Count.EqualTo(1));
                 var clone = state.Separation.OpaqueBySource[material];
+                Assert.That(material.GetFloat("_RenderingEarlyZEnabled"), Is.EqualTo(earlyZ ? 1f : 0f));
                 Assert.That(clone.shader, Is.SameAs(material.shader));
                 Assert.That(
                     Poiyomi100OpaqueConversion.TryFindNonCanonicalFact(

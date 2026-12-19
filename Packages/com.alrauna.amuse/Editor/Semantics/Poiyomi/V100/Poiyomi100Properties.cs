@@ -3,7 +3,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     /// <summary>
     /// The Poiyomi Toon 10.0 property names that more than one module
     /// reads. Each spelling is checked against the Properties block of
-    /// both 10.0.29 files, and <c>_ModeTwoPass</c> against the Two Pass
+    /// both 10.0 files, and <c>_ModeTwoPass</c> against the Two Pass
     /// file that alone declares it (2026-12-18 Poiyomi 10.0 live-value review,
     /// docs/decisions.md "Attestation", rows P10-PR-01 to P10-PR-22).
     /// The 9.3 constants in <see cref="PoiyomiProperties"/> stay the

@@ -31,7 +31,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         [Test]
-        public void OnlyTheInstalledTenZero29RowsAdmitTheTenZeroAlphaRules()
+        public void BothMeasuredReleasesAdmitTheTenZeroAlphaRules()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
@@ -42,11 +42,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                     .Select(row => row.NormalizedSourceHash),
                 Is.EquivalentTo(new[]
                 {
-                    "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448",
-                    "c134c73a4cc2f6df9d81c3187f19dd126d712d628f074f31e22d381fe83e2f25",
-                }),
-                "the review read the installed 10.0.29 source only; the " +
-                "10.0.32 rows stay unadmitted (H4)");
+                    TenZeroSource.Main29, TenZeroSource.TwoPass29,
+                    TenZeroSource.Main32, TenZeroSource.TwoPass32,
+                }));
             Assert.That(
                 tenZero.All(row => !row.AdmitsNineThreeAlpha), Is.True,
                 "no 10.0 row admits the 9.3 alpha rules");

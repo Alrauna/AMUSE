@@ -6,7 +6,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The feature group Q7 (vertex effects, AudioLink and BeatSaber)
-    /// of the reviewed Poiyomi 10.0.29 route (2026-12-18 Poiyomi 10.0
+    /// of the reviewed Poiyomi 10.0 route (2026-12-18 Poiyomi 10.0
     /// atlas review, groups Q2 and Q7, docs/decisions.md "Attestation";
     /// ledger rows P10-AT-230 to P10-AT-254).
     /// <see cref="Poiyomi100AtlasRoutes"/> joins it into the table.

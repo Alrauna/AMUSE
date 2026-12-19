@@ -13,7 +13,7 @@ using UnityEngine;
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
-    /// The reviewed atlas route of the Poiyomi 10.0.29 rows. The
+    /// The reviewed atlas route of the Poiyomi 10.0 rows. The
     /// source tests check the route data against the installed
     /// 10.0 files. The capture tests run the real capture on
     /// materials of the installed 10.0 shaders. The row IDs name
@@ -41,29 +41,25 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // --- the row gate ------------------------------------------------
 
         /// <summary>
-        /// The 10.0.29 rows take the 10.0 table. The 10.0.32 rows were
-        /// not reviewed (H4), so they keep no table and refuse with
-        /// NoRouteTable. No 10.0 row takes a 9.3 table.
+        /// All four measured rows use the 10.0 table, never a 9.3 table.
         /// </summary>
         [Test]
-        public void OnlyTheTenZeroTwentyNineRowsTakeTheTenZeroTable()
+        public void BothMeasuredReleasesTakeTheTenZeroTable()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
                 .ToList();
             Assert.That(tenZero, Has.Count.EqualTo(4));
+            Assert.That(tenZero.Select(row => row.NormalizedSourceHash), Is.EquivalentTo(new[]
+            {
+                TenZeroSource.Main29, TenZeroSource.TwoPass29,
+                TenZeroSource.Main32, TenZeroSource.TwoPass32,
+            }));
             foreach (var row in tenZero)
             {
-                var reviewed =
-                    row.NormalizedSourceHash == TenZeroSource.Main29 ||
-                    row.NormalizedSourceHash == TenZeroSource.TwoPass29;
+                Assert.That(row.AtlasRouteReviewed, Is.True, row.NormalizedSourceHash);
                 Assert.That(
-                    row.AtlasRouteReviewed, Is.EqualTo(reviewed),
-                    "only the 10.0.29 rows carry the atlas flag: " +
-                    row.NormalizedSourceHash);
-                Assert.That(
-                    AtlasUseCapture.PoiyomiTableOf(row),
-                    reviewed ? Is.SameAs(Table) : Is.Null,
+                    AtlasUseCapture.PoiyomiTableOf(row), Is.SameAs(Table),
                     "the row " + row.NormalizedSourceHash +
                     " must map to its own generation's table");
             }
@@ -467,7 +463,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         /// <summary>
-        /// A fresh 10.0.29 material with a main texture is admitted.
+        /// A fresh 10.0 material with a main texture is admitted.
         /// Its six default keywords are allowed, its seven default
         /// textures are neutral or unread while their keywords are off,
         /// and every table value holds.
