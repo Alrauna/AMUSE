@@ -360,8 +360,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTex_ScrollRotate", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                (material, meshChannelReads) =>
-                    UnheldLilToonMainColorRequiredValue(material));
+                UnheldLilToonMainColorRequiredValue);
 
         /// <summary>
         /// The lilToon feature switches of the reviewed route. The Main2nd
@@ -416,8 +415,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     ("_MainTex_ST", new Vector4(1f, 1f, 0f, 0f)),
                     ("_MainTex_ScrollRotate", new Vector4(0f, 0f, 0f, 0f)),
                 },
-                (material, meshChannelReads) =>
-                    UnheldLilToonReviewedRequiredValue(material),
+                UnheldLilToonReviewedRequiredValue,
                 new[] { "_BaseMap", "_BaseColorMap" },
                 LilToonCompanionRoutes(),
                 name => name.IndexOf("Outline", StringComparison.Ordinal) >= 0,
@@ -580,25 +578,27 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// UV0 with an exact compare. The ID mask flags must be zero
         /// unless its source selector is at least one. The shader reads
         /// that selector as an unsigned integer, and a value between
-        /// zero and one can convert to zero, which reads UV0.
+        /// zero and one can convert to zero, which reads UV0. A rule
+        /// that passes with a read of another mesh channel records that
+        /// read.
         /// </summary>
         private static string UnheldLilToonMainColorRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return FirstNonZero(material, LilToonFeatureSwitches) ??
-                   UnheldLilToonSharedRequiredValue(material);
+                   UnheldLilToonSharedRequiredValue(material, meshChannelReads);
         }
 
         private static string UnheldLilToonReviewedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             return FirstNonZero(material, LilToonReviewedFeatureSwitches) ??
-                   UnheldLilToonSharedRequiredValue(material) ??
-                   UnheldLilToonMain2ndRequiredValue(material);
+                   UnheldLilToonSharedRequiredValue(material, meshChannelReads) ??
+                   UnheldLilToonMain2ndRequiredValue(material, meshChannelReads);
         }
 
         private static string UnheldLilToonSharedRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             var dissolveMode = material.GetVector("_DissolveParams").x;
             if (!(dissolveMode > -0.5f && dissolveMode < 0.5f))
@@ -624,10 +624,25 @@ namespace Alrauna.Amuse.Editor.Semantics
                            " route needs 0.";
                 }
             }
+            else if (FirstSetFlag(material, LilToonUdimDiscardRowFlags) != null)
+            {
+                // The shader picks UV1 to UV3 with an exact compare. Any
+                // other value reads no mesh channel.
+                meshChannelReads.Record("_UDIMDiscardUV", udimSelector);
+            }
 
             var idMaskFrom = material.GetFloat("_IDMaskFrom");
             if (idMaskFrom >= 1f)
             {
+                // The shader truncates the selector to an integer. 1 to 7
+                // read UV1 to UV7, and 8 or more reads the vertex ID.
+                if (idMaskFrom < 8f &&
+                    FirstSetFlag(material, LilToonIdMaskFlags) != null)
+                {
+                    meshChannelReads.RecordChannel(
+                        "_IDMaskFrom", idMaskFrom, (int)idMaskFrom);
+                }
+
                 return null;
             }
 
@@ -649,7 +664,7 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// decal sub parameters. A NaN fails each compare.
         /// </summary>
         private static string UnheldLilToonMain2ndRequiredValue(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (material.GetFloat("_UseMain2ndTex") == 0f)
             {
@@ -663,8 +678,12 @@ namespace Alrauna.Amuse.Editor.Semantics
                        Number(dissolve) + ". The route needs 0.";
             }
 
-            if (IsOtherUvMode(material.GetFloat("_Main2ndTex_UVMode")))
+            // The layer reads its coordinate even with no texture: the
+            // decal mask and the mirror and copy flags run on it.
+            var uvMode = material.GetFloat("_Main2ndTex_UVMode");
+            if (IsOtherUvMode(uvMode))
             {
+                meshChannelReads.Record("_Main2ndTex_UVMode", uvMode);
                 return null;
             }
 

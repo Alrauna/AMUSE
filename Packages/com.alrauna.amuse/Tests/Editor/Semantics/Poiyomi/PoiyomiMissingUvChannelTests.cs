@@ -247,5 +247,44 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             PoiyomiReviewedFixture.AssertAdmitted(outcome);
         }
+
+        private Material NewMatcapMaterial(Vector4 blend)
+        {
+            var material = _fixture.NewMaterial(false);
+            material.SetTexture("_MainTex", _fixture.NewRouteTexture(64));
+            material.SetFloat("_MatcapEnable", 1f);
+            material.SetVector("_MatCapBlendUV1", blend);
+            material.EnableKeyword("POI_MATCAP0");
+            return material;
+        }
+
+        // No-op guard: the vendor default matcap blends toward selector 1
+        // with a blend of (0, 0), so it reads no mesh UV.
+        [Test]
+        public void DefaultMatcapOnAMissingUv1Admits()
+        {
+            var material = NewMatcapMaterial(Vector4.zero);
+            Assert.That(
+                material.GetFloat("_MatcapUVToBlend"), Is.EqualTo(1f),
+                "fixture precondition: the vendor default blend selector");
+
+            var outcome = _fixture.CaptureSingle(material, NewQuad());
+
+            PoiyomiReviewedFixture.AssertAdmitted(outcome);
+        }
+
+        // The partner of the guard: a blend that is not 0 reads UV1.
+        [Test]
+        public void BlendedMatcapOnAMissingUv1Refuses()
+        {
+            var material = NewMatcapMaterial(new Vector4(0.5f, 0.5f, 0f, 0f));
+
+            var outcome = _fixture.CaptureSingle(material, NewQuad());
+
+            PoiyomiReviewedFixture.AssertRefused(
+                outcome,
+                AtlasUseRefusal.CoordinateChannelMissing,
+                "'_MatcapUVToBlend'");
+        }
     }
 }

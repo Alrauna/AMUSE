@@ -1402,9 +1402,8 @@ namespace Alrauna.Amuse.Editor.Build
                 "atlas changes UV0, so this read would change too. " +
                 "The slot keeps its original bindings.{5}",
             ["amuse.atlas.CoordinateChannelMissing:hint"] =
-                "Set the named property to UV0, or give the mesh the " +
-                "UV channel it names, if you want AMUSE to atlas this " +
-                "slot.",
+                "Give the mesh the UV channel that the message names " +
+                "if you want AMUSE to atlas this slot.",
 
             // --- Atlas refusal short causes ---
             // The inspector view and the summary line name a cause

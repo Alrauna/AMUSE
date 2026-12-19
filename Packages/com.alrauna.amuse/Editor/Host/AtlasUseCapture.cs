@@ -490,7 +490,10 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 refusal = AtlasUseRefusal.CoordinateChannelMissing;
                 detail = AtlasRefusalDetail.CoordinateChannelMissing(
-                    missingRead.SelectorProperty, missingRead.Channel, mesh);
+                    missingRead.SelectorProperty,
+                    missingRead.Value,
+                    missingRead.Channel,
+                    mesh);
                 return;
             }
 
@@ -1373,7 +1376,10 @@ namespace Alrauna.Amuse.Editor.Host
                         break;
                     case AtlasRouteUse.OtherCoordinates:
                         // An empty slot binds a uniform default
-                        // texture, so its coordinate does not matter.
+                        // texture, so the sample coordinate does not
+                        // matter. A table rule records a coordinate
+                        // read that runs without a texture, such as
+                        // the lilToon Main2nd decal mask.
                         if (texture != null && route.CoordinateSelector != null)
                         {
                             meshChannelReads.Record(
@@ -1409,7 +1415,7 @@ namespace Alrauna.Amuse.Editor.Host
         private static bool TryFindMissingChannelRead(
             Mesh mesh,
             AtlasMeshChannelReads meshChannelReads,
-            out (string SelectorProperty, int Channel) missingRead)
+            out (string SelectorProperty, float Value, int Channel) missingRead)
         {
             foreach (var read in meshChannelReads.Reads)
             {
@@ -1435,6 +1441,14 @@ namespace Alrauna.Amuse.Editor.Host
                     return UnityEngine.Rendering.VertexAttribute.TexCoord2;
                 case 3:
                     return UnityEngine.Rendering.VertexAttribute.TexCoord3;
+                case 4:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord4;
+                case 5:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord5;
+                case 6:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord6;
+                case 7:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord7;
                 default:
                     throw new InvalidOperationException(
                         "The mesh channel UV" + channel +

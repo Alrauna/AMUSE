@@ -96,7 +96,7 @@ The other causes refuse one slot:
 - On an outline row, a companion reads the main texture sampler, and the outline texture sampler differs from the main texture sampler.
 - The tiling or offset is not identity.
 - The mesh has no UV0, or a UV value of the use lies outside the unit square.
-- The material keeps a texture on UV1, UV2, or UV3, or reads one of them as data, and the mesh lacks that channel. Unity then reads UV0 in its place, and the atlas changes UV0.
+- The material keeps a texture on a UV channel other than UV0, or reads such a channel as data, and the mesh lacks that channel. Unity then reads UV0 in its place, and the atlas changes UV0.
 - The source mip chain is too short or not block aligned at a protected level.
 - The region does not fit an empty page of the maximum size.
 - A budget or a failed source read refuses the whole group.
