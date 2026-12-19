@@ -94,8 +94,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         {
             MochiePbr(material);
             Toggle(material, "_RGBMaskEnabled", "VIGNETTE");
-            material.EnableKeyword("PROP_RGBASMOOTHNESSMAPS");
-            material.EnableKeyword("PROP_RGBAMETALLICMAPS");
+            if (material.GetTexture("_RGBASmoothnessMaps") != null)
+                material.EnableKeyword("PROP_RGBASMOOTHNESSMAPS");
+            if (material.GetTexture("_RGBAMetallicMaps") != null)
+                material.EnableKeyword("PROP_RGBAMETALLICMAPS");
         }
 
         public sealed class FeatureCase

@@ -93,7 +93,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// colors, as in the 9.3 end to end tests.
         /// </summary>
         private static Texture2D ImportPatternTexture(
-            string name, Color32 first, Color32 last, int size = 64)
+            string name, Color32 first, Color32 last, int size = 64, bool holes = false)
         {
             var pixels = new Color32[size * size];
             for (var y = 0; y < size; y++)
@@ -105,7 +105,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         (byte)Mathf.Round(Mathf.Lerp(first.r, last.r, t)),
                         (byte)Mathf.Round(Mathf.Lerp(first.g, last.g, t)),
                         (byte)Mathf.Round(Mathf.Lerp(first.b, last.b, t)),
-                        255);
+                        (byte)(holes && x < size / 2 ? 0 : 255));
                 }
             }
 
@@ -319,7 +319,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// and its own companion sources.
         /// </summary>
         private Material NewCaseMaterial(
-            bool twoPass, string prefix, string[] companions)
+            bool twoPass, string prefix, string[] companions, bool holes = false)
         {
             var material = Track(new Material(LoadInstalledTenZeroShader(twoPass)));
             material.SetTexture(
@@ -327,7 +327,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 ImportPatternTexture(
                     prefix + " main",
                     new Color32(210, 45, 45, 255),
-                    new Color32(45, 45, 210, 255)));
+                    new Color32(45, 45, 210, 255), holes: holes));
             foreach (var companion in companions)
             {
                 material.SetTexture(
@@ -369,7 +369,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             string[] bound,
             bool backFaces,
             bool withUvOne = false,
-            string missingSelector = null)
+            string missingSelector = null, bool depthHoles = false)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewAtlasOnlyRoot("AMUSE poiyomi 10 atlas " + caseName);
@@ -377,8 +377,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 using var capture = new PoiyomiReviewedFixture();
-                var first = NewCaseMaterial(twoPass, caseName + " first", companions);
-                var second = NewCaseMaterial(twoPass, caseName + " second", companions);
+                var first = NewCaseMaterial(twoPass, caseName + " first", companions, depthHoles);
+                var second = NewCaseMaterial(twoPass, caseName + " second", companions, depthHoles);
                 foreach (var texture in bound)
                 {
                     var shared = ImportPatternTexture(
@@ -453,6 +453,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var secondBefore = harness.Render(second, secondMesh);
                 AssertFrameShowsTheSubject(firstBefore, caseName + " first source");
                 AssertFrameShowsTheSubject(secondBefore, caseName + " second source");
+
+                if (depthHoles)
+                {
+                    var probe = Track(new Material(first));
+                    probe.SetFloat("_AlphaForceOpaque", 1f);
+                    Assert.That(LargestChannelDifference(firstBefore, harness.Render(probe, firstMesh)),
+                        Is.GreaterThan(12), "the cutout must leave a visible hole");
+                    probe.SetFloat("_RenderingEarlyZEnabled", 0f);
+                    Assert.That(LargestChannelDifference(firstBefore, harness.Render(probe, firstMesh)),
+                        Is.GreaterThan(12), "the Equal test must need depth from EarlyZ");
+                }
 
                 var insensitive = new List<string>();
                 foreach (var texture in companions.Concat(bound))
@@ -548,6 +559,65 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        // --- Falsifier 55: the page loses the two back-face textures on upload. ---
+        [Test]
+        public void UploadRepairSeesEachOriginalBackFaceTexture()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot("AMUSE upload repair");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var companions = new[] { "_BackFaceTexture" };
+                var first = NewCaseMaterial(false, "first", companions);
+                var second = NewCaseMaterial(false, "second", companions);
+                second.SetTexture("_BackFaceTexture", ImportPatternTexture(
+                    "other", Inverse(CompanionFirst), Inverse(CompanionLast)));
+                var mesh = NewSubjectMesh(true);
+                var renderers = new[]
+                {
+                    NewDomeRenderer(root, "first", mesh, first),
+                    NewDomeRenderer(root, "second", mesh, second),
+                };
+                foreach (var material in new[] { first, second })
+                {
+                    material.SetFloat("_Cull", 0f);
+                    material.SetFloat("_BackFaceEnabled", 1f);
+                    material.DisableKeyword("POI_BACKFACE");
+                }
+
+                using var harness = new PoiyomiRenderHarness(EndToEndFrameSize);
+                // Reproduce just the toggle decision on copies. Never run Thry.
+                Color32[] Repaired(Material material, Mesh subject)
+                {
+                    var repaired = Track(new Material(material));
+                    if (material.GetFloat("_BackFaceEnabled") == 1f) repaired.EnableKeyword("POI_BACKFACE");
+                    else repaired.DisableKeyword("POI_BACKFACE");
+                    return harness.Render(repaired, subject);
+                }
+
+                Repaired(first, mesh);
+                var expected = new[] { Repaired(first, mesh), Repaired(second, mesh) };
+                Assert.That(LargestChannelDifference(expected[0], expected[1]), Is.GreaterThan(10));
+                Assert.That(first.IsKeywordEnabled("POI_BACKFACE"), Is.False);
+                var context = AvatarProcessor.ProcessAvatar(
+                    root, AtlasEndToEndTests.AtlasEndToEndPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                for (var i = 0; i < renderers.Length; i++)
+                {
+                    var actual = Repaired(renderers[i].sharedMaterial,
+                        UnityRendererGeometryExtractor.SharedMeshOf(renderers[i]));
+                    Assert.That(LargestChannelDifference(expected[i], actual), Is.LessThanOrEqualTo(1));
+                }
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void MainTextureOnlySharesOnePageSet(
             [Values(false, true)] bool twoPass)
@@ -559,7 +629,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [Test]
         public void EarlyZSharesOnePageSet([Values(false, true)] bool twoPass)
         {
-            RunCase(twoPass, "EarlyZ", material => material.SetFloat("_RenderingEarlyZEnabled", 1f));
+            RunCase(twoPass, "EarlyZ", material =>
+            {
+                material.SetFloat("_RenderingEarlyZEnabled", 1f);
+                material.SetFloat("_Mode", 1f);
+                material.SetFloat("_AlphaForceOpaque", 0f);
+                material.SetFloat("_Cutoff", 0.5f);
+                material.SetFloat("_ZTest", (float)UnityEngine.Rendering.CompareFunction.Equal);
+                // The second pass has its own depth test and otherwise
+                // fills the first pass holes even when EarlyZ is off.
+                if (twoPass) material.SetFloat("_ZTest2", (float)UnityEngine.Rendering.CompareFunction.Never);
+            }, Array.Empty<string>(), Array.Empty<string>(), false, depthHoles: true);
         }
 
         /// <summary>

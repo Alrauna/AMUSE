@@ -27,7 +27,11 @@ namespace Alrauna.Amuse.Editor.Build
             out Material opaque,
             out bool depthTestDivergence,
             out bool premultiplyNormalization,
-            out string refusedDetail)
+            out string refusedDetail,
+            CapturedAnimationEvidence animation = null,
+            IReadOnlyList<BlockStateEntry> slotBlocks = null,
+            string rendererPath = null,
+            string rendererTypeName = null)
         {
             opaque = null;
             depthTestDivergence = false;
@@ -187,6 +191,13 @@ namespace Alrauna.Amuse.Editor.Build
                     if (UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
                             captured))
                     {
+                        var forwardAdd = AdmitForwardAdd(
+                            animation, slotBlocks, rendererPath, rendererTypeName, ref derived);
+                        if (forwardAdd != AlphaSeparationSlotRefusal.None)
+                        {
+                            return forwardAdd;
+                        }
+
                         return ConvertTenZeroPoiyomi(
                             live,
                             derived,
@@ -267,6 +278,86 @@ namespace Alrauna.Amuse.Editor.Build
                     return AlphaSeparationSlotRefusal
                         .OpaqueConversionUnsupportedFamily;
             }
+        }
+
+        // P10-AS-039, 2026-12-19 Poiyomi 10.0 final proof review. These
+        // reads do not affect alpha, 9.3, or other slots. Resolve them only
+        // at conversion, against this slot's block and animation evidence.
+        internal static AlphaSeparationSlotRefusal AdmitForwardAdd(
+            CapturedAnimationEvidence animation,
+            IReadOnlyList<BlockStateEntry> slotBlocks,
+            string rendererPath,
+            string rendererTypeName,
+            ref CapturedMaterialEvidence derived)
+        {
+            if (!derived.TryGetScalar(Poiyomi100Properties.Mode, out var mode) || mode != 3f)
+            {
+                return AlphaSeparationSlotRefusal.None;
+            }
+
+            if (slotBlocks != null)
+            {
+                foreach (var block in slotBlocks)
+                {
+                    if (block.Name == Poiyomi100OpaqueConversion.AddOperation ||
+                        block.Name == Poiyomi100OpaqueConversion.AlphaBoost)
+                    {
+                        derived = derived.WithScalar(block.Name, block.FloatValue);
+                    }
+                }
+            }
+
+            if (animation == null) return AlphaSeparationSlotRefusal.None;
+
+            // A dynamic operation could select Max. Even then it cannot
+            // affect normalization if every effective boost is at least one.
+            var mayBoost = !derived.TryGetScalar(Poiyomi100OpaqueConversion.AddOperation,
+                out var operation) || operation == 4f;
+            var boostRefusal = AlphaSeparationSlotRefusal.None;
+            foreach (var clip in animation.Clips)
+            {
+                foreach (var binding in clip.FloatBindings)
+                {
+                    if (!mayBoost)
+                    {
+                        var selector = UnityAnimationEvidenceCapture.ResolveProofRelevant(
+                            binding, rendererPath, Poiyomi100OpaqueConversion.AddOperationRequest,
+                            out _, rendererTypeName);
+                        mayBoost = selector != ProofRelevantBindingResolution.Irrelevant &&
+                            (selector != ProofRelevantBindingResolution.RendererWide ||
+                             clip.IsFromAdditiveLayer || animation.HasUnnormalizedDirectBlendTree ||
+                             !binding.IsFiniteExact || binding.Values.Any(value => value != operation));
+                    }
+
+                    var resolution = UnityAnimationEvidenceCapture.ResolveProofRelevant(
+                        binding, rendererPath, Poiyomi100OpaqueConversion.AlphaBoostRequest,
+                        out _, rendererTypeName);
+                    if (resolution == ProofRelevantBindingResolution.Irrelevant) continue;
+                    if (resolution != ProofRelevantBindingResolution.RendererWide)
+                    {
+                        boostRefusal = AlphaSeparationSlotRefusal.ConversionBindingUnrecognized;
+                    }
+                    else if (clip.IsFromAdditiveLayer)
+                    {
+                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateUnderAdditiveLayer;
+                    }
+                    else if (animation.HasUnnormalizedDirectBlendTree)
+                    {
+                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateUnderUnnormalizedDirectBlendTree;
+                    }
+                    else if (!binding.IsFiniteExact || binding.Values.Any(value => !(value >= 1f)))
+                    {
+                        boostRefusal = AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
+                    }
+                }
+            }
+
+            if (!mayBoost) return AlphaSeparationSlotRefusal.None;
+            if (operation != 4f && !Poiyomi100OpaqueConversion.HasUnitBoost(derived))
+            {
+                return AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
+            }
+            return boostRefusal;
         }
 
         private static AlphaSeparationSlotRefusal ConvertTenZeroPoiyomi(
@@ -378,9 +469,8 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyCollection<string> conversionPropertyNames,
             out CapturedMaterialEvidence derived)
         {
-            // An admitted 10.0 record reads the 10.0 conversion request
-            // and recipe. The property names equal the 9.3 ones, which a
-            // test pins, so the family-keyed relevance buckets serve both.
+            // Only preset writes can be overwritten. The extra ForwardAdd
+            // inputs are read, never written, and have their own proof.
             var tenZero =
                 UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
             if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
@@ -398,7 +488,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             foreach (var (property, canonicalValue) in tenZero
-                         ? Poiyomi100OpaqueConversion.CanonicalOpaqueProperties
+                         ? Poiyomi100OpaqueConversion.OpaqueWrites
                          : CanonicalPropertiesForFamily(captured.Family))
             {
                 if (!conversionPropertyNames.Contains(property))
@@ -418,7 +508,13 @@ namespace Alrauna.Amuse.Editor.Build
             return AlphaSeparationSlotRefusal.None;
         }
 
-        internal static MaterialEvidenceRequest ConversionRequestForFamily(
+        internal static MaterialEvidenceRequest ConversionBindingRequestFor(CapturedAlphaMaterial material) =>
+            material.Family == CapturedAlphaMaterialFamily.Poiyomi &&
+            UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(material)
+                ? Poiyomi100OpaqueConversion.WriteRequest
+                : ConversionRequestForFamily(material.Family);
+
+        private static MaterialEvidenceRequest ConversionRequestForFamily(
             CapturedAlphaMaterialFamily family)
         {
             switch (family)

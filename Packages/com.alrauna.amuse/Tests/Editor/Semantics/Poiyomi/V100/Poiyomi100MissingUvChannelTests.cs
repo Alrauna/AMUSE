@@ -40,6 +40,22 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             return material;
         }
 
+        // Match the installed toggle drawer. A manually set keyword
+        // alone would exercise the upload mismatch gate, not UV reads.
+        private static void EnableToggle(Material material, string keyword)
+        {
+            var shader = material.shader;
+            for (var index = 0; index < shader.GetPropertyCount(); index++)
+            {
+                if (!Array.Exists(shader.GetPropertyAttributes(index),
+                    attribute => attribute == "ThryToggle(" + keyword + ")")) continue;
+                material.SetFloat(shader.GetPropertyName(index), 1f);
+                material.EnableKeyword(keyword);
+                return;
+            }
+            Assert.Fail("Missing toggle for " + keyword);
+        }
+
         private void NeedsChannel(Material material, string selector, int channel)
         {
             // Another real channel cannot stand in for the one read.
@@ -91,15 +107,15 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             }
             else if (keyword != null)
             {
-                material.EnableKeyword(keyword);
+                EnableToggle(material, keyword);
             }
 
             if (gate != null) material.SetFloat(gate, 1f);
-            if (property == "_RedTexture") material.EnableKeyword("PROP_REDTEXTURE");
             if (property == "_EmissionScrollingCurve") material.SetFloat("_EmissionScrollingUseCurve", 1f);
             if (property == "_HeightMap") material.SetFloat("_ParallaxUV", 5f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
             material.SetTexture(property, texture);
+            if (property == "_RedTexture") material.EnableKeyword("PROP_REDTEXTURE");
             NeedsChannel(material, selector, 3);
         }
 
@@ -119,6 +135,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             material.SetFloat(gate, 1f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
             material.SetTexture(property, texture);
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
             material.SetFloat(gate, 0f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
             material.SetFloat(gate, 1f);
@@ -130,8 +147,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void FullySplitRgbDoesNotReadThePlainSelector(string map)
         {
             var material = NewMaterial();
-            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
             material.SetTexture(map, texture);
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
             material.SetFloat(map + "UV", 3f);
             foreach (var channel in new[] { "Red", "Green", "Blue", "Alpha" })
             {
@@ -150,6 +167,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void AViewSampleDoesNotNeedTheUnusedMapSelector()
         {
             var material = NewMaterial();
+            material.SetFloat("_EnableEmission", 1f);
             material.EnableKeyword("_EMISSION");
             material.SetTexture("_EmissionMap", texture);
             material.SetFloat("_EmissionMapUV", 2f);
@@ -183,7 +201,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             material.SetFloat(selector, 2f);
             if (selector == "_UDIMFaceDiscardUV") material.SetFloat("_EnableUDIMFaceDiscardOptions", 1f);
             if (selector == "_DissolveP2PUV") material.SetFloat("_DissolveType", 2f);
-            material.EnableKeyword(keyword);
+            EnableToggle(material, keyword);
             if (selector.StartsWith("_AL", StringComparison.Ordinal) || keyword == "AUTO_EXPOSURE")
             {
                 PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
@@ -219,6 +237,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void OnlyANonzeroMatcapBlendNeedsTheCoordinate()
         {
             var material = NewMaterial();
+            material.SetFloat("_MatcapEnable", 1f);
             material.EnableKeyword("POI_MATCAP0");
             material.SetFloat("_MatcapUVToBlend", 3f);
             material.SetVector("_MatCapBlendUV1", Vector4.zero);
@@ -259,7 +278,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void ABlockOrAnimationCannotActivateAMissingRead(string property, string keyword)
         {
             var material = NewMaterial();
-            material.EnableKeyword(keyword);
+            EnableToggle(material, keyword);
             if (keyword == "POI_PATHING") material.SetFloat("_PathSource", 1f);
             material.SetFloat(property, 5f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
@@ -297,6 +316,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             material.SetTexture("_BacklightColorTex", texture);
             material.SetFloat("_BacklightColorTexUV", 1f);
             PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            material.SetFloat("_BacklightEnabled", 1f);
             material.EnableKeyword("POI_BACKLIGHT");
             NeedsChannel(material, "_BacklightColorTexUV", 1);
         }
@@ -308,8 +328,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             [Values("_RGBAMetallicMaps", "_RGBASmoothnessMaps")] string map)
         {
             var material = NewMaterial(twoPass);
-            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
             material.SetTexture(map, texture);
+            Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
             material.SetFloat(map + "UV", 3f);
             foreach (var channel in new[] { "Red", "Green", "Blue", "Alpha" })
             {
@@ -394,8 +414,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                     material.SetFloat(property, 1f);
                     break;
                 case "_RGBAPBRAlphaEnabled":
-                    Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
                     material.SetTexture("_RGBAMetallicMaps", texture);
+                    Poiyomi100SpecularRoutesTests.PbrRgbMaps(material);
                     material.SetFloat("_RGBAMetallicMapsUV", 1f);
                     material.SetFloat("_RGBAAlphaEnable", 1f);
                     material.SetFloat(property, 0f);

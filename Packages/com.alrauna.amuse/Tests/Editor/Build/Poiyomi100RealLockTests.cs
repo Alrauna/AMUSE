@@ -346,7 +346,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var added = ifex.Skip(351).Take(79).ToArray();
             Assert.That(added.First().ConditionOrKeyword, Does.Contain("_StochasticMode"));
             Assert.That(added.Last().ConditionOrKeyword, Does.Contain("_FXProximityColor"));
-            Assert.That(added.All(block => block.Outcome == LockedBlockOutcome.NotEvaluated), Is.EqualTo(!enabled));
+            Assert.That(added.Count(block => block.Outcome == LockedBlockOutcome.Removed), Is.EqualTo(enabled ? 53 : 0));
+            Assert.That(added.Count(block => block.Outcome == LockedBlockOutcome.Kept), Is.EqualTo(enabled ? 3 : 0));
+            Assert.That(added.Count(block => block.Outcome == LockedBlockOutcome.NotEvaluated), Is.EqualTo(enabled ? 23 : 79));
             Assert.That(added[6].ConditionOrKeyword, Does.Contain("_AlphaDistanceFade"));
             Assert.That(added[6].Outcome,
                 Is.EqualTo(enabled ? LockedBlockOutcome.Removed : LockedBlockOutcome.NotEvaluated));

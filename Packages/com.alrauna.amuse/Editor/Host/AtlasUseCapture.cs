@@ -1370,6 +1370,12 @@ namespace Alrauna.Amuse.Editor.Host
                             resolution.Unlisted.Add((name, texture));
                         }
                     }
+                    else if (unassignedRoutes != null && !deadProperties.Contains(name))
+                    {
+                        // An unlisted texture is no safer when only the block
+                        // supplies it (P10-AT-024, 2026-12-19 final proof review).
+                        unassignedRoutes.Add(name);
+                    }
 
                     continue;
                 }

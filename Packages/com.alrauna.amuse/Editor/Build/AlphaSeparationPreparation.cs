@@ -6,6 +6,7 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -264,18 +265,14 @@ namespace Alrauna.Amuse.Editor.Build
             // with no conversion-capable family has no conversion that
             // could read animated state, so the whole relevance pass is
             // skipped rather than run against a foreign family's request.
-            var conversionCapableFamilies = new List<
-                CapturedAlphaMaterialFamily>();
+            var requests = new List<MaterialEvidenceRequest>();
             foreach (var admitted in evidence.AdmittedMaterials)
             {
                 // A measured 10.0 Poiyomi record that no alpha review
                 // admitted never converts, so the 9.3 Poiyomi conversion
                 // request must not join the relevance through it and
-                // refuse its siblings. An admitted 10.0 record converts
-                // through the 10.0 conversion, whose request carries the
-                // same property names as the 9.3 one (2026-12-18 Poiyomi
-                // 10.0 alpha review, P10-AS-037), so it joins the Poiyomi
-                // bucket.
+                // refuse its siblings. V100 shares the family but has a
+                // different write set, so bucket by request, not family.
                 if (UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
                         admitted) &&
                     !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
@@ -284,33 +281,28 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                if (AlphaSeparationMaterialConverter
-                    .ConversionRequestForFamily(admitted.Family) != null &&
-                    !conversionCapableFamilies.Contains(admitted.Family))
+                var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(admitted);
+                if (request != null && !requests.Contains(request))
                 {
-                    conversionCapableFamilies.Add(admitted.Family);
+                    requests.Add(request);
                 }
             }
 
-            // Per-family buckets of the renderer-wide conversion bindings:
+            // Per-request buckets of the renderer-wide conversion bindings:
             // each recognized binding is re-resolved against every capable
             // family's own request, because relevance is a per-family fact
             // and the union only decides recognition and the renderer-wide
             // refusals below.
             var conversionBuckets = new Dictionary<
-                CapturedAlphaMaterialFamily,
+                MaterialEvidenceRequest,
                 List<(CapturedFloatBinding Binding,
                       AnimatedPropertyRef Reference)>>();
-            var conversionPropertyNamesByFamily = new Dictionary<
-                CapturedAlphaMaterialFamily,
+            var conversionPropertyNamesByRequest = new Dictionary<
+                MaterialEvidenceRequest,
                 HashSet<string>>();
-            if (conversionCapableFamilies.Count > 0)
+            if (requests.Count > 0)
             {
-                var unionRequest = MaterialEvidenceRequest.Combine(
-                    conversionCapableFamilies
-                        .Select(AlphaSeparationMaterialConverter
-                            .ConversionRequestForFamily)
-                        .ToArray());
+                var unionRequest = MaterialEvidenceRequest.Combine(requests.ToArray());
                 var conversionBindings = new List<(
                     CapturedFloatBinding Binding,
                     AnimatedPropertyRef Reference)>();
@@ -379,7 +371,7 @@ namespace Alrauna.Amuse.Editor.Build
                         separatorOffBySlot);
                 }
 
-                foreach (var family in conversionCapableFamilies)
+                foreach (var request in requests)
                 {
                     var bucket = new List<(
                         CapturedFloatBinding Binding,
@@ -391,8 +383,7 @@ namespace Alrauna.Amuse.Editor.Build
                                 .ResolveProofRelevant(
                                     binding,
                                     rendererPath,
-                                    AlphaSeparationMaterialConverter
-                                        .ConversionRequestForFamily(family),
+                                    request,
                                     out var familyReference,
                                     rendererTypeName) ==
                             ProofRelevantBindingResolution.RendererWide)
@@ -402,11 +393,12 @@ namespace Alrauna.Amuse.Editor.Build
                         }
                     }
 
-                    conversionBuckets.Add(family, bucket);
-                    conversionPropertyNamesByFamily.Add(family, names);
+                    conversionBuckets.Add(request, bucket);
+                    conversionPropertyNamesByRequest.Add(request, names);
                 }
             }
 
+            var blockState = EffectiveMaterialMaterialization.CaptureBlockState(target.Renderer);
             var slots = RuntimeStateResolution.MaterialSlotsFor(
                 evidence, rendererPath,
                 UnityAnimationEvidenceCapture.MaterialSlotBindingParser,
@@ -548,6 +540,17 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
+                var slotBlocks = RuntimeStateResolution.FilterBlockEntriesForSlot(blockState, slotIndex);
+                if (submesh.Disposition == SubmeshSeparationDisposition.Split &&
+                    slotBlocks != null && slotBlocks.Count != 0 &&
+                    SplitChangesColorInputs(target.Renderer, slotIndex,
+                        slots[slotIndex].AdmittedMaterialIndices, evidence, admittedLiveMaterials))
+                {
+                    AmuseReports.RecordRefusal(state, target.Renderer, slotIndex,
+                        AlphaSeparationSlotRefusal.ConversionStateNotAdmitted);
+                    continue;
+                }
+
                 var mapping = new Dictionary<Material, Material>();
                 var pendingClones = new List<Material>();
                 var slotRefusal = AlphaSeparationSlotRefusal.None;
@@ -597,10 +600,9 @@ namespace Alrauna.Amuse.Editor.Build
                     // the opaque lilToon arm maps to itself before
                     // admission and the unsupported arm refuses before it,
                     // so a null bucket never reaches an admission.
-                    conversionBuckets.TryGetValue(
-                        captured.Family, out var familyBindings);
-                    conversionPropertyNamesByFamily.TryGetValue(
-                        captured.Family, out var familyPropertyNames);
+                    var request = AlphaSeparationMaterialConverter.ConversionBindingRequestFor(captured);
+                    var familyBindings = request == null ? null : conversionBuckets[request];
+                    var familyPropertyNames = request == null ? null : conversionPropertyNamesByRequest[request];
                     var conversionRefusal =
                         AlphaSeparationMaterialConverter.ConvertAdmittedMaterial(
                         captured,
@@ -615,7 +617,8 @@ namespace Alrauna.Amuse.Editor.Build
                         out var opaque,
                         out var materialDivergence,
                         out var materialPremultiply,
-                        out var conversionRefusedDetail);
+                        out var conversionRefusedDetail,
+                        evidence, slotBlocks, rendererPath, rendererTypeName);
                     slotDivergence |= materialDivergence;
                     slotPremultiply |= materialPremultiply;
                     if (conversionRefusal != AlphaSeparationSlotRefusal.None)
@@ -792,8 +795,7 @@ namespace Alrauna.Amuse.Editor.Build
                 plan,
                 evidence,
                 candidateSlots,
-                EffectiveMaterialMaterialization.CaptureBlockState(
-                    target.Renderer),
+                blockState,
                 expectedSubmeshIndexCounts,
                 rendererTypeName);
 
@@ -811,6 +813,47 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             return prepared;
+        }
+
+        // A split appends a new material index. It keeps the renderer-wide
+        // block but not the old index's block. Check every admitted Main
+        // before preparing any swap mapping, including identity fallback.
+        // 2026-12-19 Poiyomi 10.0 final proof review, P10-AS-035/-039.
+        private static bool SplitChangesColorInputs(
+            Renderer renderer, int slot, IReadOnlyList<int> admitted,
+            CapturedAnimationEvidence evidence, IReadOnlyList<Material> materials)
+        {
+            MaterialPropertyBlock indexed = null;
+            MaterialPropertyBlock wide = null;
+            foreach (var index in admitted)
+            {
+                var captured = evidence.AdmittedMaterials[index];
+                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi ||
+                    !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured)) continue;
+                if (indexed == null)
+                {
+                    indexed = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(indexed, slot);
+                    if (indexed.isEmpty) return false;
+                    wide = new MaterialPropertyBlock();
+                    renderer.GetPropertyBlock(wide);
+                }
+
+                var material = materials[index];
+                float Value(MaterialPropertyBlock block, string property) =>
+                    block.HasFloat(property) ? block.GetFloat(property) : material.GetFloat(property);
+                const string premultiply = "_AlphaPremultiply";
+                const string operation = Poiyomi100OpaqueConversion.AddOperation;
+                const string boost = Poiyomi100OpaqueConversion.AlphaBoost;
+                if ((Value(indexed, premultiply) >= 0.5f) != (Value(wide, premultiply) >= 0.5f) ||
+                    Value(indexed, operation) != Value(wide, operation)) return true;
+                if (Value(indexed, operation) != 4f) continue;
+                var before = Value(indexed, boost);
+                var after = Value(wide, boost);
+                if (before != after && !(before >= 1f && after >= 1f &&
+                    EvidenceGates.IsFinite(before) && EvidenceGates.IsFinite(after))) return true;
+            }
+            return false;
         }
 
         /// <summary>

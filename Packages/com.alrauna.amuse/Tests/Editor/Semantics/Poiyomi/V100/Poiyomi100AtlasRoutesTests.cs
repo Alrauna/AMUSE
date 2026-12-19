@@ -724,6 +724,52 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "_UzumoreMask");
         }
 
+        // --- Falsifier 52: a null unlisted material texture hides a live block read. ---
+        [Test]
+        public void ABlockOnlyUzumoreMaskCannotMove([Values(false, true)] bool indexed)
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, false);
+            var mask = fixture.NewRouteTexture(64);
+            material.SetFloat("_UzumoreCategoryToggle", 1f);
+            material.SetFloat("_UzumoreEnabled", 1f);
+            material.SetFloat("_UzumoreMaskUV", 0f);
+            Assert.That(material.GetTexture("_UzumoreMask"), Is.Null);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_DecalTexture", mask);
+            if (indexed) renderer.SetPropertyBlock(block, 0);
+            else renderer.SetPropertyBlock(block);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            block.SetTexture("_UzumoreMask", mask);
+            if (indexed) renderer.SetPropertyBlock(block, 0);
+            else renderer.SetPropertyBlock(block);
+            PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty, "_UzumoreMask");
+        }
+
+        // --- Falsifier 53: the upload keyword differs from the captured keyword. ---
+        [TestCase("_BackFaceEnabled", "POI_BACKFACE", 1)]
+        [TestCase("_LightingAOMaps", "PROP_LIGHTINGAOMAPS", -1)]
+        [TestCase("_LightingMode", "_LIGHTINGMODE_WRAPPED", 2)]
+        [TestCase("_DecalEnabled", "GEOM_TYPE_BRANCH", 1)]
+        public void KeywordRepairCannotActivateAnUnprovedRoute(string property, string keyword, int value)
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, false);
+            var texture = fixture.NewRouteTexture(64);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+            if (value < 0) material.SetTexture(property, texture);
+            else material.SetFloat(property, value);
+            material.DisableKeyword(keyword);
+            Assert.That(material.IsKeywordEnabled(keyword), Is.False);
+            Assert.That(material.HasProperty(property), Is.True);
+            var mismatch = fixture.CaptureSingle(material);
+            Assert.That(mismatch.Refusal, Is.EqualTo(AtlasUseRefusal.RequiredValueNotHeld));
+            Assert.That(mismatch.Detail, Does.Contain(keyword));
+        }
+
         // --- Falsifier 3: an empty placeholder free set on a 10.0 material
         // No keyword of the set is on, so Unity draws its first keyword
         // (INV1). A 10.0 table without its own set list reads the set
@@ -941,6 +987,47 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             }
 
             return drivers;
+        }
+
+        // --- Falsifier 56: a controller outside the hand-picked examples is missed. ---
+        [Test]
+        public void EveryUploadControllerMustAgreeWithItsShaderFeature([Values(false, true)] bool twoPass)
+        {
+            var source = SourceOf(twoPass);
+            var drivers = KeywordDriversOf(source.Text);
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, twoPass);
+            var texture = fixture.NewRouteTexture(64);
+            var reads = new AtlasMeshChannelReads();
+            Assert.That(Table.UnheldRequiredValue(material, reads), Is.Null);
+            foreach (var keyword in source.ShaderFeatureKeywords)
+            {
+                if (drivers.TryGetValue(keyword, out var driver))
+                {
+                    var original = material.GetFloat(driver.Property);
+                    material.SetFloat(driver.Property, driver.Value);
+                    // Start with a consistent enum selection, then flip just one bit.
+                    foreach (var member in driver.Set) material.DisableKeyword(member);
+                    material.DisableKeyword(keyword);
+                    Assert.That(Table.UnheldRequiredValue(material, reads) ?? "", Does.Contain(keyword), keyword);
+                    if (driver.Set.Length != 0) material.EnableKeyword(driver.Set[(int)original]);
+                    else if (original == 1f) material.EnableKeyword(keyword);
+                    material.SetFloat(driver.Property, original);
+                }
+                else
+                {
+                    var shader = material.shader;
+                    var index = Enumerable.Range(0, shader.GetPropertyCount()).Single(i =>
+                        shader.GetPropertyAttributes(i).Contains("TextureKeyword") &&
+                        "PROP_" + shader.GetPropertyName(i).TrimStart('_').ToUpperInvariant() == keyword);
+                    var property = shader.GetPropertyName(index);
+                    material.SetTexture(property, texture);
+                    material.DisableKeyword(keyword);
+                    Assert.That(Table.UnheldRequiredValue(material, reads) ?? "", Does.Contain(keyword), keyword);
+                    material.SetTexture(property, null);
+                }
+                Assert.That(Table.UnheldRequiredValue(material, reads), Is.Null, keyword);
+            }
         }
 
         [Test]

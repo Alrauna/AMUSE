@@ -121,9 +121,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Is.EqualTo(PoiyomiOpaqueConversion.CanonicalOpaqueRenderType));
         }
 
-        // The eligibility rule is shared, so the two recipes must stay
-        // equal: a differing 10.0 recipe would read properties the shared
-        // rule never checks.
+        // The installed preset is unchanged. V100 preserves the earlier
+        // premultiply and also reads the ForwardAdd operation and boost.
         [Test]
         public void TheTenZeroRecipeEqualsTheNineThreeRecipe()
         {
@@ -131,7 +130,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 PoiyomiOpaqueConversion.CanonicalOpaqueProperties,
                 Poiyomi100OpaqueConversion.CanonicalOpaqueProperties);
             CollectionAssert.AreEquivalent(
-                PoiyomiOpaqueConversion.ConversionEvidenceRequest.ScalarProperties,
+                PoiyomiOpaqueConversion.ConversionEvidenceRequest.ScalarProperties
+                    .Concat(new[] { "_AddBlendOp", "_AlphaBoostFA" }),
                 Poiyomi100OpaqueConversion.ConversionEvidenceRequest.ScalarProperties);
         }
 
@@ -180,6 +180,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             _clones.Add(clone);
 
             Assert.That(clone.shader, Is.SameAs(material.shader));
+            Assert.That(clone.GetFloat("_AlphaPremultiply"), Is.EqualTo(before.GetFloat("_AlphaPremultiply")));
+            Assert.That(eligibility.PremultiplyNormalization, Is.False);
             Assert.That(
                 Poiyomi100OpaqueConversion.TryFindNonCanonicalFact(
                     clone, out var fact),

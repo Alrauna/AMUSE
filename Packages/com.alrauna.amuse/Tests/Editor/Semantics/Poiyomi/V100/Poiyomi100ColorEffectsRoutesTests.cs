@@ -279,9 +279,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void AnRgbTextureWithAChannelTransformOnUvZeroRefuses(string texture)
         {
             using var fixture = new PoiyomiReviewedFixture();
-            var effect = EffectCases().Single(entry => entry.Name == "rgb mask");
             var material = NewMainMaterial(fixture, false);
-            SwitchOn(material, effect.Switches);
+            SwitchOn(material, new[] { RgbMask });
+            material.EnableKeyword(texture == "_RedTexture" ? "PROP_REDTEXTURE" : "PROP_RGBNORMALR");
             material.SetTexture(texture, fixture.NewRouteTexture(64));
             material.SetVector("_RGBARedScaleOffset", new Vector4(2f, 2f, 0f, 0f));
 
@@ -297,9 +297,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         public void AnRgbTextureWithAChannelTransformOnUvOneStaysBound()
         {
             using var fixture = new PoiyomiReviewedFixture();
-            var effect = EffectCases().Single(entry => entry.Name == "rgb mask");
             var material = NewMainMaterial(fixture, false);
-            SwitchOn(material, effect.Switches);
+            SwitchOn(material, new[] { RgbMask });
+            material.EnableKeyword("PROP_REDTEXTURE");
             material.SetTexture("_RedTexture", fixture.NewRouteTexture(64));
             material.SetFloat("_RedTextureUV", 1f);
             material.SetVector("_RGBARedScaleOffset", new Vector4(2f, 2f, 0f, 0f));

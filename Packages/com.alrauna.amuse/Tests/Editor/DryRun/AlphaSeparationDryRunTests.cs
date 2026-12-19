@@ -17,6 +17,7 @@ using Alrauna.Amuse.Runtime;
 using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
@@ -1911,6 +1912,57 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 "defer");
             Assert.That(notes,
                 Does.Contain(NoteKind.LockedMaterialNotReproducible));
+        }
+
+        // --- Falsifier 54: a proven Two Pass slot advertises an impossible clone. ---
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public void TenZeroTwoPassKeepsItsProofButNeverPromisesConversion(bool twoPass, bool swap)
+        {
+            var root = _scope.Track(NewAvatarRoot("preview"));
+            var optimizer = AddOptimizer(root);
+            var main = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroMainShaderGuid))));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
+            var second = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid))));
+            second.SetFloat("_AlphaForceOpaque2", 1f);
+            AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), twoPass ? second : main);
+            if (swap)
+            {
+                var clip = _scope.Track(new AnimationClip());
+                AddSlotSwap(clip, 0, main, second);
+                root.AddComponent<Animator>().runtimeAnimatorController =
+                    _scope.Track(NewSingleLayerController("swap", clip, false));
+            }
+
+            var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+            Run(run);
+            var row = SlotRows(run).Single();
+            Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+            Assert.That(row.Sentence, Does.StartWith(twoPass || swap ? "Refused:" : "Convertable:"));
+        }
+
+        // --- Falsifier 58: preview ignores a boost that refuses the build. ---
+        [TestCase(0f)]
+        [TestCase(1f)]
+        public void TenZeroPreviewConsultsTheEffectiveForwardAddBoost(float boost)
+        {
+            var root = _scope.Track(NewAvatarRoot("preview"));
+            var optimizer = AddOptimizer(root);
+            var material = _scope.Track(new Material(AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(PoiyomiSourceAttestation.TenZeroMainShaderGuid))));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(material, 3);
+            var renderer = AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), material);
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaBoostFA", boost);
+            renderer.SetPropertyBlock(block);
+            var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+            Run(run);
+            var row = SlotRows(run).Single();
+            Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+            Assert.That(row.Sentence, Does.StartWith(boost < 1f ? "Refused:" : "Convertable:"));
         }
 
         // --- Falsifier: an already-opaque read keyed on the family alone. ---

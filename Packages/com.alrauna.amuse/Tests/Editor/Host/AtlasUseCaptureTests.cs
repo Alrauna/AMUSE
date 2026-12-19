@@ -1288,6 +1288,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 File.WriteAllBytes(path, original);
                 File.SetLastWriteTimeUtc(path, stamp);
                 PoiyomiSourceAttestation.ClearSourceHashMemo();
+                Assert.That(File.ReadAllBytes(path), Is.EqualTo(original));
+                Assert.That(File.GetLastWriteTimeUtc(path), Is.EqualTo(stamp));
             }
         }
 

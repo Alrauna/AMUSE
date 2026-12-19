@@ -50,7 +50,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// An 8 by 8 point-sampled texture: the left half is opaque, the
         /// right half has alpha zero, so the cutout discards it.
         /// </summary>
-        private static Texture2D ImportCutoutTexture()
+        private static Texture2D ImportCutoutTexture(byte alpha = 255, bool streaming = false)
         {
             var pixels = new Color32[64];
             for (var y = 0; y < 8; y++)
@@ -59,7 +59,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     pixels[y * 8 + x] = new Color32(
                         (byte)(150 + 10 * x), (byte)(60 + 20 * y), 90,
-                        (byte)(x < 4 ? 255 : 0));
+                        (byte)(x < 4 ? alpha : 0));
                 }
             }
 
@@ -67,7 +67,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 TempFolder + "/ten_zero_cutout.png", 8, 8, pixels,
                 importer =>
                 {
-                    importer.mipmapEnabled = false;
+                    importer.mipmapEnabled = streaming;
                     importer.isReadable = false;
                     importer.textureCompression =
                         TextureImporterCompression.Uncompressed;
@@ -75,7 +75,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     importer.wrapMode = UnityEngine.TextureWrapMode.Clamp;
                     importer.mipMapBias = 0f;
                     importer.anisoLevel = 1;
-                    importer.streamingMipmaps = false;
+                    importer.streamingMipmaps = streaming;
                 });
         }
 
@@ -233,6 +233,201 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             finally
             {
                 harness.Dispose();
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- Falsifier 50: output alpha one need not be the earlier RGB multiplier. ---
+        [TestCase(3)]
+        [TestCase(1)]
+        public void PremultiplicationSurvivesForceOpaqueAndCutout(int preset)
+        {
+            using var harness = new PoiyomiRenderHarness(128);
+            var source = _scope.Track(new Material(
+                Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(source, preset);
+            var mesh = _scope.Track(NewQuad());
+            if (preset == 3)
+            {
+                source.SetFloat("_AlphaForceOpaque", 1f);
+                source.SetColor("_Color", new Color(0.7f, 0.2f, 0.5f, 0.5f));
+            }
+            else
+            {
+                source.SetFloat("_AlphaPremultiply", 1f);
+                source.SetFloat("_Cutoff", 0.25f);
+                source.SetTexture("_MainTex", ImportCutoutTexture(160));
+                // Only compare the surviving, above-cutoff triangle.
+                mesh.SetIndices(new[] { 0, 2, 1 }, MeshTopology.Triangles, 0);
+            }
+
+            Assert.That(source.GetFloat("_AlphaPremultiply"), Is.EqualTo(1f));
+            harness.Render(source, mesh);
+            var before = harness.Render(source, mesh);
+            var probe = _scope.Track(new Material(source));
+            probe.SetFloat("_AlphaPremultiply", 0f);
+            Assert.That(MaxChannelDifference(before, harness.Render(probe, mesh)),
+                Is.GreaterThan(12), "the fixture must see premultiplication");
+            var clone = _scope.Track(Poiyomi100OpaqueConversion.PrepareCanonicalOpaqueClone(source));
+            Assert.That(MaxChannelDifference(before, harness.Render(clone, mesh)),
+                Is.LessThanOrEqualTo(1));
+        }
+
+        // --- Falsifier 51: ForwardAdd loses light under a sub-unit boost. ---
+        [TestCase("material", 0f, 3, false)]
+        [TestCase("wide", 0f, 3, false)]
+        [TestCase("indexed", 0.5f, 3, false)]
+        [TestCase("curve", 0f, 3, false)]
+        [TestCase("curve", 10f, 3, true)]
+        [TestCase("curve", 0f, 2, true)]
+        [TestCase("indexed", 1f, 3, true)]
+        [TestCase("curve", 2f, 3, true)]
+        [TestCase("nonmax", 0f, 3, true)]
+        [TestCase("maxBlock", 0f, 3, false)]
+        // --- Falsifier 57: an appended slot does not inherit the indexed block. ---
+        [TestCase("splitWide", 1f, 3, true)]
+        [TestCase("splitIndex", 1f, 3, false)]
+        [TestCase("splitPremultiply", 1f, 1, false)]
+        [TestCase("splitPremultiplyWide", 1f, 1, true)]
+        public void ForwardAddReadsOnlyTheRelevantEffectiveBoost(
+            string store, float boost, int preset, bool converts)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE ten zero light");
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            UnityEditor.Animations.AnimatorController controller = null;
+            try
+            {
+                var split = store.StartsWith("split", StringComparison.Ordinal);
+                // The streaming path compares the raw alpha with the
+                // cutoff. The non-streaming GPU path checks exact 255.
+                if (split && preset == 1)
+                {
+                    var policy = new SerializedObject(
+                        root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                    policy.FindProperty("_cutoutPreserveTransparencyMaxMipLevel").intValue = 0;
+                    policy.ApplyModifiedPropertiesWithoutUndo();
+                }
+                var splitTexture = !split ? null : preset == 1
+                    ? ImportCutoutTexture(160, true) : ImportCutoutTexture();
+                var material = _scope.Track(new Material(
+                    Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+                Poiyomi100OpaqueConversionTests.ApplyPreset(material, preset);
+                Assert.That(material.GetFloat("_AddBlendOp"), Is.EqualTo(4f));
+                var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(
+                    root, "body", _scope.Track(NewQuad()), material);
+                const string property = "_AlphaBoostFA";
+                if (split)
+                {
+                    material.SetTexture("_MainTex", splitTexture);
+                    material.SetColor("_Color", Color.white);
+                    if (preset == 3) material.SetFloat(property, 0f);
+                }
+                if (store == "nonmax" || store == "maxBlock") material.SetFloat("_AddBlendOp", 0f);
+                if (store == "curve" || store == "nonmax")
+                {
+                    var clip = _scope.Track(new AnimationClip());
+                    clip.SetCurve("body", typeof(SkinnedMeshRenderer), "material." + property,
+                        AnimationCurve.Constant(0f, 1f, boost));
+                    controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "boost", clip));
+                }
+                else if (store == "material")
+                {
+                    material.SetFloat(property, boost);
+                    Assert.That(material.GetFloat(property), Is.EqualTo(boost));
+                }
+                else
+                {
+                    var block = new MaterialPropertyBlock();
+                    block.SetFloat(store.StartsWith("splitPremultiply", StringComparison.Ordinal)
+                        ? "_AlphaPremultiply" : property, boost);
+                    if (store == "maxBlock") block.SetFloat("_AddBlendOp", 4f);
+                    if (store == "wide" || store.EndsWith("Wide", StringComparison.Ordinal)) renderer.SetPropertyBlock(block);
+                    else renderer.SetPropertyBlock(block, 0);
+                }
+
+                using var capture = new AlphaSeparationApplyTests.ProductionCaptureScope();
+                var context = AvatarProcessor.ProcessAvatar(
+                    root, AlphaSeparationApplyTests.ApplyTestPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                var candidates = split ? 1 : 2;
+                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(candidates));
+                Assert.That(state.AppliedOpaqueTriangleCount, Is.EqualTo(converts ? candidates : 0));
+                if (!converts)
+                {
+                    Assert.That(renderer.sharedMaterial, Is.SameAs(material));
+                    Assert.That(state.SlotRefusalCount(store == "curve" || split
+                        ? AlphaSeparationSlotRefusal.ConversionStateNotAdmitted
+                        : AlphaSeparationSlotRefusal.OpaqueConversionRefused), Is.EqualTo(1));
+                }
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ForwardAddBoostControlsTheExtraLightOnlyAfterNormalization()
+        {
+            using var harness = new PoiyomiRenderHarness(128);
+            var source = _scope.Track(new Material(
+                Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(source, 3);
+            source.SetFloat("_LightingMode", 2f);
+            source.DisableKeyword("_LIGHTINGMODE_FLAT");
+            source.EnableKeyword("_LIGHTINGMODE_WRAPPED");
+            source.SetColor("_Color", new Color(0.45f, 0.3f, 0.25f, 1f));
+            var clone = _scope.Track(Poiyomi100OpaqueConversion.PrepareCanonicalOpaqueClone(source));
+            // The harness supplies a forced pixel point light. Keep all other
+            // render state fixed while changing the effective boost.
+            harness.Render(source);
+            var transparent = harness.Render(source);
+            var opaque = harness.Render(clone);
+            clone.SetFloat("_AlphaBoostFA", 1f);
+            Assert.That(MaxChannelDifference(opaque, harness.Render(clone)), Is.LessThanOrEqualTo(1));
+            source.SetFloat("_AlphaBoostFA", 0f);
+            clone.SetFloat("_AlphaBoostFA", 0f);
+            Assert.That(MaxChannelDifference(transparent, harness.Render(source)), Is.LessThanOrEqualTo(1));
+            Assert.That(MaxChannelDifference(opaque, harness.Render(clone)),
+                Is.GreaterThan(2), "a zero boost on the wrong clone must lose additional light");
+        }
+
+        [Test]
+        public void ProvenTenZeroTwoPassIsAnalysisOnlyAtBuild()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE analysis only");
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var material = _scope.Track(new Material(
+                    Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(true)));
+                material.SetFloat("_AlphaForceOpaque2", 1f);
+                var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(
+                    root, "body", _scope.Track(NewQuad()), material);
+                using var capture = new AlphaSeparationApplyTests.ProductionCaptureScope();
+                var context = AvatarProcessor.ProcessAvatar(
+                    root, AlphaSeparationApplyTests.ApplyTestPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(2));
+                Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.OpaqueConversionUnsupportedFamily),
+                    Is.EqualTo(1));
+                Assert.That(renderer.sharedMaterial, Is.SameAs(material));
+            }
+            finally
+            {
                 AlphaSeparationTestLifecycle.DestroyGenerated(state);
                 UnityEngine.Object.DestroyImmediate(root);
             }

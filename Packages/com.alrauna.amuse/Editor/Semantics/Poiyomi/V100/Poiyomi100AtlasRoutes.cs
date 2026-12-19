@@ -254,6 +254,148 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             "_MainTexStochastic", // P10-AT-004
         };
 
+        // 2026-12-19 Poiyomi 10.0 final proof review, P10-AT-301.
+        // The imported drawers of both rows control every shader_feature.
+        // Thry 2.74.4 repairs them before locking: exact float equality
+        // (including the enum *drawer* order, not pragma order), or a
+        // texture assignment. No vendor code or material writes at capture.
+        private static readonly (string Property, string Keyword, int Value)[] FloatControllers =
+        {
+            ("_MainColorAdjustToggle", "COLOR_GRADING_HDR", 1),
+            ("_UseBump2ndMap", "POI_BUMP2NDMAP", 1),
+            ("_EnableBentNormal", "POI_BENTNORMALMAP", 1),
+            ("_DetailEnabled", "FINALPASS", 1),
+            ("_PoiSkinEnabled", "POI_SKIN", 1),
+            ("_BackFaceEnabled", "POI_BACKFACE", 1),
+            ("_RGBMaskEnabled", "VIGNETTE", 1),
+            ("_DecalEnabled", "GEOM_TYPE_BRANCH", 1),
+            ("_DecalEnabled1", "POI_DECAL_1", 1),
+            ("_DecalEnabled2", "POI_DECAL_2", 1),
+            ("_DecalEnabled3", "POI_DECAL_3", 1),
+            ("_ShadingEnabled", "VIGNETTE_MASKED", 1),
+            ("_LightingMode", "_LIGHTINGMODE_TEXTURERAMP", 0),
+            ("_LightingMode", "_LIGHTINGMODE_MULTILAYER_MATH", 1),
+            ("_LightingMode", "_LIGHTINGMODE_WRAPPED", 2),
+            ("_LightingMode", "_LIGHTINGMODE_SKIN", 3),
+            ("_LightingMode", "_LIGHTINGMODE_SHADEMAP", 4),
+            ("_LightingMode", "_LIGHTINGMODE_FLAT", 5),
+            ("_LightingMode", "_LIGHTINGMODE_REALISTIC", 6),
+            ("_LightingMode", "_LIGHTINGMODE_CLOTH", 7),
+            ("_LightingMode", "_LIGHTINGMODE_SDF", 8),
+            ("_EnableAniso", "POI_ANISOTROPICS", 1),
+            ("_MatcapEnable", "POI_MATCAP0", 1),
+            ("_Matcap0CustomNormal", "POI_MATCAP0_CUSTOM_NORMAL", 1),
+            ("_Matcap2Enable", "COLOR_GRADING_HDR_3D", 1),
+            ("_Matcap1CustomNormal", "POI_MATCAP1_CUSTOM_NORMAL", 1),
+            ("_Matcap3Enable", "POI_MATCAP2", 1),
+            ("_Matcap2CustomNormal", "POI_MATCAP2_CUSTOM_NORMAL", 1),
+            ("_Matcap4Enable", "POI_MATCAP3", 1),
+            ("_Matcap3CustomNormal", "POI_MATCAP3_CUSTOM_NORMAL", 1),
+            ("_CubeMapEnabled", "_CUBEMAP", 1),
+            ("_EnableRimLighting", "_GLOSSYREFLECTIONS_OFF", 1),
+            ("_RimStyle", "_RIMSTYLE_POIYOMI", 0),
+            ("_RimStyle", "_RIMSTYLE_UTS2", 1),
+            ("_RimStyle", "_RIMSTYLE_LILTOON", 2),
+            ("_EnableRim2Lighting", "POI_RIM2", 1),
+            ("_Rim2Style", "_RIM2STYLE_POIYOMI", 0),
+            ("_Rim2Style", "_RIM2STYLE_UTS2", 1),
+            ("_Rim2Style", "_RIM2STYLE_LILTOON", 2),
+            ("_EnableDepthRimLighting", "_POI_DEPTH_RIMLIGHT", 1),
+            ("_SubsurfaceScattering", "POI_SUBSURFACESCATTERING", 1),
+            ("_MochieBRDF", "MOCHIE_PBR", 1),
+            ("_GGXAnisotropics", "GGX_ANISOTROPICS", 1),
+            ("_AnisotropyDirectionEnabled", "POI_ANISOTROPY_DIRECTION", 1),
+            ("_ClearCoatBRDF", "POI_CLEARCOAT", 1),
+            ("_EnableEnvironmentalRim", "POI_ENVIRORIM", 1),
+            ("_StylizedSpecular", "POI_STYLIZED_StylizedSpecular", 1),
+            ("_StylizedReflectionMode", "_STYLIZEDREFLECTIONMODE_UNITYCHAN", 0),
+            ("_StylizedReflectionMode", "_STYLIZEDREFLECTIONMODE_LILTOON", 1),
+            ("_BacklightEnabled", "POI_BACKLIGHT", 1),
+            ("_LTCGIEnabled", "POI_LTCGI", 1),
+            ("_EnableUDIMDiscardOptions", "POI_UDIMDISCARD", 1),
+            ("_EnableDepthBulge", "POI_DEPTHBULGE", 1),
+            ("_EnableDissolve", "DISTORT", 1),
+            ("_EnableFlipbook", "_SUNDISK_HIGH_QUALITY", 1),
+            ("_EnableFlipbook1", "POI_FLIPBOOK_1", 1),
+            ("_EnableEmission", "_EMISSION", 1),
+            ("_EnableEmission1", "POI_EMISSION_1", 1),
+            ("_EnableEmission2", "POI_EMISSION_2", 1),
+            ("_EnableEmission3", "POI_EMISSION_3", 1),
+            ("_GlitterEnable", "_SUNDISK_SIMPLE", 1),
+            ("_EnablePathing", "POI_PATHING", 1),
+            ("_EnableMirrorOptions", "POI_MIRROR", 1),
+            ("_MirrorTextureEnabled", "POI_MIRROR_TEXTURE", 1),
+            ("_EnableTouchGlow", "GRAIN", 1),
+            ("_TextEnabled", "EFFECT_BUMP", 1),
+            ("_PoiInternalParallax", "POI_INTERNALPARALLAX", 1),
+            ("_VideoEffectsEnable", "POI_VIDEO_EFFECTS", 1),
+            ("_VoronoiEnabled", "POI_VORONOI", 1),
+            ("_EnableTruchet", "POI_TRUCHET", 1),
+            ("_EnableAudioLink", "POI_AUDIOLINK", 1),
+            ("_EnableALDecal", "POI_AL_DECAL", 1),
+            ("_EnableVolumeColor", "POI_AL_VOLUMECOLOR", 1),
+            ("_VertexManipulationsEnabled", "AUTO_EXPOSURE", 1),
+            ("_VertexLookAtEnabled", "POI_VERTEX_LOOKAT", 1),
+            ("_VertexGlitchingEnabled", "POI_VERTEX_GLITCHING", 1),
+            ("_BlackLightMaskingEnabled", "POI_BLACKLIGHTMASKING", 1),
+            ("_GlobalMaskTexturesEnable", "POI_GLOBALMASK_TEXTURES", 1),
+            ("_StochasticMode", "_STOCHASTICMODE_DELIOT_HEITZ", 0),
+            ("_StochasticMode", "_STOCHASTICMODE_HEXTILE", 1),
+            ("_StochasticMode", "_STOCHASTICMODE_NONE", 2),
+            ("_EnableDistortion", "USER_LUT", 1),
+            ("_PoiParallax", "POI_PARALLAX", 1),
+            ("_PostProcess", "POSTPROCESS", 1),
+            ("_BSSEnabled", "POIBS_ENABLE", 1),
+            ("_BSSBloomfog", "POIBS_BLOOMFOG", 1),
+        };
+
+        private static readonly (string Property, string Keyword)[] TextureControllers =
+        {
+            ("_MainGradationTex", "PROP_MAINGRADATIONTEX"),
+            ("_RGBMask", "PROP_RGBMASK"),
+            ("_RGBAMetallicMaps", "PROP_RGBAMETALLICMAPS"),
+            ("_RGBASmoothnessMaps", "PROP_RGBASMOOTHNESSMAPS"),
+            ("_RedTexture", "PROP_REDTEXTURE"),
+            ("_RgbNormalR", "PROP_RGBNORMALR"),
+            ("_GreenTexture", "PROP_GREENTEXTURE"),
+            ("_RgbNormalG", "PROP_RGBNORMALG"),
+            ("_BlueTexture", "PROP_BLUETEXTURE"),
+            ("_RgbNormalB", "PROP_RGBNORMALB"),
+            ("_AlphaTexture", "PROP_ALPHATEXTURE"),
+            ("_RgbNormalA", "PROP_RGBNORMALA"),
+            ("_DecalMask", "PROP_DECALMASK"),
+            ("_LightingAOMaps", "PROP_LIGHTINGAOMAPS"),
+            ("_LightingDetailShadowMaps", "PROP_LIGHTINGDETAILSHADOWMAPS"),
+            ("_LightingShadowMasks", "PROP_LIGHTINGSHADOWMASKS"),
+            ("_LightDataSDFMap", "PROP_LIGHTDATASDFMAP"),
+            ("_PPMask", "PROP_PPMASK"),
+        };
+
+        private static string KeywordDisagreement(Material material)
+        {
+            foreach (var (property, keyword, value) in FloatControllers)
+            {
+                if ((material.GetFloat(property) == value) != material.IsKeywordEnabled(keyword))
+                {
+                    return Mismatch(property, keyword);
+                }
+            }
+
+            foreach (var (property, keyword) in TextureControllers)
+            {
+                if ((material.GetTexture(property) != null) != material.IsKeywordEnabled(keyword))
+                {
+                    return Mismatch(property, keyword);
+                }
+            }
+
+            return null;
+        }
+
+        private static string Mismatch(string property, string keyword) =>
+            "The property '" + property + "' does not match the keyword '" + keyword +
+            "'. Locking the material can change this keyword.";
+
         /// <summary>
         /// The first table rule that the material breaks, as a
         /// sentence, or null: the main rules, then the rules of each
@@ -262,7 +404,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         internal static string UnheldRequiredValue(
             Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return UnheldMainValue(material) ??
+            return KeywordDisagreement(material) ??
+                   UnheldMainValue(material) ??
                    Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material, meshChannelReads) ??
                    Poiyomi100LightingRoutes.UnheldRequiredValue(material, meshChannelReads) ??
                    Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material, meshChannelReads) ??

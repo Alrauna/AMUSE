@@ -877,7 +877,8 @@ namespace Alrauna.Amuse.Editor.DryRun
                     alreadyOpaqueBySlot,
                     coverageVectors.CoveragePercentsBySlot,
                     coverageVectors.PreservePercentsBySlot,
-                    separatorOffBySlot);
+                    separatorOffBySlot,
+                    UnsupportedConversions());
                 var rows = DryRunRowBuilder.BuildRows(
                     _inFlightRenderer,
                     _inFlightRendererPath,
@@ -1752,6 +1753,38 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
         }
 
+        // The proof includes all admitted swap values, not just the current
+        // material. Two Pass can prove both passes but has no opaque recipe.
+        private bool[] UnsupportedConversions()
+        {
+            var resolved = _inFlightResolved;
+            var evidence = _inFlightEvidence;
+            bool[] unsupported = null;
+            for (var slot = 0; slot < resolved.Slots.Count; slot++)
+            {
+                foreach (var index in resolved.Slots[slot].AdmittedMaterialIndices)
+                {
+                    var material = evidence.AdmittedMaterials[index];
+                    if (!UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(material)) continue;
+                    if (material.Family == CapturedAlphaMaterialFamily.Poiyomi)
+                    {
+                        var derived = material.Evidence;
+                        var admission = AlphaSeparationMaterialConverter.AdmitForwardAdd(
+                            evidence, RuntimeStateResolution.FilterBlockEntriesForSlot(_inFlightBlockState, slot),
+                            _inFlightRendererPath, _inFlightRendererTypeName, ref derived);
+                        if (admission == AlphaSeparationSlotRefusal.None &&
+                            Poiyomi100OpaqueConversion.ForwardAddIsSafe(derived)) continue;
+                    }
+
+                    unsupported ??= new bool[resolved.Slots.Count];
+                    unsupported[slot] = true;
+                    break;
+                }
+            }
+
+            return unsupported;
+        }
+
         /// <summary>
         /// The per-slot already-opaque flags, read only, through the same
         /// per-family eligibility entries the conversion path consults:
@@ -1770,11 +1803,8 @@ namespace Alrauna.Amuse.Editor.DryRun
             bool allowDepthTestChange)
         {
             var flags = new bool[resolved.CurrentMaterials.Count];
-            var conversionBindings = ConversionBindingsFor(
-                evidence,
-                rendererPath,
-                PoiyomiOpaqueConversion.ConversionEvidenceRequest,
-                rendererTypeName);
+            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> nineThreeBindings = null;
+            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> tenZeroBindings = null;
             for (var slot = 0; slot < flags.Length; slot++)
             {
                 var captured = resolved.CurrentMaterials[slot];
@@ -1819,8 +1849,11 @@ namespace Alrauna.Amuse.Editor.DryRun
                     continue;
                 }
 
-                // The bindings above resolve against the 9.3 request; the
-                // 10.0 request names the same properties (P10-AS-037).
+                var conversionBindings = tenZero
+                    ? (tenZeroBindings ??= ConversionBindingsFor(evidence, rendererPath,
+                        Poiyomi100OpaqueConversion.WriteRequest, rendererTypeName))
+                    : (nineThreeBindings ??= ConversionBindingsFor(evidence, rendererPath,
+                        PoiyomiOpaqueConversion.ConversionEvidenceRequest, rendererTypeName));
                 if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
                         captured,
                         conversionBindings,

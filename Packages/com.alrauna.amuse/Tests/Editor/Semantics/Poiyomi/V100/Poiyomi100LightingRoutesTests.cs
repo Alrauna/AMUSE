@@ -318,9 +318,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 { "_LightDataSDFMap", "PROP_LIGHTDATASDFMAP" },
             };
 
-        // A light data map with its texture keyword off is never read.
+        // The currently inert map becomes live when Thry repairs its keyword.
         [Test]
-        public void ALightDataMapWithItsKeywordOffIsInert()
+        public void ALightDataMapWithItsKeywordOffCannotBeDropped()
         {
             using var fixture = new PoiyomiReviewedFixture();
             var material = NewMainMaterial(fixture, false);
@@ -331,8 +331,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             var outcome = fixture.CaptureSingle(material);
 
-            PoiyomiReviewedFixture.AssertAdmitted(outcome);
-            Assert.That(outcome.Use.Companions, Is.Empty);
+            PoiyomiReviewedFixture.AssertRefused(outcome,
+                AtlasUseRefusal.RequiredValueNotHeld, "PROP_LIGHTINGAOMAPS");
+            material.EnableKeyword("PROP_LIGHTINGAOMAPS");
+            PoiyomiReviewedFixture.AssertRefused(fixture.CaptureSingle(material),
+                AtlasUseRefusal.RequiredValueNotHeld, "PROP_LIGHTDATASDFMAP");
         }
 
         // --- Falsifier 12: the SDF shading texture flips its coordinate --

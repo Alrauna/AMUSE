@@ -7,24 +7,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
     /// <summary>
     /// The opaque conversion of the Poiyomi Toon 10.0 main shader: the
-    /// attested and admitted 10.0 material is normalized to the
-    /// vendor's own Opaque preset, on a transient clone that keeps its
+    /// attested and admitted 10.0 material takes the vendor Opaque
+    /// preset except for premultiplication, on a clone that keeps its
     /// shader. The Two Pass shader never converts.
     /// <para>
     /// The recipe is the <c>_Mode</c> value 0 action list in both
     /// releases (line 48 of each file): 22 property writes,
     /// the render queue 2000, and the RenderType tag Opaque, plus
-    /// <c>_Mode</c> itself (P10-AS-037). The review found every fact the
-    /// 9.3 eligibility argument stands on in the 10.0 text unchanged: the
-    /// cutoff <c>clip(alpha - _Cutoff)</c> in four passes of 10.0.29
-    /// (:38790, :58698, :74750, :82170), the premultiply in three passes
-    /// (:38536, :58538, :74636), the pass blend states, and an add pass
-    /// whose new color scaling is the identity at alpha one (:58711,
-    /// P10-AS-038, P10-AS-039). The eligibility therefore evaluates the
-    /// same pure rule over the 10.0 recipe, which a test pins to the
-    /// installed preset and to the 9.3 recipe
-    /// (2026-12-18 Poiyomi 10.0 alpha review, docs/decisions.md
-    /// "Attestation").
+    /// <c>_Mode</c> itself (P10-AS-037). The reference preset equals
+    /// the 9.3 one, but the writes and proof obligations do not. See
+    /// 2026-12-19 Poiyomi 10.0 final proof review, P10-AS-035 and
+    /// P10-AS-039 in docs/decisions.md, Attestation.
     /// </para>
     /// <para>
     /// 10.0.32 adds a fifth Main cutoff in EarlyZ (:16249). The
@@ -69,12 +62,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             CanonicalOpaqueProperties { get; } =
                 new ReadOnlyCollection<(string, float)>(CanonicalOpaqueTuple);
 
+        // Base, Add and Outline multiply color before force-opaque and
+        // cutout (:38536, :58538, :74636). Retain that operation, even
+        // for folded triangles. Its input need not equal output alpha.
+        internal static readonly (string Property, float Value)[] OpaqueWrites =
+            Array.FindAll(CanonicalOpaqueTuple, pair => pair.Property != "_AlphaPremultiply");
+
+        internal const string AddOperation = "_AddBlendOp";
+        internal const string AlphaBoost = "_AlphaBoostFA";
+
         private static readonly string[] ConversionSchema = BuildConversionSchema();
 
         /// <summary>
-        /// The conversion's own request: the recipe properties as the
-        /// presence schema and the scalars, plus the locked-state flag
-        /// the source gatherer reads.
+        /// Capture the preset and the two ForwardAdd inputs. Only a
+        /// Transparent source needs the extra binding proof.
         /// </summary>
         internal static MaterialEvidenceRequest ConversionEvidenceRequest { get; } =
             new MaterialEvidenceRequest(
@@ -87,12 +88,28 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 textureProperties:
                     Array.Empty<TexturePropertyEvidenceRequest>());
 
+        internal static readonly MaterialEvidenceRequest WriteRequest =
+            new MaterialEvidenceRequest(false, false, Array.Empty<string>(),
+                Array.ConvertAll(OpaqueWrites, pair => pair.Property),
+                Array.Empty<string>(), Array.Empty<string>(),
+                Array.Empty<TexturePropertyEvidenceRequest>());
+
+        internal static readonly MaterialEvidenceRequest AddOperationRequest =
+            ForwardAddRequest(AddOperation);
+
+        internal static readonly MaterialEvidenceRequest AlphaBoostRequest =
+            ForwardAddRequest(AlphaBoost);
+
+        private static MaterialEvidenceRequest ForwardAddRequest(string scalar) =>
+            new MaterialEvidenceRequest(false, false, Array.Empty<string>(),
+                new[] { scalar }, Array.Empty<string>(), Array.Empty<string>(),
+                Array.Empty<TexturePropertyEvidenceRequest>());
+
         /// <summary>
         /// The eligibility of already captured evidence that passed
-        /// <see cref="TryVerifyConversionIdentity"/>. The rule is the
-        /// reviewed one: AlreadyOpaque, then premultiply, coverage, depth
-        /// test, base blend, add blend, outline blend, and clip, over the
-        /// recipe properties above.
+        /// <see cref="TryVerifyConversionIdentity"/>. Keep the base
+        /// eligibility order and require a neutral ForwardAdd multiplier
+        /// when changing the branch that applies it.
         /// </summary>
         internal static PoiyomiOpaqueConversionEligibility EvaluateVerifiedEligibility(
             CapturedMaterialEvidence evidence,
@@ -102,12 +119,35 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         {
             if (evidence == null) throw new ArgumentNullException(nameof(evidence));
 
-            return PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
+            var eligibility = PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
                 evidence,
                 effectiveRenderQueue,
                 effectiveRenderType,
                 allowDepthTestChange);
+            if (eligibility.Outcome != PoiyomiOpaqueConversionOutcome.Convertible)
+            {
+                return eligibility;
+            }
+
+            if (!ForwardAddIsSafe(evidence))
+            {
+                return PoiyomiOpaqueConversionEligibility.Refused(
+                    PoiyomiOpaqueConversionRefusal.UnsupportedForwardAddBlendEquation);
+            }
+
+            return PoiyomiOpaqueConversionEligibility.Convertible(eligibility.DepthTestDivergence);
         }
+
+        // :58705-58714. Only Transparent skips the multiplication with
+        // Max. Other operations never apply the boost. Cutout and opaque
+        // both set alpha to one before applying it.
+        internal static bool ForwardAddIsSafe(CapturedMaterialEvidence evidence) =>
+            evidence.TryGetScalar(Poiyomi100Properties.Mode, out var mode) &&
+            (mode != 3f || (evidence.TryGetScalar(AddOperation, out var operation) &&
+                            EvidenceGates.IsFinite(operation) && (operation != 4f || HasUnitBoost(evidence))));
+
+        internal static bool HasUnitBoost(CapturedMaterialEvidence evidence) =>
+            evidence.TryGetScalar(AlphaBoost, out var boost) && EvidenceGates.IsFinite(boost) && boost >= 1f;
 
         /// <summary>
         /// The conversion source gate: the 10.0 alpha identity over the
@@ -136,7 +176,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             if (candidate == null) throw new ArgumentNullException(nameof(candidate));
 
             return CanonicalOpaqueVerification.TryFindNonCanonicalFact(
-                candidate, CanonicalOpaqueTuple, out factName);
+                candidate, OpaqueWrites, out factName);
         }
 
         /// <summary>
@@ -152,9 +192,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             return CanonicalOpaqueVerification.PrepareCanonicalClone(
                 source,
                 null,
-                CanonicalOpaqueTuple,
-                _ => { },
-                _ => null,
+                OpaqueWrites,
+                null,
+                clone => clone.GetFloat("_AlphaPremultiply") == source.GetFloat("_AlphaPremultiply")
+                    ? null : "_AlphaPremultiply",
                 "Generated opaque material did not preserve the source shader.");
         }
 
@@ -171,10 +212,12 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 
         private static string[] BuildScalarProperties()
         {
-            var scalars = new string[ConversionSchema.Length + 1];
+            var scalars = new string[ConversionSchema.Length + 3];
             Array.Copy(ConversionSchema, scalars, ConversionSchema.Length);
             scalars[ConversionSchema.Length] =
                 Poiyomi100Properties.ShaderOptimizerEnabled;
+            scalars[ConversionSchema.Length + 1] = AddOperation;
+            scalars[ConversionSchema.Length + 2] = AlphaBoost;
             return scalars;
         }
     }
