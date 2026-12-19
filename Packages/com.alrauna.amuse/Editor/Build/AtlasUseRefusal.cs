@@ -143,5 +143,13 @@ namespace Alrauna.Amuse.Editor.Build
         /// every keyword of the set as off.
         /// </summary>
         KeywordSetUnset,
+
+        /// <summary>
+        /// A route or a rule keeps a texture bound, or reads data, on
+        /// the mesh channel UV1, UV2, or UV3, and the mesh lacks that
+        /// channel. Unity then feeds UV0 to the shader input, and the
+        /// atlas rewrites UV0.
+        /// </summary>
+        CoordinateChannelMissing,
     }
 }

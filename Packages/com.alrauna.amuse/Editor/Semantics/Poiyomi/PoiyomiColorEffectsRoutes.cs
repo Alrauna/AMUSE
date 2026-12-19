@@ -491,7 +491,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_RGBMask",
                     AtlasCompanionSampler.InlineTrilinearRepeat,
                     VignetteKeywords,
-                    false),
+                    false,
+                    coordinateDisabledBy: "_RGBMaskType"),
                 PackedRgbMapRoute("_RGBAMetallicMaps"),
                 PackedRgbMapRoute("_RGBASmoothnessMaps"),
                 MergedTransformRoute("_RedTexture", "_RGBARedScaleOffset"),
@@ -687,7 +688,26 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 conditions.ToArray(),
                 use,
                 UnheldPackedSplitValues(
-                    selectorProperty, stochasticProperty, use));
+                    selectorProperty, stochasticProperty, use),
+                selectorProperty,
+                PlainPackedReadRuns);
+        }
+
+        /// <summary>
+        /// Both packed maps share the PBR gate. Inside it, any unsplit
+        /// channel triggers the plain sample, even if the enabled PBR
+        /// channel is a different one. SplitGates guards both sets.
+        /// </summary>
+        private static bool PlainPackedReadRuns(Material material)
+        {
+            return (material.GetFloat("_RGBAPBRRedEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRGreenEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRBlueEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRAlphaEnabled") != 0f) &&
+                   (material.GetFloat("_RGBARedPBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBAGreenPBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBABluePBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBAAlphaPBRSplitMaskSample") == 0f);
         }
 
         /// <summary>
@@ -776,7 +796,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// conditions of the assigned map hold the split gates against
         /// clips and property blocks.
         /// </summary>
-        private static string UnheldPackedSplitBound(Material material)
+        private static string UnheldPackedSplitBound(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             foreach (var texture in new[]
                      {
@@ -814,6 +835,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                                " the split mask sample reads the bound" +
                                " texture.";
                     }
+
+                    meshChannelReads.Record(channel, splitSelector);
                 }
             }
 
@@ -885,7 +908,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 },
                 use,
                 UnheldUv0SelectorAndStochastic(
-                    selectorProperty, stochasticProperty, use));
+                    selectorProperty, stochasticProperty, use),
+                selectorProperty);
         }
 
         /// <summary>
@@ -913,7 +937,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_VertexBasicsMaskUVPan",
                 },
                 use,
-                UnheldUv0SelectorAndStochastic(selectorProperty, null, use));
+                UnheldUv0SelectorAndStochastic(selectorProperty, null, use),
+                selectorProperty);
         }
 
         /// <summary>
@@ -932,7 +957,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 new[] { ("_DepthBulgeMask_ST", IdentityScaleOffset) },
                 new[] { selectorProperty, "_DepthBulgeMask_ST" },
                 use,
-                UnheldUv0SelectorAndStochastic(selectorProperty, null, use));
+                UnheldUv0SelectorAndStochastic(selectorProperty, null, use),
+                selectorProperty);
         }
 
         /// <summary>
@@ -951,7 +977,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 new[] { ("_DistortionMaskPan", ZeroVector) },
                 new[] { selectorProperty, "_DistortionMaskPan" },
                 use,
-                UnheldUv0SelectorAndStochastic(selectorProperty, null, use));
+                UnheldUv0SelectorAndStochastic(selectorProperty, null, use),
+                selectorProperty);
         }
 
         /// <summary>
@@ -970,7 +997,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 new[] { ("_VideoPixelTexture_ST", IdentityScaleOffset) },
                 new[] { selectorProperty, "_VideoPixelTexture_ST" },
                 use,
-                UnheldVideoPixelSelector(selectorProperty, use));
+                UnheldVideoPixelSelector(selectorProperty, use),
+                selectorProperty);
         }
 
         /// <summary>
@@ -999,7 +1027,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     return "The texture '_UzumoreMask' samples with a" +
                            " clamp sampler on UV0. The route needs a" +
                            " selector other than 0.";
-                });
+                },
+                selectorProperty);
         }
 
         /// <summary>
@@ -1095,34 +1124,37 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// fires only while its feature keyword is on. The first failing
         /// sentence wins. A NaN flag fails closed where the shader would
         /// read UV0, and passes where the shader compares with not equal
-        /// to zero.
+        /// to zero. A rule that passes with a read of the mesh channel
+        /// UV1, UV2, or UV3 records that read.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return UnheldDistortionTarget(material)
-                ?? UnheldDissolveUvTile(material)
-                ?? UnheldTextSelectors(material)
-                ?? UnheldParallaxChannels(material)
-                ?? UnheldTruchetChannel(material)
+            return UnheldDistortionTarget(material, meshChannelReads)
+                ?? UnheldDissolveUvTile(material, meshChannelReads)
+                ?? UnheldTextSelectors(material, meshChannelReads)
+                ?? UnheldParallaxChannels(material, meshChannelReads)
+                ?? UnheldTruchetChannel(material, meshChannelReads)
                 ?? UnheldVoronoiSpace(material)
-                ?? UnheldUdimDiscardGrids(material)
-                ?? UnheldPathingSource(material)
+                ?? UnheldUdimDiscardGrids(material, meshChannelReads)
+                ?? UnheldPathingSource(material, meshChannelReads)
                 ?? UnheldPathingPointSampling(material)
                 ?? UnheldUzumoreChannel(material)
                 ?? UnheldVideoModes(material)
                 ?? UnheldAudioLinkUvReads(material)
-                ?? UnheldAlDecalChannel(material)
-                ?? UnheldAlVolumeColorChannel(material)
-                ?? UnheldVertexSpectrum(material)
+                ?? UnheldAlDecalChannel(material, meshChannelReads)
+                ?? UnheldAlVolumeColorChannel(material, meshChannelReads)
+                ?? UnheldVertexSpectrum(material, meshChannelReads)
                 ?? UnheldVertexWind(material)
-                ?? UnheldPackedSplitBound(material);
+                ?? UnheldPackedSplitBound(material, meshChannelReads);
         }
 
         /// <summary>
         /// The distortion target writes the coordinate slot 7. Slot 7 is
         /// UV0 data, so the target must sit on another coordinate.
         /// </summary>
-        private static string UnheldDistortionTarget(Material material)
+        private static string UnheldDistortionTarget(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("USER_LUT"))
             {
@@ -1132,6 +1164,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var target = material.GetFloat("_DistortionUvToDistort");
             if (target == 1f || target == 2f || target == 3f)
             {
+                meshChannelReads.Record("_DistortionUvToDistort", target);
                 return null;
             }
 
@@ -1145,7 +1178,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The UV tile dissolve builds its coordinate from the selected
         /// mesh UV. The tile grid on UV0 reads UV0 as data.
         /// </summary>
-        private static string UnheldDissolveUvTile(Material material)
+        private static string UnheldDissolveUvTile(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("DISTORT"))
             {
@@ -1160,6 +1194,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var selector = material.GetFloat("_UVTileDissolveUV");
             if (selector == 1f || selector == 2f || selector == 3f)
             {
+                meshChannelReads.Record("_UVTileDissolveUV", selector);
                 return null;
             }
 
@@ -1174,7 +1209,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// selector must sit on the allow list. The first selector outside
         /// it names the refusal.
         /// </summary>
-        private static string UnheldTextSelectors(Material material)
+        private static string UnheldTextSelectors(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("EFFECT_BUMP"))
             {
@@ -1191,6 +1227,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                            " 4, 5, 8, or 9, because the text overlay" +
                            " reads the mesh UV as data.";
                 }
+
+                meshChannelReads.Record(selector, value);
             }
 
             return null;
@@ -1201,7 +1239,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// with UV0 gradients. Every channel must sit on the allow list of
         /// 1, 2, 3, 4, 5, 8, and 9. The defaults refuse.
         /// </summary>
-        private static string UnheldParallaxChannels(Material material)
+        private static string UnheldParallaxChannels(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_PARALLAX"))
             {
@@ -1218,6 +1257,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                            " 4, 5, 8, or 9, because the parallax marches" +
                            " the height with UV0 gradients.";
                 }
+
+                meshChannelReads.Record(channel, value);
             }
 
             return null;
@@ -1227,7 +1268,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The truchet pattern builds its coordinate from the selected
         /// mesh UV. The default channel reads UV0 as data.
         /// </summary>
-        private static string UnheldTruchetChannel(Material material)
+        private static string UnheldTruchetChannel(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_TRUCHET"))
             {
@@ -1242,6 +1284,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                        " the pattern reads the mesh UV as data.";
             }
 
+            meshChannelReads.Record("_TruchetUV", channel);
             return null;
         }
 
@@ -1272,7 +1315,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// refuse on UV0 when one of their 16 row flags is set. The face
         /// grid reads run only while the face options sit enabled.
         /// </summary>
-        private static string UnheldUdimDiscardGrids(Material material)
+        private static string UnheldUdimDiscardGrids(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_UDIMDISCARD"))
             {
@@ -1293,6 +1337,10 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     }
                 }
             }
+            else if (AnyFlagSet(material, UdimDiscardRowFlags))
+            {
+                meshChannelReads.Record("_UDIMDiscardUV", tileSelector);
+            }
 
             if (material.GetFloat("_EnableUDIMFaceDiscardOptions") == 0f)
             {
@@ -1302,6 +1350,12 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var faceSelector = material.GetFloat("_UDIMFaceDiscardUV");
             if (PoiyomiCompanionRoutes.IsOtherCoordinate(faceSelector))
             {
+                if (AnyFlagSet(material, UdimFaceDiscardRowFlags))
+                {
+                    meshChannelReads.Record(
+                        "_UDIMFaceDiscardUV", faceSelector);
+                }
+
                 return null;
             }
 
@@ -1320,17 +1374,36 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         }
 
         /// <summary>
-        /// The UV gradient path source reads the selected mesh UV as
-        /// data. Source 1 on UV0 refuses.
+        /// Whether one flag of the list is not 0. A grid with every row
+        /// flag at 0 discards no tile, so it reads no coordinate.
         /// </summary>
-        private static string UnheldPathingSource(Material material)
+        private static bool AnyFlagSet(Material material, string[] flags)
+        {
+            foreach (var flag in flags)
+            {
+                if (material.GetFloat(flag) != 0f)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The UV gradient path source reads the selected mesh UV as
+        /// data for every source other than zero, including NaN.
+        /// </summary>
+        private static string UnheldPathingSource(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_PATHING"))
             {
                 return null;
             }
 
-            if (material.GetFloat("_PathSource") != 1f)
+            var source = material.GetFloat("_PathSource");
+            if (source == 0f)
             {
                 return null;
             }
@@ -1338,11 +1411,12 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var selector = material.GetFloat("_PathingUVSelect");
             if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
             {
+                meshChannelReads.Record("_PathingUVSelect", selector);
                 return null;
             }
 
-            return "The property '_PathSource' is 1. The route needs" +
-                   " the tex gradient source, or the selector" +
+            return "The property '_PathSource' is " + Number(source) +
+                   ". The route needs source 0 or the selector" +
                    " 1, 2, 3, 4, 5, 8, or 9.";
         }
 
@@ -1488,7 +1562,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The audio link decal reads the selected mesh UV as data. The
         /// default channel refuses.
         /// </summary>
-        private static string UnheldAlDecalChannel(Material material)
+        private static string UnheldAlDecalChannel(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_AL_DECAL"))
             {
@@ -1503,6 +1578,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                        " the decal reads the mesh UV as data.";
             }
 
+            meshChannelReads.Record("_ALDecalUV", channel);
             return null;
         }
 
@@ -1511,7 +1587,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// data. Either selector outside the allow list refuses.
         /// </summary>
         private static string UnheldAlVolumeColorChannel(
-            Material material)
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("POI_AL_VOLUMECOLOR"))
             {
@@ -1528,6 +1604,12 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                            " 4, 5, 8, or 9, because the volume color" +
                            " reads the mesh UV as data.";
                 }
+
+                // Direction indexes X or Y within the selected UV.
+                if (selector == "_ALVolumeColorUV")
+                {
+                    meshChannelReads.Record(selector, value);
+                }
             }
 
             return null;
@@ -1537,7 +1619,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The vertex spectrum motion reads the selected mesh UV as
         /// data. Motion on with the selector on UV0 refuses.
         /// </summary>
-        private static string UnheldVertexSpectrum(Material material)
+        private static string UnheldVertexSpectrum(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             if (!material.IsKeywordEnabled("AUTO_EXPOSURE"))
             {
@@ -1552,6 +1635,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var selector = material.GetFloat("_VertexSpectrumUV");
             if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
             {
+                meshChannelReads.Record("_VertexSpectrumUV", selector);
                 return null;
             }
 
