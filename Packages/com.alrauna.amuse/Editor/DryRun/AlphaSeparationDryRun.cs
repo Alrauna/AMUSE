@@ -119,6 +119,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         private string _inFlightRendererName;
         private IReadOnlyList<Material> _inFlightAdmittedLive;
         private IReadOnlyList<BlockStateEntry> _inFlightBlockState;
+        private IReadOnlyList<BlockStateEntry>[] _inFlightColorBlocks;
         private CapturedAnimationEvidence _inFlightEvidence;
         private RuntimeStateResolution.ResolvedRuntimeStates _inFlightResolved;
         private string _inFlightRendererKey;
@@ -556,6 +557,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             _inFlightRendererName = null;
             _inFlightAdmittedLive = null;
             _inFlightBlockState = null;
+            _inFlightColorBlocks = null;
             _inFlightEvidence = null;
             _inFlightResolved = null;
             _inFlightRendererKey = null;
@@ -615,7 +617,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             var refreshOnly = Probe(
                 renderer, rendererPath, rendererTypeName, out var admittedLive);
             var body = BuildRendererBody(
-                renderer, rendererPath, rendererTypeName, admittedLive);
+                renderer, rendererPath, rendererTypeName, admittedLive, out var colorBlocks);
             var rendererKey = body;
             var composite = DryRunFingerprint.Composite(_avatarKey, rendererKey);
 
@@ -769,6 +771,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             _inFlightRendererName = renderer.gameObject.name;
             _inFlightAdmittedLive = admittedLive;
             _inFlightBlockState = blockState;
+            _inFlightColorBlocks = colorBlocks;
             _inFlightEvidence = evidence;
             _inFlightResolved = resolved;
             _inFlightRendererKey = rendererKey;
@@ -1770,7 +1773,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                     {
                         var derived = material.Evidence;
                         var admission = AlphaSeparationMaterialConverter.AdmitForwardAdd(
-                            evidence, RuntimeStateResolution.FilterBlockEntriesForSlot(_inFlightBlockState, slot),
+                            evidence, _inFlightColorBlocks?[slot],
                             _inFlightRendererPath, _inFlightRendererTypeName, ref derived);
                         if (admission == AlphaSeparationSlotRefusal.None &&
                             Poiyomi100OpaqueConversion.ForwardAddIsSafe(derived)) continue;
@@ -2013,7 +2016,8 @@ namespace Alrauna.Amuse.Editor.DryRun
             Renderer renderer,
             string rendererPath,
             string rendererTypeName,
-            IReadOnlyList<Material> admittedLive)
+            IReadOnlyList<Material> admittedLive,
+            out IReadOnlyList<BlockStateEntry>[] colorBlocks)
         {
             var mesh = RendererMesh(renderer);
             var parts = new List<string>
@@ -2022,7 +2026,8 @@ namespace Alrauna.Amuse.Editor.DryRun
                 rendererTypeName,
                 mesh != null ? AssetIdentity(mesh) : "null"
             };
-            foreach (var material in renderer.sharedMaterials)
+            var current = renderer.sharedMaterials;
+            foreach (var material in current)
             {
                 parts.Add(AssetIdentity(material));
                 if (LockedMaterialIdentity.RecognizedLockedIdentity(
@@ -2067,6 +2072,25 @@ namespace Alrauna.Amuse.Editor.DryRun
                         CultureInfo.InvariantCulture)
                     + ":" + entry.VectorValue
                     + ":" + AssetIdentity(entry.TextureValue));
+            }
+
+            // The probe also enumerates swap targets. A controller absent
+            // from the current shader must still change the cached verdict.
+            colorBlocks = null;
+            if (renderer.HasPropertyBlock() && admittedLive.Any(material => material != null &&
+                    Poiyomi100MaterialSemantics.UsesTenZeroRequests(material.shader)))
+            {
+                colorBlocks = new IReadOnlyList<BlockStateEntry>[current.Length];
+                for (var slot = 0; slot < current.Length; slot++)
+                {
+                    colorBlocks[slot] = AlphaSeparationMaterialConverter.CaptureColorInputs(
+                        renderer, slot, false);
+                    foreach (var entry in colorBlocks[slot])
+                    {
+                        parts.Add("V100:" + slot.ToString(CultureInfo.InvariantCulture) + ":" + entry.Name +
+                            ":" + entry.FloatValue.ToString("R", CultureInfo.InvariantCulture));
+                    }
+                }
             }
 
             return string.Join(BodySeparator, parts);

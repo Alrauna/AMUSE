@@ -398,7 +398,6 @@ namespace Alrauna.Amuse.Editor.Build
                 }
             }
 
-            var blockState = EffectiveMaterialMaterialization.CaptureBlockState(target.Renderer);
             var slots = RuntimeStateResolution.MaterialSlotsFor(
                 evidence, rendererPath,
                 UnityAnimationEvidenceCapture.MaterialSlotBindingParser,
@@ -540,11 +539,23 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                var slotBlocks = RuntimeStateResolution.FilterBlockEntriesForSlot(blockState, slotIndex);
-                if (submesh.Disposition == SubmeshSeparationDisposition.Split &&
-                    slotBlocks != null && slotBlocks.Count != 0 &&
-                    SplitChangesColorInputs(target.Renderer, slotIndex,
-                        slots[slotIndex].AdmittedMaterialIndices, evidence, admittedLiveMaterials))
+                // The current shader need not declare a swap target's inputs.
+                // A null snapshot means no V100 conversion. An empty snapshot
+                // is evidence too: a later override must invalidate this slot.
+                IReadOnlyList<BlockStateEntry> slotBlocks = null;
+                var split = submesh.Disposition == SubmeshSeparationDisposition.Split;
+                var admittedIndices = slots[slotIndex].AdmittedMaterialIndices;
+                foreach (var index in admittedIndices)
+                {
+                    var material = evidence.AdmittedMaterials[index];
+                    if (material.Family != CapturedAlphaMaterialFamily.Poiyomi ||
+                        !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(material)) continue;
+                    slotBlocks = AlphaSeparationMaterialConverter.CaptureColorInputs(
+                        target.Renderer, slotIndex, split);
+                    break;
+                }
+                if (split && slotBlocks != null && slotBlocks.Count != 0 &&
+                    SplitChangesColorInputs(slotBlocks, slotIndex, admittedIndices, evidence, admittedLiveMaterials))
                 {
                     AmuseReports.RecordRefusal(state, target.Renderer, slotIndex,
                         AlphaSeparationSlotRefusal.ConversionStateNotAdmitted);
@@ -713,7 +724,7 @@ namespace Alrauna.Amuse.Editor.Build
 
                 candidateSlots.Add(new PreparedSlotSeparation(
                     submesh, mapping, slotDivergence,
-                    slotPremultiply));
+                    slotPremultiply, slotBlocks));
 
                 // One Information entry per prepared slot whose
                 // conversion admitted a depth-test divergence, so the
@@ -795,7 +806,7 @@ namespace Alrauna.Amuse.Editor.Build
                 plan,
                 evidence,
                 candidateSlots,
-                blockState,
+                EffectiveMaterialMaterialization.CaptureBlockState(target.Renderer),
                 expectedSubmeshIndexCounts,
                 rendererTypeName);
 
@@ -820,36 +831,35 @@ namespace Alrauna.Amuse.Editor.Build
         // before preparing any swap mapping, including identity fallback.
         // 2026-12-19 Poiyomi 10.0 final proof review, P10-AS-035/-039.
         private static bool SplitChangesColorInputs(
-            Renderer renderer, int slot, IReadOnlyList<int> admitted,
+            IReadOnlyList<BlockStateEntry> blocks, int slot, IReadOnlyList<int> admitted,
             CapturedAnimationEvidence evidence, IReadOnlyList<Material> materials)
         {
-            MaterialPropertyBlock indexed = null;
-            MaterialPropertyBlock wide = null;
             foreach (var index in admitted)
             {
                 var captured = evidence.AdmittedMaterials[index];
                 if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi ||
                     !UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured)) continue;
-                if (indexed == null)
-                {
-                    indexed = new MaterialPropertyBlock();
-                    renderer.GetPropertyBlock(indexed, slot);
-                    if (indexed.isEmpty) return false;
-                    wide = new MaterialPropertyBlock();
-                    renderer.GetPropertyBlock(wide);
-                }
-
                 var material = materials[index];
-                float Value(MaterialPropertyBlock block, string property) =>
-                    block.HasFloat(property) ? block.GetFloat(property) : material.GetFloat(property);
+                float Value(int source, string property)
+                {
+                    foreach (var entry in blocks)
+                    {
+                        if (entry.SlotIndex == source && entry.Name == property) return entry.FloatValue;
+                    }
+                    return material.GetFloat(property);
+                }
+                const int appended = -1;
                 const string premultiply = "_AlphaPremultiply";
                 const string operation = Poiyomi100OpaqueConversion.AddOperation;
                 const string boost = Poiyomi100OpaqueConversion.AlphaBoost;
-                if ((Value(indexed, premultiply) >= 0.5f) != (Value(wide, premultiply) >= 0.5f) ||
-                    Value(indexed, operation) != Value(wide, operation)) return true;
-                if (Value(indexed, operation) != 4f) continue;
-                var before = Value(indexed, boost);
-                var after = Value(wide, boost);
+                var beforePremultiply = Value(slot, premultiply);
+                var afterPremultiply = Value(appended, premultiply);
+                if (!EvidenceGates.IsFinite(beforePremultiply) || !EvidenceGates.IsFinite(afterPremultiply) ||
+                    (beforePremultiply >= 0.5f) != (afterPremultiply >= 0.5f) ||
+                    Value(slot, operation) != Value(appended, operation)) return true;
+                if (Value(slot, operation) != 4f) continue;
+                var before = Value(slot, boost);
+                var after = Value(appended, boost);
                 if (before != after && !(before >= 1f && after >= 1f &&
                     EvidenceGates.IsFinite(before) && EvidenceGates.IsFinite(after))) return true;
             }

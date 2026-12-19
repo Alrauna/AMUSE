@@ -13,6 +13,7 @@ using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
 using nadena.dev.ndmf.platform;
@@ -915,6 +916,82 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+        // --- Falsifier 59: the current shader hides a swap target's block inputs. ---
+        [TestCase("none", true)]
+        [TestCase("wide", false)]
+        [TestCase("indexed", false)]
+        [TestCase("late", false)]
+        [TestCase("otherSlot", true)]
+        public void TenZeroSwapBoostIsCapturedAndRevalidated(string blockCase, bool converts)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE mixed boost");
+            FixtureAvatarIdentity.AttachVrcDescriptor(root);
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            AnimatorController controller = null;
+            try
+            {
+                var current = Track(new Material(LoadInstalledLilToonShader(
+                    LilToonSourceAttestation.SupportedShaderGuid, "lilToon main shader")));
+                var swap = Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+                Poiyomi100OpaqueConversionTests.ApplyPreset(swap, 3);
+                // lilToon also has the boost but calls the selector _BlendOpFA.
+                // A block can turn on Max for the Poiyomi swap target alone.
+                Assert.That(current.HasProperty("_AddBlendOp"), Is.False);
+                swap.SetFloat("_AddBlendOp", 0f);
+                swap.SetFloat("_AlphaBoostFA", 0f);
+                var mesh = Track(AlphaSeparationTestLifecycle.SingleTriangleMesh());
+                mesh.subMeshCount = 2;
+                mesh.SetIndices(mesh.GetIndices(0), MeshTopology.Triangles, 1);
+                var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(root, "body", mesh, current);
+                var clip = Track(AlphaSeparationTestLifecycle.NewSwapClip(
+                    "AMUSE mixed boost", "body", 0, (0f, current), (1f, swap)));
+                controller = AlphaSeparationTestLifecycle.NewController(root, "mixed", clip);
+                var block = new MaterialPropertyBlock();
+                block.SetFloat("_AddBlendOp", 4f);
+                if (blockCase == "wide") renderer.SetPropertyBlock(block);
+                if (blockCase == "indexed") renderer.SetPropertyBlock(block, 0);
+
+                using var capture = new ProductionCaptureScope();
+                using var probe = new ProbeScope(_ =>
+                {
+                    if (blockCase == "late") renderer.SetPropertyBlock(block, 0);
+                    if (blockCase == "otherSlot") renderer.SetPropertyBlock(block, 1);
+                });
+                var context = AvatarProcessor.ProcessAvatar(root, ApplyTestPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(2));
+                var committed = AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
+                    root, "body", "m_Materials.Array.data[0]");
+                var curve = AnimationUtility.GetObjectReferenceCurve(committed,
+                    EditorCurveBinding.PPtrCurve("body", typeof(SkinnedMeshRenderer), "m_Materials.Array.data[0]"));
+                Assert.That(curve[0].value, Is.SameAs(current));
+                if (converts)
+                {
+                    Assert.That(curve[1].value, Is.Not.SameAs(swap));
+                    Assert.That(((Material)curve[1].value).GetFloat("_Mode"), Is.Zero);
+                }
+                else
+                {
+                    Assert.That(curve[1].value, Is.SameAs(swap));
+                }
+                Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped),
+                    Is.EqualTo(blockCase == "late" ? 1 : 0),
+                    "only the affected slot may lose its proof");
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                _scope.TearDown();
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         // --- Falsifier: prepared under a block, block removed at apply ---
 
         /// <summary>

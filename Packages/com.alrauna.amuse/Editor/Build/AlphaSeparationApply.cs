@@ -920,6 +920,15 @@ namespace Alrauna.Amuse.Editor.Build
                     .LockedMaterialPropertyBlock;
             }
 
+            if (candidate.ColorBlockState != null &&
+                !EffectiveMaterialMaterialization.BlockStateEquals(candidate.ColorBlockState,
+                    AlphaSeparationMaterialConverter.CaptureColorInputs(
+                        prepared.Target.Renderer, slotIndex,
+                        candidate.Plan.Disposition == SubmeshSeparationDisposition.Split)))
+            {
+                return AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped;
+            }
+
             foreach (var target in targetBindings)
             {
                 if (target.SlotIndex != slotIndex)

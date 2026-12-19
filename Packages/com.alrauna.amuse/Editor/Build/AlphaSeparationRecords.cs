@@ -350,16 +350,19 @@ namespace Alrauna.Amuse.Editor.Build
             SubmeshSeparationPlan plan,
             IReadOnlyDictionary<Material, Material> opaqueOfAdmitted,
             bool depthTestDivergence,
-            bool premultiplyNormalization)
+            bool premultiplyNormalization,
+            IReadOnlyList<BlockStateEntry> colorBlockState = null)
         {
             Plan = plan ?? throw new ArgumentNullException(nameof(plan));
             OpaqueOfAdmitted = opaqueOfAdmitted
                 ?? throw new ArgumentNullException(nameof(opaqueOfAdmitted));
             DepthTestDivergence = depthTestDivergence;
             PremultiplyNormalization = premultiplyNormalization;
+            ColorBlockState = colorBlockState;
         }
 
         internal SubmeshSeparationPlan Plan { get; }
+        internal IReadOnlyList<BlockStateEntry> ColorBlockState { get; }
 
         /// <summary>
         /// True when this slot's conversion moved triangles of a source

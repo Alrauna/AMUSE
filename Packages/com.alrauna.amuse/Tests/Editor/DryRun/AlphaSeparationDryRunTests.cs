@@ -1965,6 +1965,39 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             Assert.That(row.Sentence, Does.StartWith(boost < 1f ? "Refused:" : "Convertable:"));
         }
 
+        // --- Falsifier 60: an override hidden by the current shader survives a cached preview. ---
+        [Test]
+        public void TenZeroSwapBoostChangesAnExistingPreview()
+        {
+            var root = _scope.Track(NewAvatarRoot("mixed preview"));
+            var optimizer = AddOptimizer(root);
+            var current = NewRealCutoutMaterial(null, 0.5f);
+            var swap = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(swap, 3);
+            swap.SetFloat("_AddBlendOp", 0f);
+            swap.SetFloat("_AlphaBoostFA", 0f);
+            var renderer = AddSkinnedRenderer(root, _scope.Track(OneTriangleMesh()), current);
+            var clip = _scope.Track(new AnimationClip());
+            AddSlotSwap(clip, 0, current, swap);
+            root.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(NewSingleLayerController("mixed", clip, false));
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            Assert.That(Preview(), Does.StartWith("Convertable:"));
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AddBlendOp", 4f);
+            renderer.SetPropertyBlock(block);
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+        }
+
         // --- Falsifier: an already-opaque read keyed on the family alone. ---
         // The closed capture keeps a measured Poiyomi 10.0 material with
         // the Poiyomi family. A read that checks only the family runs the

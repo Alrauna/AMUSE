@@ -280,6 +280,16 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
+        private static readonly string[] ColorInputs =
+        {
+            "_AlphaPremultiply", Poiyomi100OpaqueConversion.AddOperation,
+            Poiyomi100OpaqueConversion.AlphaBoost,
+        };
+
+        internal static IReadOnlyList<BlockStateEntry> CaptureColorInputs(
+            Renderer renderer, int slot, bool split) =>
+            EffectiveMaterialMaterialization.CaptureScalarOverrides(renderer, slot, ColorInputs, split);
+
         // P10-AS-039, 2026-12-19 Poiyomi 10.0 final proof review. These
         // reads do not affect alpha, 9.3, or other slots. Resolve them only
         // at conversion, against this slot's block and animation evidence.
@@ -299,6 +309,7 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 foreach (var block in slotBlocks)
                 {
+                    if (block.SlotIndex < 0) continue; // The split guard checks the appended input.
                     if (block.Name == Poiyomi100OpaqueConversion.AddOperation ||
                         block.Name == Poiyomi100OpaqueConversion.AlphaBoost)
                     {
