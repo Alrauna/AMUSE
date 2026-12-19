@@ -89,7 +89,7 @@ The installed vendors act on the project and on the editor. The suites record th
 Some fixtures write project-level vendor state. Each of them sits behind a named opt-in environment variable. An unset gate reports a named skip with its disclosure. Set a gate to 1 only in a disposable project, never in a project whose state matters.
 
 - `AMUSE_DAO_INTEGRATION`: the d4rkAvatarOptimizer combined-sequence tests. They delete project-level d4rkAvatarOptimizer output.
-- `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated end-to-end unlock-window tests on the two bundled Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
+- `AMUSE_REAL_THRY_LOCK`: the real Thry lock characterization and the gated unlock-window tests on the bundled and installed Poiyomi rows. The lock writes vendor-owned cache data under `Assets/_LockedShaderCache` and calls the vendor usage counter over the network.
 - `AMUSE_POIYOMI_10_0_32`: the Poiyomi Toon 10.0.32 source and feature checks. This selects a different package for the tests. It does not enable the real Thry lock or change which materials AMUSE accepts.
 - `AMUSE_PRODUCTION_ORDER_DISPATCH`: the production-order fixtures that build through the SDK callback dispatcher. The dispatcher runs VRCFury, and VRCFury writes generated controllers under `Packages/com.vrcfury.temp` during the build.
 - `AMUSE_REAL_LAC_PASS`: the ground check that runs the real Avatar Compressor pass. The pass writes generated build assets and reads the LAC editor preferences. The fixture freezes both preferences for its build and restores them.
@@ -142,6 +142,8 @@ unity command test run --mode editor --filter Poiyomi100PatchQualificationTests 
 Check that both qualification cases ran and passed. A skip is not evidence. A missing package, a wrong version or a different shader digest must fail. The two cases check alpha and atlas capture on Main and Two Pass. The gate does not admit a locked original.
 
 Use the same test command for each `Poiyomi100` fixture under `Tests/Editor`, one fixture at a time. Include the missing UV channel cases and the EarlyZ render cases. `Poiyomi100RealLockTests` must skip without the separate real lock gate. Also run `PoiyomiAttestationTests`, `PoiyomiSourceAttestationTests`, `AtlasUseCaptureTests` and `LockedMaterialIdentityTests`. Record the counts and any failures. Source checks alone do not qualify a feature.
+
+As of 2026-12-19, both measured releases also admit locked originals. To qualify locks separately, use a new disposable clone and set `AMUSE_REAL_THRY_LOCK` to `1` instead of removing it before launch. Keep the patch gate on. Only do this with permission to run the lock and its network call. Run `Poiyomi100RealLockTests` and the `RealLockedTenZero` cases. Check both builds. Main can convert to opaque. Two Pass must return to the locked original.
 
 Close only the disposable Editor. Delete the clone and zip after it exits.
 

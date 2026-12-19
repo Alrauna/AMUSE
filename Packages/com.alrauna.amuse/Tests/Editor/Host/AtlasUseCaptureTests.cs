@@ -1222,8 +1222,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 .sharedMaterial;
             var locked = NewTenZeroLockedStandIn(shader.name);
 
-            // Both releases admit atlas and alpha. Only the dev pin has
-            // a positive control for locked originals before the edit.
+            // Both measured releases must pass all three gates before the edit.
             AssertAdmitted(SingleOutcome(CaptureUses(root)));
             Assert.That(
                 UnityMaterialSemantics.AnalyzeAlphaMaterial(
@@ -1235,8 +1234,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "10.0 row, whose alpha the 10.0 frontend proves");
             Assert.That(
                 LockedMaterialIdentity.OriginalShaderAttested(locked),
-                Is.EqualTo(!Build.VendorOptInGate.QualifyPoiyomi10032),
-                "only 10.0.29 admits the unchanged locked original");
+                Is.True, "the unchanged locked original must attest");
 
             var original = File.ReadAllBytes(path);
             var stamp = File.GetLastWriteTimeUtc(path);

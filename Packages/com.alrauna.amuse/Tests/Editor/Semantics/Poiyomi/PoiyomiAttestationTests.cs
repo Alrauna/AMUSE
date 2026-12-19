@@ -3,7 +3,6 @@ using System.IO;
 using System.Text;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
-using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
 using UnityEditor;
@@ -157,8 +156,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 row.AdmitsNineThreeAlpha, Is.False,
                 "no 10.0 row reaches the 9.3 alpha rules");
             Assert.That(row.AtlasRouteReviewed, Is.True);
-            Assert.That(row.LockedOriginalAdmitted,
-                Is.EqualTo(!VendorOptInGate.QualifyPoiyomi10032));
+            Assert.That(row.LockedOriginalAdmitted, Is.True);
         }
     }
 }

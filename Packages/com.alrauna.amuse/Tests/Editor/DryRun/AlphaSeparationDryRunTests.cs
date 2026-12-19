@@ -1871,6 +1871,19 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 "name-tag arm defers the slot");
         }
 
+        // Every measured row sharing these names now admits locked
+        // originals. This display-only decision never substitutes for
+        // the mirror or the build's GUID and source check.
+        [TestCase(".poiyomi/Poiyomi Toon")]
+        [TestCase(".poiyomi/Poiyomi Toon Two Pass")]
+        public void MeasuredTenZeroNameDefersBeforeTheMirrorDecides(string name)
+        {
+            var root = _scope.Track(NewAvatarRoot("amuse-dry-run-gate-ten-zero"));
+            var renderer = AddSkinnedRenderer(root, OneTriangleMesh(), NewNameTagOnlyLockedMaterial(name));
+            Assert.That(AlphaSeparationDryRun.IsSlotDeferred(
+                renderer, 0, SemanticsUnknownResult(), GateSlotEvidence()), Is.True);
+        }
+
         // The mirror half of the same stage 7 rule. A pair the mirror
         // refuses must not defer, also when the tag names the bundled
         // row. The scene is the locked-mirror gate scene with the

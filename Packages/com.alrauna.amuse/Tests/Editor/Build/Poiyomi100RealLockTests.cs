@@ -12,15 +12,14 @@ using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The gated real lock round trip for the two Poiyomi 10.0.29 rows
+    /// The gated real lock round trip for both measured Poiyomi 10.0 releases
     /// (2026-12-18 Poiyomi 10.0 lock review, docs/decisions.md
     /// "Attestation"). Each case locks a real 10.0 material with the
     /// installed Thry lock, rebuilds an unlocked clone through the
     /// production restore, and compares the clone with the values the
-    /// locked material renders. The case pins that the production
-    /// attestation admits the 10.0.29 rows, and drives the restore
-    /// directly, as the swap-in does after its own gate. A third case
-    /// pins the refusal of the P10-LK-020 pair.
+    /// locked material renders. Empty keyword sets must refuse. The
+    /// 10.0.32 qualification checks G2 and EarlyZ against real locks
+    /// (2026-12-19 Poiyomi 10.0.32 lock review, P10-LK-022 to 024).
     /// <para>
     /// Gate. The lock writes vendor-owned cache data under
     /// <c>Assets/_LockedShaderCache</c> and calls the vendor usage
@@ -83,6 +82,103 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [Timeout(RoundTripTimeoutMs)]
         public void RealThryLockOfATenZeroMaterialRoundTrips(bool twoPass)
         {
+            Run(twoPass, Shape.Color);
+        }
+
+        // P10-LK-020: FixKeywords clears the set for style 9. Thry compiles
+        // no rim, but the unlocked shader draws the first style (INV1).
+        [Test]
+        [Timeout(RoundTripTimeoutMs)]
+        public void RealThryLockOfATenZeroMaterialWithAnEmptyRimSetRefuses()
+        {
+            Run(false, Shape.EmptyRim);
+        }
+
+        public enum Shape
+        {
+            Color, ColorLive, Fresh, Zero, One, EarlyZ, Audio, Texture, EmptyRim
+        }
+
+        [TestCase(false, Shape.Fresh)]
+        [TestCase(true, Shape.Fresh)]
+        [TestCase(false, Shape.Zero)]
+        [TestCase(true, Shape.Zero)]
+        [TestCase(false, Shape.One)]
+        [TestCase(true, Shape.One)]
+        [TestCase(false, Shape.EarlyZ)]
+        [TestCase(true, Shape.EarlyZ)]
+        [TestCase(false, Shape.Audio)]
+        [TestCase(true, Shape.Audio)]
+        [TestCase(false, Shape.Texture)]
+        [TestCase(true, Shape.Texture)]
+        [TestCase(true, Shape.EmptyRim)]
+        [TestCase(false, Shape.ColorLive)]
+        [TestCase(true, Shape.ColorLive)]
+        [Timeout(RoundTripTimeoutMs)]
+        public void PatchLockChecksTheInstalledBlocksAndRestoresOnlyProvenPairs(bool twoPass, Shape shape)
+        {
+            VendorOptInGate.Require(VendorOptInGate.Poiyomi10032,
+                "Install Poiyomi Toon 10.0.32 in a disposable clone to qualify it.");
+            Run(twoPass, shape);
+        }
+
+        private const string Specular = "_LightingLightVolumesSpecular";
+        private const string EarlyZ = "_RenderingEarlyZEnabled";
+
+        private static Material Prepare(Shader original, bool twoPass, Shape shape)
+        {
+            var material = new Material(original)
+            {
+                name = (twoPass ? "RealLock100TwoPass" : "RealLock100Main") + shape,
+            };
+            switch (shape)
+            {
+                case Shape.Fresh:
+                    break;
+                case Shape.Zero:
+                case Shape.One:
+                    material.SetFloat(Specular, shape == Shape.One ? 1f : 0f);
+                    break;
+                case Shape.EarlyZ:
+                    material.SetFloat(EarlyZ, 1f);
+                    break;
+                case Shape.Color:
+                case Shape.ColorLive:
+                case Shape.Audio:
+                    material.SetOverrideTag(RenamedProperty + "Animated", "2");
+                    material.SetColor(RenamedProperty, RenamedValue);
+                    material.SetFloat(LightVolumesProperty, 0f);
+                    material.SetTextureScale(MainTextureProperty, MainTextureScale);
+                    material.SetTextureOffset(MainTextureProperty, MainTextureOffset);
+                    if (shape != Shape.Color) material.SetOverrideTag("_EmissionColorAnimated", "1");
+                    if (shape == Shape.Audio)
+                    {
+                        material.SetFloat("_EnableAudioLink", 1f);
+                        material.EnableKeyword("POI_AUDIOLINK");
+                    }
+                    break;
+                case Shape.Texture:
+                    material.SetOverrideTag("_MainTexAnimated", "2");
+                    material.SetOverrideTag("_AlphaModAnimated", "1");
+                    material.SetFloat("_AlphaMod", -0.5f);
+                    material.SetFloat("_MainHueShift", -0.25f);
+                    material.SetFloat("_Saturation", -0.75f);
+                    break;
+                case Shape.EmptyRim:
+                    material.SetFloat(LightVolumesProperty, 0f);
+                    material.SetFloat(RimToggleProperty, 1f);
+                    material.EnableKeyword(RimToggleKeyword);
+                    material.SetFloat(RimStyleProperty, 9f);
+                    foreach (var keyword in RimStyleSet) material.DisableKeyword(keyword);
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(shape));
+            }
+            return material;
+        }
+
+        private static void Run(bool twoPass, Shape shape)
+        {
             VendorOptInGate.Require(VendorOptInGate.RealThryLock, GateDisclosure);
             var tool = RealVendorLockTestSupport.VendorToolOrNull();
             if (tool == null)
@@ -114,15 +210,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AssetDatabase.IsValidFolder(FixtureFolder), Is.False,
                 "the fixture folder already exists");
             RealVendorLockTestSupport.EnsureFolder("Assets", FixtureFolderName);
-            var material = new Material(original)
-            {
-                name = twoPass ? "RealLock100TwoPass" : "RealLock100Main",
-            };
-            material.SetOverrideTag(RenamedProperty + "Animated", "2");
-            material.SetColor(RenamedProperty, RenamedValue);
-            material.SetFloat(LightVolumesProperty, 0f);
-            material.SetTextureScale(MainTextureProperty, MainTextureScale);
-            material.SetTextureOffset(MainTextureProperty, MainTextureOffset);
+            var material = Prepare(original, twoPass, shape);
             AssetDatabase.CreateAsset(
                 material, FixtureFolder + "/" + material.name + ".mat");
             var before = Snapshot(material, original);
@@ -142,11 +230,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.True,
                     "the locked identity of the real lock is not recognized");
                 generatedPath = AssetDatabase.GetAssetPath(material.shader);
-
-                Assert.That(
-                    LockedMaterialIdentity.OriginalShaderAttested(material),
-                    Is.True,
-                    "the 10.0.29 rows admit locked originals");
 
                 LockedSourceAlignmentMemo.Clear();
                 var properties = LockedSourceAlignmentMemo.PropertiesOf(
@@ -168,23 +251,47 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(
                     aligned.Source.Era,
                     Is.EqualTo(PoiyomiLockEra.Thry2743));
-                Assert.That(
-                    aligned.Source.States[RenamedProperty],
-                    Is.EqualTo(LockedPropertyState.Renamed),
-                    "the animated tag 2 must rename the base color");
-
                 clone = UnityEngine.Object.Instantiate(material);
                 clone.name = material.name;
                 var restored = TransientUnlockAvailability
                     .CreateProductionRestore()(clone, material);
-                Assert.That(
-                    restored.Outcome,
-                    Is.EqualTo(TransientUnlockRestoreOutcome.Succeeded),
-                    "the production restore refused the clone: "
-                    + restored.Detail);
-                Assert.That(clone.shader, Is.EqualTo(original));
+                if (shape == Shape.EmptyRim)
+                {
+                    Assert.That(material.shaderKeywords, Does.Contain(RimToggleKeyword));
+                    Assert.That(material.shaderKeywords.Intersect(RimStyleSet), Is.Empty);
+                    Assert.That(aligned.Source.Blocks, Has.Some.Matches<LockedBlockRecord>(block =>
+                        block.Kind == LockedBlockKind.Ifdef &&
+                        block.Outcome == LockedBlockOutcome.Removed && block.ConditionOrKeyword == RimStyleSet[0]));
+                    Assert.That(restored.Outcome, Is.EqualTo(TransientUnlockRestoreOutcome.Failed));
+                    Assert.That(restored.Detail, Is.EqualTo(KeywordSetEmptyDetail));
+                }
+                else
+                {
+                    Assert.That(restored.Outcome, Is.EqualTo(TransientUnlockRestoreOutcome.Succeeded), restored.Detail);
+                    Assert.That(clone.shader, Is.EqualTo(original));
+                    AssertReproduces(before, material, clone, aligned.Source);
+                    if (shape == Shape.Color || shape == Shape.ColorLive || shape == Shape.Audio)
+                    {
+                        Assert.That(aligned.Source.States[RenamedProperty], Is.EqualTo(LockedPropertyState.Renamed));
+                        Assert.That(Vector4.Distance(clone.GetColor(RenamedProperty), RenamedValue),
+                            Is.LessThan(1e-6f), "the renamed base color must come back");
+                        if (shape == Shape.Audio) Assert.That(clone.shaderKeywords, Does.Contain("POI_AUDIOLINK"));
+                    }
+                    else if (shape == Shape.Texture)
+                    {
+                        Assert.That(aligned.Source.RenamedNames.Keys,
+                            Is.SupersetOf(new[] { "_MainTex", "_MainTex_ST", "_MainTex_TexelSize" }));
+                        Assert.That(clone.GetFloat("_AlphaMod"), Is.EqualTo(-0.5f));
+                    }
+                    else
+                    {
+                        AssertPatchBlocks(aligned.Source, twoPass, shape, before, clone);
+                    }
+                }
 
-                AssertReproduces(before, material, clone, aligned.Source);
+                // Check admission last so the qualification can exercise the
+                // real alignment and direct restore before changing the rows.
+                Assert.That(LockedMaterialIdentity.OriginalShaderAttested(material), Is.True);
             }
             finally
             {
@@ -202,115 +309,47 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        // P10-LK-020, the A6.1 case on 10.0.29. With rim lighting on and
-        // the out-of-range style 9, Thry's FixKeywords clears the whole
-        // rim style set before the lock. The lock compiles the no-keyword
-        // branch and removes the `_RIMSTYLE_POIYOMI` blocks, while an
-        // unlocked clone with no keyword of that set draws
-        // `_RIMSTYLE_POIYOMI` (INV1). On 2026-12-18 the reproduction
-        // accepted this pair and the renders differed by up to 23/255
-        // on 5710 of 16384 pixels. The keyword-set check of the 10.0
-        // generation must refuse it.
-        [Test]
-        [Timeout(RoundTripTimeoutMs)]
-        public void RealThryLockOfATenZeroMaterialWithAnEmptyRimSetRefuses()
+        private static void AssertPatchBlocks(AlignedLockedSource source, bool twoPass,
+            Shape shape, Dictionary<string, PropertyValue> before, Material clone)
         {
-            VendorOptInGate.Require(VendorOptInGate.RealThryLock, GateDisclosure);
-            var tool = RealVendorLockTestSupport.VendorToolOrNull();
-            if (tool == null)
-            {
-                Assert.Ignore(
-                    "the thryeditor package is not installed in this"
-                    + " project. Install thryeditor to run these tests");
-            }
+            // --- Falsifier 10: reuse the .29 G2 default on .32 (P10-LK-022). ---
+            // Fresh and explicit zero must remove the same sites. With
+            // volumes on, setting specular to one must keep those sites.
+            var specular = shape == Shape.One ? 1f : 0f;
+            Assert.That(before[LightVolumesProperty].Number, Is.EqualTo(1f));
+            Assert.That(before[Specular].Number, Is.EqualTo(specular));
+            Assert.That(clone.GetFloat(LightVolumesProperty), Is.EqualTo(1f));
+            Assert.That(clone.GetFloat(Specular), Is.EqualTo(specular));
+            var ifex = source.Blocks.Where(block => block.Kind == LockedBlockKind.Ifex).ToArray();
+            var conditions = ifex.Where(block => block.ConditionOrKeyword.Contains(Specular)).ToArray();
+            Assert.That(conditions.Length, Is.EqualTo(twoPass ? 30 : 16));
+            // The BRDF wrappers are off. No disjunction is evaluated in
+            // these real pairs. Falsifier 13 exercises each arm separately.
+            var nested = conditions.Where(block => block.ConditionOrKeyword.Contains("||")).ToArray();
+            Assert.That(nested.Length, Is.EqualTo(twoPass ? 20 : 10));
+            Assert.That(nested.All(block => block.Outcome == LockedBlockOutcome.NotEvaluated), Is.True);
+            var evaluated = conditions.Where(block => block.Outcome != LockedBlockOutcome.NotEvaluated).ToArray();
+            Assert.That(evaluated.Length, Is.EqualTo(twoPass ? 8 : 4));
+            var outcome = specular == 0f ? LockedBlockOutcome.Removed : LockedBlockOutcome.Kept;
+            Assert.That(evaluated.All(block => block.Outcome == outcome), Is.True);
 
-            RealVendorLockTestSupport.ResolveRealTool(
-                tool, out var lockMethod, out _, out var progressBarNone);
-            var original = LoadTenZeroShader(false);
-            var originalText = File.ReadAllText(AssetDatabase.GetAssetPath(original));
-
-            Assert.That(
-                AssetDatabase.IsValidFolder(FixtureFolder), Is.False,
-                "the fixture folder already exists");
-            RealVendorLockTestSupport.EnsureFolder("Assets", FixtureFolderName);
-            var material = new Material(original) { name = "RealLock100EmptyRimSet" };
-            material.SetFloat(LightVolumesProperty, 0f);
-            material.SetFloat(RimToggleProperty, 1f);
-            material.EnableKeyword(RimToggleKeyword);
-            material.SetFloat(RimStyleProperty, 9f);
-            foreach (var keyword in RimStyleSet)
-            {
-                material.DisableKeyword(keyword);
-            }
-
-            AssetDatabase.CreateAsset(
-                material, FixtureFolder + "/" + material.name + ".mat");
-
-            Material clone = null;
-            string generatedPath = null;
-            try
-            {
-                var locked = (bool)lockMethod.Invoke(null, new object[]
-                {
-                    new List<Material> { material },
-                    progressBarNone,
-                });
-                Assert.That(locked, Is.True, "the vendor lock call returned false");
-                Assert.That(
-                    LockedMaterialIdentity.RecognizedLockedIdentity(material),
-                    Is.True,
-                    "the locked identity of the real lock is not recognized");
-                generatedPath = AssetDatabase.GetAssetPath(material.shader);
-                Assert.That(
-                    material.shaderKeywords, Does.Contain(RimToggleKeyword),
-                    "fixture precondition: rim lighting stays on");
-                Assert.That(
-                    material.shaderKeywords.Intersect(RimStyleSet), Is.Empty,
-                    "fixture precondition: the lock left the rim style set empty");
-                Assert.That(
-                    LockedMaterialIdentity.OriginalShaderAttested(material),
-                    Is.True,
-                    "the 10.0.29 rows admit locked originals, so the"
-                    + " reproduction alone must refuse the pair");
-
-                LockedSourceAlignmentMemo.Clear();
-                var properties = LockedSourceAlignmentMemo.PropertiesOf(
-                    original, originalText);
-                var aligned = LockedSourceAlignmentMemo.GetOrAlign(
-                    material.shader, original, properties);
-                Assert.That(aligned.Succeeded, Is.True, aligned.RefusalDetail);
-                Assert.That(
-                    aligned.Source.Generation,
-                    Is.EqualTo(PoiyomiShaderGeneration.V100));
-                Assert.That(
-                    aligned.Source.Blocks,
-                    Has.Some.Matches<LockedBlockRecord>(block =>
-                        block.Kind == LockedBlockKind.Ifdef &&
-                        block.Outcome == LockedBlockOutcome.Removed &&
-                        block.ConditionOrKeyword == RimStyleSet[0]),
-                    "fixture precondition: the lock removed the first rim style blocks");
-
-                clone = UnityEngine.Object.Instantiate(material);
-                clone.name = material.name;
-                var restored = TransientUnlockAvailability
-                    .CreateProductionRestore()(clone, material);
-                Assert.That(
-                    restored.Outcome,
-                    Is.EqualTo(TransientUnlockRestoreOutcome.Failed),
-                    "the reproduction must refuse the empty rim style set");
-                Assert.That(restored.Detail, Is.EqualTo(KeywordSetEmptyDetail));
-            }
-            finally
-            {
-                if (clone != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(clone);
-                }
-
-                LockedSourceAlignmentMemo.Clear();
-                AssetDatabase.DeleteAsset(FixtureFolder);
-                DeleteCacheEntry(generatedPath);
-            }
+            // --- Falsifier 11: drop the new EarlyZ descendants (P10-LK-023). ---
+            // Both files have 351 ifex starts before the 79 new sites
+            // (Main :13264-16255, Two Pass :13396-16387). Use source order
+            // because the aligner counts CR and LF separately.
+            var enabled = shape == Shape.EarlyZ;
+            Assert.That(clone.GetFloat(EarlyZ), Is.EqualTo(enabled ? 1f : 0f));
+            var wrapper = ifex.Single(block => block.ConditionOrKeyword.Contains(EarlyZ));
+            Assert.That(wrapper.Outcome, Is.EqualTo(enabled ? LockedBlockOutcome.Kept : LockedBlockOutcome.Removed));
+            // Two Pass :61985 is a comment (////ifex), not a directive.
+            Assert.That(ifex.Length, Is.EqualTo(twoPass ? 3999 : 2598));
+            var added = ifex.Skip(351).Take(79).ToArray();
+            Assert.That(added.First().ConditionOrKeyword, Does.Contain("_StochasticMode"));
+            Assert.That(added.Last().ConditionOrKeyword, Does.Contain("_FXProximityColor"));
+            Assert.That(added.All(block => block.Outcome == LockedBlockOutcome.NotEvaluated), Is.EqualTo(!enabled));
+            Assert.That(added[6].ConditionOrKeyword, Does.Contain("_AlphaDistanceFade"));
+            Assert.That(added[6].Outcome,
+                Is.EqualTo(enabled ? LockedBlockOutcome.Removed : LockedBlockOutcome.NotEvaluated));
         }
 
         // Deletes the cache entry of one lock, and its shader folder when
@@ -348,7 +387,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 Assert.Ignore(
                     "the Poiyomi 10.0 shader does not resolve from its"
-                    + " pinned row GUID. Install Poiyomi 10.0.29 to run"
+                    + " pinned row GUID. Install the pinned release to run"
                     + " these tests");
             }
 
@@ -424,11 +463,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
 
             Assert.That(compared, Is.GreaterThan(1), "the round trip compared no read property");
-            var renamed = after[RenamedProperty].Vector;
-            Assert.That(
-                Vector4.Distance(renamed, (Vector4)RenamedValue),
-                Is.LessThan(1e-6f),
-                "the renamed base color must come back");
         }
 
         private static PropertyValue ValueOf(

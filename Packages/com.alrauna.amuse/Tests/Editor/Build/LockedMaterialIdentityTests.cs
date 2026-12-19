@@ -342,23 +342,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         // The 10.0 main shader carries the same name as the 9.3.64
         // release row, and that row admits locked originals. A gate that
         // reads the name tag alone admits every locked 10.0 material and
-        // sends it to the 9.3 reproduction. Only the 10.0.29 rows admit
-        // locked originals (2026-12-18 Poiyomi 10.0 lock review), and
-        // their originals take the 10.0 rules. The 10.0.32 row shares
-        // the name and the GUID, and still refuses. The real Thry lock is
-        // gated, so the locked material is synthetic: a locked stand-in
+        // sends it to the 9.3 reproduction. Both measured releases now
+        // admit locked originals and take the 10.0 rules. The dry run
+        // can defer the shared name until the mirror checks the bytes.
+        // This stand-in uses a synthetic locked
         // shader with the Thry identity tags of the installed 10.0 file.
         [Test]
         public void ALockedTenZeroMaterialAttestsOnlyThroughAnAdmittedTenZeroRow()
         {
-            var installed = TenZeroMainRow();
-            var other = PoiyomiSourceAttestation.AdmittedSources().Single(
-                candidate => candidate.Generation == PoiyomiShaderGeneration.V100 &&
-                    candidate.ShaderName == installed.ShaderName &&
-                    candidate.NormalizedSourceHash != installed.NormalizedSourceHash);
-            var patch = VendorOptInGate.QualifyPoiyomi10032;
-            var row = patch ? other : installed;
-            var unadmitted = patch ? installed : other;
+            var row = TenZeroMainRow();
             Assert.That(
                 row.ShaderName,
                 Is.EqualTo(ReleaseMainRow().ShaderName),
@@ -367,31 +359,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 ReleaseMainRow().LockedOriginalAdmitted, Is.True,
                 "fixture precondition: the name alone would pass");
-            Assert.That(
-                unadmitted.LockedOriginalAdmitted, Is.False,
-                "fixture precondition: the 10.0.32 main row has no lock review");
 
             Assert.That(
                 LockedMaterialIdentity.AttestsLockedOriginal(
                     row.ShaderName, EvidenceOf(row)),
                 Is.True,
-                "the 10.0.29 main row admits locked originals");
+                "the measured 10.0 main row admits locked originals");
             Assert.That(
                 PoiyomiSourceAttestation.LockedSourceGeneration(
                     row.ShaderName, row.AssetGuid, row.NormalizedSourceHash),
                 Is.EqualTo(PoiyomiShaderGeneration.V100),
                 "an admitted 10.0 original takes the 10.0 rules");
             Assert.That(
-                LockedMaterialIdentity.AttestsLockedOriginal(
-                    unadmitted.ShaderName, EvidenceOf(unadmitted)),
-                Is.False,
-                "the 10.0.32 row does not admit locked originals");
-            Assert.That(
                 PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
                     row.ShaderName, row.AssetGuid),
-                Is.False,
-                "the dry run's tag check cannot tell 10.0.29 from 10.0.32, " +
-                "so it refuses");
+                Is.True,
+                "both releases with this name and GUID admit locked originals");
             Assert.That(
                 PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
                     ReleaseMainRow().ShaderName,
@@ -401,17 +384,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
                     row.ShaderName, null),
-                Is.False,
-                "the shared name without a GUID tag cannot tell 9.3 from " +
-                "10.0, so it refuses");
+                Is.True,
+                "every measured row with this name admits locked originals");
 
-            var material = NewTenZeroLockedMaterial(installed);
-            Assert.That(LockedMaterialIdentity.OriginalShaderAttested(material), Is.EqualTo(!patch));
-            Assert.That(
-                LockedMaterialIdentity.PreCheckRefusal(material) ==
-                    RendererAnalysisRefusal.LockedPoiyomiOriginalShaderUnattested,
-                Is.EqualTo(patch),
-                "the stand-in resolves to the installed bytes, not the other row with the same GUID");
+            var material = NewTenZeroLockedMaterial(row);
+            Assert.That(LockedMaterialIdentity.OriginalShaderAttested(material), Is.True);
+            Assert.That(LockedMaterialIdentity.PreCheckRefusal(material), Is.EqualTo(RendererAnalysisRefusal.None));
         }
 
         private const string TenZeroLockedStandInShaderName =

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.DryRun;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
@@ -567,12 +568,100 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "no-op guard: the 9.3 rule misreads the display text");
         }
 
-        // The 2026-12-18 Poiyomi 10.0 lock review admits the 10.0.29
-        // rows, after the gated real lock of the P10-LK-020 pair refused
-        // through the 10.0 keyword-set check. The 10.0.32 rows wait for
-        // their own lock run. Every 10.0 original takes the 10.0 rules.
+        // --- Falsifier 13: an outer BRDF removal proves the nested G2 disjunction. ---
+        // The real fresh locks never reach these sites. Exercise every site as
+        // a removal in its own right. Neither side alone is removal evidence.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void EveryLightVolumeDisjunctionRequiresAHoldingArmAfterRestore(bool twoPass)
+        {
+            const string volumes = "_LightingEnableLightVolumes";
+            const string specular = "_LightingLightVolumesSpecular";
+            var text = InstalledSource.ReadVerified(twoPass, out var path);
+            var conditions = InstalledConditions(text)
+                .Where(c => c.Contains(specular) && c.Contains("||")).ToArray();
+            Assert.That(conditions.Length, Is.EqualTo(twoPass ? 20 : 10));
+            var material = new Material(AssetDatabase.LoadAssetAtPath<Shader>(path));
+            try
+            {
+                var fresh = material.GetFloat(specular);
+                Assert.That(fresh, Is.EqualTo(Build.VendorOptInGate.QualifyPoiyomi10032 ? 0f : 1f));
+                var properties = new[]
+                {
+                    Prop(volumes, ShaderPropertyType.Float, 1f),
+                    Prop(specular, ShaderPropertyType.Float, fresh),
+                };
+                var live = States((volumes, LockedPropertyState.Live), (specular, LockedPropertyState.Live));
+                var unused = States((volumes, LockedPropertyState.Live), (specular, LockedPropertyState.Unused));
+                foreach (var condition in conditions)
+                {
+                    Assert.That(condition, Does.Contain(volumes));
+                    var removed = RemovedIfex(condition, 1);
+                    var source = TenZeroSource(live, null, removed);
+                    var strict = TenZeroSource(live, null, new LockedBlockRecord(
+                        LockedBlockKind.Ifex, LockedBlockOutcome.Removed, condition, true, 1));
+                    foreach (var (lv, spec, lvTag, specTag, holds) in new[]
+                    {
+                        (1f, 0f, "0", "0", true), (0f, 1f, "0", "0", true),
+                        (1f, 1f, "0", "0", false), (1f, 0.5f, "0", "0", false),
+                        (1f, 0f, "0", "1", false), (0f, 1f, "2", "0", false),
+                        (0f, 0f, "true", "0", true), (0f, 0f, "0", "2", true),
+                        (0f, 0f, "1", "true", false), (0f, 0f, "00", "2", false),
+                    })
+                    {
+                        material.SetFloat(volumes, lv);
+                        material.SetFloat(specular, spec);
+                        material.SetOverrideTag(volumes + "Animated", lvTag);
+                        material.SetOverrideTag(specular + "Animated", specTag);
+                        var locked = new UnityLockedMaterialValues(material);
+                        var result = LockedSourceReproduction.Build(source, properties, locked);
+                        Assert.That(result.Succeeded, Is.True, result.RefusalDetail);
+                        Assert.That(result.Plan.FloatWrites[volumes], Is.EqualTo(lv));
+                        Assert.That(result.Plan.FloatWrites[specular], Is.EqualTo(spec));
+                        var view = new LockedPlanView(locked, result.Plan);
+                        var refusal = holds ? null : ConditionDetail;
+                        Assert.That(LockedSourceReproduction.CheckConsistency(source, properties, view),
+                            Is.EqualTo(refusal), "removal evidence");
+                        Assert.That(LockedSourceReproduction.CheckConsistency(strict, properties, view),
+                            Is.EqualTo(refusal), "strict check");
+                    }
+
+                    // The first arm holds, so the equality on the second arm
+                    // does not fix it. An unused operand takes this patch's default.
+                    var inactive = TenZeroSource(unused, null, removed);
+                    var values = new FakeValues().WithFloat(volumes, 0f).WithFloat(specular, 1f - fresh);
+                    var plan = LockedSourceReproduction.Build(inactive, properties, values);
+                    Assert.That(plan.Succeeded, Is.True, plan.RefusalDetail);
+                    Assert.That(plan.Plan.FloatWrites[specular], Is.EqualTo(fresh));
+                    Assert.That(LockedSourceReproduction.CheckConsistency(inactive, properties,
+                        values.Apply(plan.Plan)), Is.Null);
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+            }
+        }
+
+        // --- Falsifier 14: the stochastic set cannot lose its first guard. ---
+        // Out-of-range mode 9 actually fails shader compilation on .32.
+        // Exercise A6.1 separately with a removed guard in a compilable plan.
         [Test]
-        public void OnlyTheTenZero29RowsAdmitLockedOriginals()
+        public void ARemovedStochasticGuardRequiresAKeywordInTheRestoredSet()
+        {
+            var source = TenZeroSource(States(), null, new LockedBlockRecord(
+                LockedBlockKind.Ifdef, LockedBlockOutcome.Removed, "_STOCHASTICMODE_DELIOT_HEITZ", false, 1));
+            var properties = Array.Empty<LockedSourceProperty>();
+            Assert.That(LockedSourceReproduction.CheckConsistency(source, properties,
+                new FakeValues().WithKeywords("_STOCHASTICMODE_HEXTILE")), Is.Null);
+            Assert.That(LockedSourceReproduction.CheckConsistency(source, properties,
+                new FakeValues().WithKeywords("_RIMSTYLE_POIYOMI")), Is.EqualTo(KeywordSetEmptyDetail));
+        }
+
+        // --- Falsifier 12: only .29 can attest a 10.0 locked original. ---
+        // 2026-12-19 Poiyomi 10.0.32 lock review, P10-LK-022 to 024.
+        [Test]
+        public void BothMeasuredReleasesAdmitLockedOriginals()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
@@ -580,12 +669,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(tenZero.Count, Is.EqualTo(4), "fixture precondition");
             foreach (var row in tenZero)
             {
-                var reviewed =
-                    row.NormalizedSourceHash == InstalledSource.Main29 ||
-                    row.NormalizedSourceHash == InstalledSource.TwoPass29;
                 Assert.That(
                     LockedMaterialIdentity.AttestsLockedOriginal(row.ShaderName, EvidenceOf(row)),
-                    Is.EqualTo(reviewed),
+                    Is.True,
                     row.ShaderName + " " + row.NormalizedSourceHash);
                 Assert.That(
                     PoiyomiSourceAttestation.LockedSourceGeneration(

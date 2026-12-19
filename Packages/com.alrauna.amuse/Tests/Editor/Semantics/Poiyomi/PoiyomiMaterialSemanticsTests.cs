@@ -577,8 +577,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             // The 10.0 rows (2026-12-17 Poiyomi 10.0 row measurement,
             // docs/decisions.md "Attestation"): 10.0.29, then 10.0.32.
-            // Both releases admit alpha and atlas. Only 10.0.29 admits
-            // locked originals (2026-12-19 Poiyomi 10.0.32 admission).
+            // Both releases admit alpha, atlas and locked originals
+            // (2026-12-19 Poiyomi 10.0.32 lock review).
             var tenZero = new[]
             {
                 (".poiyomi/Poiyomi Toon", false,
@@ -606,7 +606,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
                 Assert.That(row.AlphaSeparationAdmitted, Is.True);
                 Assert.That(row.AdmitsNineThreeAlpha, Is.False);
-                Assert.That(row.LockedOriginalAdmitted, Is.EqualTo(i < 2));
+                Assert.That(row.LockedOriginalAdmitted, Is.True);
                 Assert.That(row.AtlasRouteReviewed, Is.True);
             }
         }

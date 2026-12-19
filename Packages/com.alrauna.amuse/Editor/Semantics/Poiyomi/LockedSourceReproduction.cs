@@ -952,8 +952,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// set of the source's generation, and the names hold no
         /// keyword of that set. A 9.3 source reads the list of the
         /// reviewed 9.3 table, and a 10.0 source the list of the
-        /// reviewed 10.0.29 table (P10-AT-080, P10-LK-020). The tables
-        /// hold the only copy, and a test re-derives each list from
+        /// reviewed 10.0 table (P10-AT-080, P10-LK-020 and P10-LK-024,
+        /// 2026-12-19 Poiyomi 10.0.32 lock review). The tables hold
+        /// the only copy, and a test re-derives each list from
         /// its installed source. The 9.3 release rows hold the bundled
         /// sets, because K5 requires their text from SubShader onward
         /// to equal the bundled files.

@@ -219,8 +219,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             // originals. The 2026-12-18 alpha and atlas reviews and the
             // 2026-12-19 Poiyomi 10.0.32 admission (P10-AS-043, P10-AT-300,
             // P10-LV-212) admit both releases through the 10.0 frontend
-            // and its own table and live-value model. Neither .32 row has
-            // a real lock review (P10-LK-021).
+            // and its own table and live-value model. The 2026-12-19
+            // Poiyomi 10.0.32 lock review (P10-LK-022 to 024) admits
+            // both .32 originals under the same 10.0 lock rules.
             new PoiyomiAdmittedSource(
                 PoiyomiToonShaderName,
                 false,
@@ -246,7 +247,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZero32MainNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
-                lockedOriginalAdmitted: false,
+                lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
             new PoiyomiAdmittedSource(
                 PoiyomiTwoPassShaderName,
@@ -255,7 +256,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 TenZero32TwoPassNormalizedSourceHash,
                 PoiyomiShaderGeneration.V100,
                 alphaSeparationAdmitted: true,
-                lockedOriginalAdmitted: false,
+                lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
         };
 
@@ -357,8 +358,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         // Otherwise the name decides alone only when every row with that
         // name admits locked originals. The 10.0 main shader shares its
         // name with the 9.3.64 release row (2026-12-17 Poiyomi 10.0 row
-        // measurement, docs/decisions.md "Attestation"), so that name
-        // passes only with a 9.3 GUID.
+        // measurement, docs/decisions.md "Attestation"). All measured
+        // rows sharing it now admit locks. The mirror and build still
+        // check the resolved original, not just the tag.
         internal static bool IsLockedOriginalAdmittedIdentity(
             string shaderName,
             string assetGuid)

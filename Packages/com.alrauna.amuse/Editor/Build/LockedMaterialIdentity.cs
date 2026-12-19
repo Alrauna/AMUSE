@@ -296,8 +296,9 @@ namespace Alrauna.Amuse.Editor.Build
             // conditions, the keyword-set check, and the plan apply the
             // 10.0 rules to a 10.0 row. The 2026-12-18 Poiyomi 10.0 lock
             // review admits the 10.0.29 rows after the gated rerun of
-            // P10-LK-020 refused. The 10.0.32 rows stay refused here
-            // until their own lock run (docs/decisions.md "Attestation").
+            // P10-LK-020 refused. The 2026-12-19 Poiyomi 10.0.32 lock
+            // review admits both .32 rows under the same V100 rules
+            // (P10-LK-022 to 024, docs/decisions.md "Attestation").
             return PoiyomiSourceAttestation.TryVerifyPoiyomiSource(
                     resolved, out var row, out _) &&
                 row.LockedOriginalAdmitted;
