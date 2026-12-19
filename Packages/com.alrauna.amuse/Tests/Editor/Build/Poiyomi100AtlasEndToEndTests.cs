@@ -747,7 +747,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Q1 light data, detail shadow map (P10-AT-170, H18): under shade
         /// map lighting the light map is multiplied by the detail shadow
-        /// before the shade step (Poiyomi Toon.shader:24180), so the map
+        /// before the shade step (Poiyomi Toon.shader:24623-24624), so the map
         /// moves the border between the lit and the shaded texels. It
         /// moves at selector 0 under its texture keyword. The base color
         /// step sits at 0.1, so the border runs across the subject, and
@@ -1105,6 +1105,122 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         "_LookAtRedForwardDirection", new Vector4(0.1f, 0.05f, -1f, 0f));
                 },
                 "_LookAtMask");
+        }
+
+        /// <summary>
+        /// Q2 environment rim (P10-AT-221, H19): the mask moves at selector
+        /// 0. The harness reflection is dim, so the intensity sits far
+        /// above its slider range, which makes the mask change the frame.
+        /// </summary>
+        [Test]
+        public void EnvironmentRimSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "environment rim",
+                material =>
+                {
+                    Toggle(material, "_EnableEnvironmentalRim", "POI_ENVIRORIM");
+                    material.SetFloat("_RimEnviroIntensity", 50f);
+                },
+                "_RimEnviroMask");
+        }
+
+        /// <summary>
+        /// Q2 anisotropy map (P10-AT-211, H19): the map moves at selector 0
+        /// under Mochie PBR with GGX anisotropics, full metallic and a mid
+        /// smoothness.
+        /// </summary>
+        [Test]
+        public void AnisotropyMapSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "anisotropy map",
+                material =>
+                {
+                    Poiyomi100SpecularRoutesTests.MochiePbr(material);
+                    Toggle(material, "_GGXAnisotropics", "GGX_ANISOTROPICS");
+                    material.SetFloat("_Anisotropy", 1f);
+                    material.SetFloat("_MochieMetallicMultiplier", 1f);
+                    material.SetFloat("_MochieRoughnessMultiplier", 0.3f);
+                },
+                "_AnisotropyMap");
+        }
+
+        /// <summary>
+        /// Q2 stylized specular, lilToon mode, metallic map (P10-AT-219,
+        /// H19): the metallic map moves at selector 0 with the inline linear
+        /// repeat sampler, under full metallic and smoothness.
+        /// </summary>
+        [Test]
+        public void StylizedLilToonMetallicMapSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "stylized liltoon metallic",
+                material =>
+                {
+                    Poiyomi100SpecularRoutesTests.StylizedLilToon(material);
+                    material.SetFloat("_Metallic", 1f);
+                    material.SetFloat("_Smoothness", 1f);
+                },
+                "_MetallicGlossMap");
+        }
+
+        /// <summary>
+        /// Q7 vertex glitching (P10-AT-245, P10-AT-246, H19): the glitch
+        /// mask moves at selector 0 and the glitch map stays bound at its
+        /// world height coordinate. The map pan speed and the glitch
+        /// interval sit at 0, so the glitch does not follow the clock, and
+        /// the threshold at 0 keeps it on. The strength stays small, for the
+        /// reason given at the vertex basics case.
+        /// </summary>
+        [Test]
+        public void VertexGlitchingSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "vertex glitching",
+                material =>
+                {
+                    Toggle(material, "_VertexGlitchingEnabled", "POI_VERTEX_GLITCHING");
+                    material.SetFloat("_VertexGlitchUseMap", 1f);
+                    material.SetFloat("_VertexGlitchMapPanSpeed", 0f);
+                    material.SetFloat("_VertexGlitchFrequency", 0f);
+                    material.SetFloat("_VertexGlitchThreshold", 0f);
+                    material.SetFloat("_VertexGlitchStrength", 0.5f);
+                },
+                new[] { "_VertexGlitchingMask" },
+                new[] { "_VertexGlitchMap" },
+                false);
+        }
+
+        /// <summary>
+        /// Q7 AudioLink (P10-AT-234, H19): the harness has no AudioLink
+        /// data, so the decal draws nothing and its color mask cannot
+        /// change the frame. The keyword with the decal and the volume
+        /// color on other coordinates shares one page set.
+        /// </summary>
+        [Test]
+        public void AudioLinkSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "audiolink",
+                material =>
+                {
+                    Poiyomi100VertexAudioRoutesTests.AudioLink(material);
+                    Toggle(material, "_EnableALDecal", "POI_AL_DECAL");
+                    material.SetFloat("_ALDecalUV", 1f);
+                    Toggle(material, "_EnableVolumeColor", "POI_AL_VOLUMECOLOR");
+                    material.SetFloat("_ALVolumeColorUV", 1f);
+                });
         }
 
         /// <summary>
