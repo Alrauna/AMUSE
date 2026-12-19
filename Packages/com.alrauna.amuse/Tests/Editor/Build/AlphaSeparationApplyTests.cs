@@ -922,6 +922,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase("indexed", false)]
         [TestCase("late", false)]
         [TestCase("otherSlot", true)]
+        // --- Falsifier 61: a sibling's texture materializes its boost into shared evidence. ---
+        [TestCase("siblingTexture", false)]
+        [TestCase("siblingUnsafe", true)]
+        [TestCase("lateSource", false)]
         public void TenZeroSwapBoostIsCapturedAndRevalidated(string blockCase, bool converts)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
@@ -953,12 +957,23 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var block = new MaterialPropertyBlock();
                 block.SetFloat("_AddBlendOp", 4f);
                 if (blockCase == "wide") renderer.SetPropertyBlock(block);
+                if (blockCase == "siblingTexture" || blockCase == "siblingUnsafe")
+                {
+                    swap.SetFloat("_AddBlendOp", 4f);
+                    swap.SetFloat("_AlphaBoostFA", converts ? 1f : 0f);
+                    renderer.sharedMaterials = new[] { current, swap };
+                    Assert.That(swap.HasProperty("_BumpMap"), Is.True);
+                    block.SetTexture("_BumpMap", Texture2D.normalTexture);
+                    block.SetFloat("_AlphaBoostFA", converts ? 0f : 1f);
+                    renderer.SetPropertyBlock(block, 1);
+                }
                 if (blockCase == "indexed") renderer.SetPropertyBlock(block, 0);
 
                 using var capture = new ProductionCaptureScope();
                 using var probe = new ProbeScope(_ =>
                 {
                     if (blockCase == "late") renderer.SetPropertyBlock(block, 0);
+                    if (blockCase == "lateSource") swap.SetFloat("_AddBlendOp", 4f);
                     if (blockCase == "otherSlot") renderer.SetPropertyBlock(block, 1);
                 });
                 var context = AvatarProcessor.ProcessAvatar(root, ApplyTestPlatform.Instance);
@@ -979,8 +994,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     Assert.That(curve[1].value, Is.SameAs(swap));
                 }
+                if (blockCase == "siblingTexture")
+                    Assert.That(renderer.sharedMaterials[1], Is.Not.SameAs(swap),
+                        "the indexed sibling still has a safe boost and must convert independently");
+                if (blockCase == "siblingUnsafe")
+                    Assert.That(renderer.sharedMaterials[1], Is.SameAs(swap));
                 Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped),
-                    Is.EqualTo(blockCase == "late" ? 1 : 0),
+                    Is.EqualTo(blockCase == "late" || blockCase == "lateSource" ? 1 : 0),
                     "only the affected slot may lose its proof");
             }
             finally

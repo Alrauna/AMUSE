@@ -1918,7 +1918,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(false, true)]
-        public void TenZeroTwoPassKeepsItsProofButNeverPromisesConversion(bool twoPass, bool swap)
+        public void TenZeroTwoPassKeepsItsProofAndOnlyAMainSiblingCanConvert(bool twoPass, bool swap)
         {
             var root = _scope.Track(NewAvatarRoot("preview"));
             var optimizer = AddOptimizer(root);
@@ -1941,7 +1941,39 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             Run(run);
             var row = SlotRows(run).Single();
             Assert.That(row.ProvenTriangles, Is.EqualTo(1));
-            Assert.That(row.Sentence, Does.StartWith(twoPass || swap ? "Refused:" : "Convertable:"));
+            Assert.That(row.Sentence, Does.StartWith(twoPass ? "Refused:" : "Convertable:"));
+        }
+
+        // --- Falsifier 65: preview examines only the original index's boost. ---
+        [Test]
+        public void TenZeroPreviewRechecksTheAppendedBlockBehindAnIndex()
+        {
+            var root = _scope.Track(NewAvatarRoot("split preview"));
+            var optimizer = AddOptimizer(root);
+            var main = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+            Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
+            main.SetTexture("_MainTex", ImportHalfTexture("split_preview", 255));
+            main.SetFloat("_AlphaBoostFA", 0f);
+            var renderer = AddSkinnedRenderer(root, TwoTriangleMesh(), main);
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaBoostFA", 1f);
+            renderer.SetPropertyBlock(block, 0);
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            renderer.SetPropertyBlock(block);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            renderer.SetPropertyBlock(null);
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            main.SetFloat("_AlphaBoostFA", 1f);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
         }
 
         // --- Falsifier 58: preview ignores a boost that refuses the build. ---

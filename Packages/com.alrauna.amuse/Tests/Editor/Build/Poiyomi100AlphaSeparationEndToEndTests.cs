@@ -290,6 +290,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase("splitIndex", 1f, 3, false)]
         [TestCase("splitPremultiply", 1f, 1, false)]
         [TestCase("splitPremultiplyWide", 1f, 1, true)]
+        // --- Falsifier 62: the indexed mode hides a normalization change. ---
+        [TestCase("splitMode", 0f, 3, false)]
+        [TestCase("splitModeWide", 0f, 3, true)]
+        // --- Falsifier 63: a split unmasks renderer-wide animation. ---
+        [TestCase("splitPremultiplyMasked", 1f, 1, false)]
+        [TestCase("splitPremultiplySame", 1f, 1, true)]
+        [TestCase("splitAnimatedMax", 1f, 1, false)]
+        [TestCase("splitAnimatedBoost", 1f, 1, false)]
         public void ForwardAddReadsOnlyTheRelevantEffectiveBoost(
             string store, float boost, int preset, bool converts)
         {
@@ -346,6 +354,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     block.SetFloat(store.StartsWith("splitPremultiply", StringComparison.Ordinal)
                         ? "_AlphaPremultiply" : property, boost);
                     if (store == "maxBlock") block.SetFloat("_AddBlendOp", 4f);
+                    if (store == "splitMode" || store == "splitModeWide")
+                    {
+                        material.SetFloat("_Mode", 2f);
+                        block.SetFloat("_Mode", 3f);
+                    }
+                    if (store == "splitPremultiplyMasked" || store == "splitPremultiplySame" ||
+                        store == "splitAnimatedMax" || store == "splitAnimatedBoost")
+                    {
+                        var operation = store == "splitAnimatedMax";
+                        var animated = operation ? "_AddBlendOp" :
+                            store == "splitAnimatedBoost" ? property : "_AlphaPremultiply";
+                        material.SetFloat(animated, operation ? 0f : 1f);
+                        if (operation) material.SetFloat(property, 0f);
+                        var clip = _scope.Track(new AnimationClip());
+                        clip.SetCurve("body", typeof(SkinnedMeshRenderer), "material." + animated,
+                            AnimationCurve.Constant(0f, 1f, operation ? 4f : converts ? 1f : 0f));
+                        controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "masked", clip));
+                    }
                     if (store == "wide" || store.EndsWith("Wide", StringComparison.Ordinal)) renderer.SetPropertyBlock(block);
                     else renderer.SetPropertyBlock(block, 0);
                 }
@@ -398,6 +424,77 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(MaxChannelDifference(transparent, harness.Render(source)), Is.LessThanOrEqualTo(1));
             Assert.That(MaxChannelDifference(opaque, harness.Render(clone)),
                 Is.GreaterThan(2), "a zero boost on the wrong clone must lose additional light");
+        }
+
+        // --- Falsifier 64: a Two Pass identity also draws on a new index. ---
+        [TestCase(false, false, true)]
+        [TestCase(false, true, true)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, true)]
+        [TestCase(true, true, false)]
+        public void TenZeroTwoPassSwapKeepsItsColorOnTheAppendedIndex(
+            bool lilToon, bool split, bool equivalent)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = new GameObject("AMUSE mixed color");
+            FixtureAvatarIdentity.AttachVrcDescriptor(root);
+            root.AddComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            FixtureProofScope.PinAllSizes(root);
+            FixtureProofScope.AcceptDesktopAnisotropyDifferences(root);
+            AmusePlatformFinishState state = null;
+            UnityEditor.Animations.AnimatorController controller = null;
+            try
+            {
+                var main = _scope.Track(new Material(lilToon
+                    ? AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(
+                        Alrauna.Amuse.Editor.Semantics.LilToon.LilToonSourceAttestation.CutoutShaderGuid))
+                    : Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
+                if (!lilToon) Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
+                if (split) main.SetTexture("_MainTex", ImportCutoutTexture());
+                var second = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(true)));
+                second.SetFloat("_AlphaForceOpaque", 1f);
+                second.SetFloat("_AlphaForceOpaque2", 1f);
+                second.SetFloat("_AlphaPremultiply", equivalent ? 1f : 0f);
+                second.SetColor("_Color", new Color(1f, 1f, 1f, 0.5f));
+                second.SetFloat("_ZTest2", (float)CompareFunction.Never);
+                var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(
+                    root, "body", _scope.Track(NewQuad()), main);
+                if (split)
+                {
+                    var block = new MaterialPropertyBlock();
+                    block.SetFloat("_AlphaPremultiply", 1f);
+                    renderer.SetPropertyBlock(block, 0);
+                }
+                var clip = _scope.Track(AlphaSeparationTestLifecycle.NewSwapClip(
+                    "mixed color", "body", 0, (0f, main), (1f, second)));
+                controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "mixed", clip));
+                using var capture = new AlphaSeparationApplyTests.ProductionCaptureScope();
+                var context = AvatarProcessor.ProcessAvatar(root, AlphaSeparationApplyTests.ApplyTestPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                var candidates = split ? 1 : 2;
+                Assert.That(state.OpaqueCandidateTriangleCount, Is.EqualTo(candidates));
+                Assert.That(state.AppliedOpaqueTriangleCount, Is.EqualTo(equivalent ? candidates : 0));
+                if (!equivalent)
+                {
+                    Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.ConversionStateNotAdmitted),
+                        Is.EqualTo(1));
+                    Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { main }));
+                    return;
+                }
+                var property = split ? "m_Materials.Array.data[1]" : "m_Materials.Array.data[0]";
+                var committed = AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(root, "body", property);
+                var curve = AnimationUtility.GetObjectReferenceCurve(committed,
+                    EditorCurveBinding.PPtrCurve("body", typeof(SkinnedMeshRenderer), property));
+                Assert.That(curve[0].value, Is.Not.SameAs(main));
+                Assert.That(curve[1].value, Is.SameAs(second));
+            }
+            finally
+            {
+                AlphaSeparationTestLifecycle.DestroyCommittedClone(root, controller);
+                AlphaSeparationTestLifecycle.DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [Test]
