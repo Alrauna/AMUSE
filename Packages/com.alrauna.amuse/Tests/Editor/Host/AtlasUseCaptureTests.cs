@@ -2406,6 +2406,35 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 "not split groups");
         }
 
+        // Falsifier 36: the block can turn on a material-inert route.
+        [Test]
+        public void LilToonBlockActivatedBumpMapRefuses(
+            [Values(false, true)] bool rendererWide)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseBumpMap", 0f);
+            Assert.That(fixture.Material.GetTexture("_BumpMap"), Is.Null);
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_BumpMap", ImportRouteTexture("switched bump", 32));
+            fixture.Renderer.SetPropertyBlock(block);
+            AssertAdmitted(CaptureLilToon(fixture));
+
+            fixture.Renderer.SetPropertyBlock(null);
+            block.SetFloat("_UseBumpMap", 1f);
+            if (rendererWide)
+            {
+                fixture.Renderer.SetPropertyBlock(block);
+            }
+            else
+            {
+                fixture.Renderer.SetPropertyBlock(block, 0);
+            }
+
+            AssertRefused(
+                CaptureLilToon(fixture),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty);
+        }
+
         // Falsifier 35, shared capture: a block can also supply
         // lilToon's bump map while the material slot is empty.
         [Test]

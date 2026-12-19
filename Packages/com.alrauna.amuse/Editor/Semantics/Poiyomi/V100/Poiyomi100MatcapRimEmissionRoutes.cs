@@ -172,9 +172,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             var useCurve = "_EmissionScrollingUseCurve" + suffix;
             Func<Material, bool, AtlasRouteUse> use = (material, outlineRow) =>
             {
-                if (!material.IsKeywordEnabled(keyword) ||
-                    material.GetFloat(scrolling) == 0f ||
-                    material.GetFloat(useCurve) == 0f)
+                if (!material.IsKeywordEnabled(keyword))
                 {
                     return AtlasRouteUse.Inert;
                 }
@@ -188,14 +186,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 curve,
                 AtlasCompanionSampler.Member,
                 Array.Empty<(string, Vector4)>(),
-                new[] { mapSelector, scrolling, useCurve },
+                new[] { mapSelector },
                 use,
                 material => use(material, false) == AtlasRouteUse.Uv0
                     ? "The texture '" + curve + "' scrolls from UV0 by a" +
                       " position offset, which no page can hold. The route" +
                       " needs '" + mapSelector + "' at 1, 2, 3, 4, 5, 8 or" +
                       " 9, or the curve off."
-                    : null);
+                    : null,
+                switches: new[] { scrolling, useCurve });
         }
 
         // --- Q3 matcaps -------------------------------------------------

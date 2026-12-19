@@ -32,6 +32,7 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal IReadOnlyCollection<string> ConditionProperties { get; }
 
         private readonly Func<Material, bool, AtlasRouteUse> use;
+        private readonly string[] switches;
 
         private readonly Func<Material, string> unheldRequiredValue;
 
@@ -41,12 +42,26 @@ namespace Alrauna.Amuse.Editor.Semantics
             (string, Vector4)[] transformProperties,
             string[] conditionProperties,
             Func<Material, bool, AtlasRouteUse> use,
-            Func<Material, string> unheldRequiredValue = null)
+            Func<Material, string> unheldRequiredValue = null,
+            string[] switches = null)
         {
             Property = property;
             Sampler = sampler;
             TransformProperties = Array.AsReadOnly(transformProperties);
-            ConditionProperties = Array.AsReadOnly(conditionProperties);
+            this.switches = switches ?? Array.Empty<string>();
+            if (conditionProperties.Length == 0 || this.switches.Length == 0)
+            {
+                ConditionProperties = Array.AsReadOnly(
+                    this.switches.Length == 0 ? conditionProperties : switches);
+            }
+            else
+            {
+                var all = new string[switches.Length + conditionProperties.Length];
+                switches.CopyTo(all, 0);
+                conditionProperties.CopyTo(all, switches.Length);
+                ConditionProperties = Array.AsReadOnly(all);
+            }
+
             this.use = use;
             this.unheldRequiredValue = unheldRequiredValue;
         }
@@ -57,7 +72,35 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// </summary>
         internal AtlasRouteUse UseOf(Material material, bool outlineRow)
         {
-            return use(material, outlineRow);
+            return SwitchesAllow(material, null)
+                ? use(material, outlineRow)
+                : AtlasRouteUse.Inert;
+        }
+
+        /// <summary>
+        /// An otherwise inert texture can become readable only if every
+        /// off switch can change. Keywords and row gates still apply.
+        /// </summary>
+        internal bool CanActivate(
+            Material material, bool outlineRow, Func<string, bool> isDynamic)
+        {
+            return switches.Length != 0 &&
+                   SwitchesAllow(material, isDynamic) &&
+                   use(material, outlineRow) != AtlasRouteUse.Inert;
+        }
+
+        private bool SwitchesAllow(Material material, Func<string, bool> isDynamic)
+        {
+            foreach (var property in switches)
+            {
+                if (material.GetFloat(property) == 0f &&
+                    isDynamic?.Invoke(property) != true)
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -66,7 +109,9 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// </summary>
         internal string UnheldRequiredValue(Material material)
         {
-            return unheldRequiredValue?.Invoke(material);
+            return unheldRequiredValue != null && SwitchesAllow(material, null)
+                ? unheldRequiredValue(material)
+                : null;
         }
     }
 }

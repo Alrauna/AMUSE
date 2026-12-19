@@ -335,25 +335,22 @@ namespace Alrauna.Amuse.Editor.Host
             var liveValues = table.LiveValues;
             var deadProperties = NoDeadProperties;
             var toonStandardFallback = IsToonStandardFallback(material);
-            var skipStaleSavedNames = false;
-            if (liveValues != null)
+            var skipStaleSavedNames = liveValues != null && !toonStandardFallback;
+            var hasBlock = renderer.HasPropertyBlock();
+            var switchIsDynamic = hasBlock || skipStaleSavedNames
+                ? SwitchIsDynamicOf(renderer, slotIndex, animation)
+                : null;
+            if (skipStaleSavedNames)
             {
-                skipStaleSavedNames = !toonStandardFallback;
-                if (skipStaleSavedNames)
-                {
-                    deadProperties = liveValues.DeadProperties(
-                        material,
-                        shaderRowName,
-                        SwitchIsDynamicOf(renderer, slotIndex, animation));
-                }
+                deadProperties = liveValues.DeadProperties(
+                    material, shaderRowName, switchIsDynamic);
             }
 
             var outlineRow = table.HasOutlinePass(shaderRowName);
-            var unassignedRoutes = renderer.HasPropertyBlock()
-                ? new List<string>()
-                : null;
+            var unassignedRoutes = hasBlock ? new List<string>() : null;
             var resolution = ResolveRouteTextures(
-                material, table, outlineRow, deadProperties, unassignedRoutes);
+                material, table, outlineRow, deadProperties,
+                unassignedRoutes, switchIsDynamic);
             if (resolution.Unlisted.Count > 0)
             {
                 refusal = AtlasUseRefusal.UnlistedTexture;
@@ -1306,7 +1303,8 @@ namespace Alrauna.Amuse.Editor.Host
             AtlasRouteTable table,
             bool outlineRow,
             ISet<string> deadProperties,
-            List<string> unassignedRoutes)
+            List<string> unassignedRoutes,
+            Func<string, bool> switchIsDynamic)
         {
             var resolution = new AtlasRouteResolution();
             var shader = material.shader;
@@ -1370,12 +1368,14 @@ namespace Alrauna.Amuse.Editor.Host
                     resolution.ConditionProperties.AddRange(
                         route.ConditionProperties);
                 }
-                else if (use != AtlasRouteUse.Inert)
+                else if (unassignedRoutes != null &&
+                         (use != AtlasRouteUse.Inert ||
+                          route.CanActivate(material, outlineRow, switchIsDynamic)))
                 {
                     // A block can supply the only texture. Check its name
                     // without making its transforms animation conditions
                     // or creating a page for an empty material slot.
-                    unassignedRoutes?.Add(name);
+                    unassignedRoutes.Add(name);
                 }
 
                 switch (use)

@@ -465,6 +465,53 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "'" + texture + "UV'");
         }
 
+        // Falsifier 36: W36 trusts the material's off switch even
+        // when a block supplies the texture and the mode can change.
+        // Slot 7 then carries UV0 into the alpha test (:25172-25183).
+        [Test]
+        public void ABlockActivatedAlphaMaskOnTheDistortedSlotRefuses(
+            [Values(false, true)] bool twoPass,
+            [Values(false, true)] bool rendererWide,
+            [Values(false, true)] bool animatedMode)
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = NewMainMaterial(fixture, twoPass);
+            Distortion(material);
+            material.SetFloat("_DistortionUvToDistort", 0f);
+            material.SetFloat("_DistortionStrength", 0f);
+            material.SetFloat("_DistortionStrength1", 0f);
+            material.SetFloat("_AlphaMaskUV", 7f);
+            material.SetFloat("_MainAlphaMaskMode", 0f);
+            material.SetFloat("_Cutoff", 0.5f);
+            Assert.That(material.GetTexture("_AlphaMask"), Is.Null);
+
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_AlphaMask", fixture.NewRouteTexture(64));
+            if (animatedMode)
+            {
+                fixture.AnimateScalar(fixture.Root, "_MainAlphaMaskMode");
+            }
+            else
+            {
+                block.SetFloat("_MainAlphaMaskMode", 1f);
+            }
+
+            if (rendererWide)
+            {
+                renderer.SetPropertyBlock(block);
+            }
+            else
+            {
+                renderer.SetPropertyBlock(block, 0);
+            }
+
+            PoiyomiReviewedFixture.AssertRefused(
+                fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty,
+                "_AlphaMask");
+        }
+
         // The guard of Falsifier 25: the distortion leaves UV0 and the
         // moved bump map alone, with the fresh flow textures bound.
         [Test]

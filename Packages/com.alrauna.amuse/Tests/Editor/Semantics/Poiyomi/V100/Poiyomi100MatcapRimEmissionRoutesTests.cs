@@ -229,6 +229,39 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 "'_EmissionCenterOutEnabled" + slot.Suffix + "'");
         }
 
+        // Falsifier 36: both scrolling switches must be able to turn
+        // on. Neither a selector override nor a block can add a keyword.
+        [Test]
+        public void ABlockActivatedScrollingCurveNeedsBothSwitchesAndTheKeyword()
+        {
+            using var fixture = new PoiyomiReviewedFixture();
+            var material = Poiyomi100AtlasRoutesTests.NewMainMaterial(fixture, false);
+            material.SetFloat("_ScrollingEmission", 0f);
+            material.SetFloat("_EmissionScrollingUseCurve", 0f);
+            var renderer = fixture.Root.GetComponentInChildren<SkinnedMeshRenderer>();
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("_EmissionScrollingCurve", fixture.NewRouteTexture(64));
+            block.SetFloat("_ScrollingEmission", 1f);
+            block.SetFloat("_EmissionMapUV", 0f);
+            renderer.SetPropertyBlock(block);
+            material.EnableKeyword("_EMISSION");
+            material.SetFloat("_EnableEmission", 1f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+
+            block.SetFloat("_EmissionScrollingUseCurve", 1f);
+            renderer.SetPropertyBlock(block);
+            material.DisableKeyword("_EMISSION");
+            material.SetFloat("_EnableEmission", 0f);
+            PoiyomiReviewedFixture.AssertAdmitted(fixture.CaptureSingle(material));
+
+            material.EnableKeyword("_EMISSION");
+            material.SetFloat("_EnableEmission", 1f);
+            PoiyomiReviewedFixture.AssertRefused(
+                fixture.CaptureSingle(material),
+                AtlasUseRefusal.PropertyBlockOnRouteProperty,
+                "_EmissionScrollingCurve");
+        }
+
         [Test]
         public void AScrollingCurveOnUvZeroRefuses(
             [ValueSource(nameof(EmissionSlots))] EmissionSlot slot,

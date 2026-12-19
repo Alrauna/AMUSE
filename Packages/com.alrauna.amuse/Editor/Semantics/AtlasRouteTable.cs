@@ -723,25 +723,15 @@ namespace Alrauna.Amuse.Editor.Semantics
             return mode == 1f || mode == 2f || mode == 3f || mode == 4f;
         }
 
-        private static Func<Material, bool, AtlasRouteUse> SwitchedUv0(
-            string switchProperty)
-        {
-            return (material, outlineRow) =>
-                material.GetFloat(switchProperty) != 0f
-                    ? AtlasRouteUse.Uv0
-                    : AtlasRouteUse.Inert;
-        }
+        private static AtlasRouteUse Uv0(Material material, bool outlineRow) =>
+            AtlasRouteUse.Uv0;
 
-        private static Func<Material, bool, AtlasRouteUse> SwitchedModeUv0(
-            string switchProperty,
-            string uvModeProperty)
+        private static Func<Material, bool, AtlasRouteUse> ModeUv0(string uvModeProperty)
         {
             return (material, outlineRow) =>
-                material.GetFloat(switchProperty) == 0f
-                    ? AtlasRouteUse.Inert
-                    : IsOtherUvMode(material.GetFloat(uvModeProperty))
-                        ? AtlasRouteUse.OtherCoordinates
-                        : AtlasRouteUse.Uv0;
+                IsOtherUvMode(material.GetFloat(uvModeProperty))
+                    ? AtlasRouteUse.OtherCoordinates
+                    : AtlasRouteUse.Uv0;
         }
 
         private static AtlasRouteUse OutlineUv0(
@@ -777,39 +767,39 @@ namespace Alrauna.Amuse.Editor.Semantics
                     "_AlphaMask",
                     AtlasCompanionSampler.Member,
                     new[] { ("_AlphaMask_ST", IdentityScaleOffset) },
-                    new[] { "_AlphaMaskMode" },
-                    SwitchedUv0("_AlphaMaskMode")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_AlphaMaskMode" }),
                 new AtlasCompanionRoute(
                     "_BumpMap",
                     AtlasCompanionSampler.Member,
                     new[] { ("_BumpMap_ST", IdentityScaleOffset) },
-                    new[] { "_UseBumpMap" },
-                    SwitchedUv0("_UseBumpMap")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseBumpMap" }),
                 new AtlasCompanionRoute(
                     "_ShadowBorderMask",
                     AtlasCompanionSampler.InlineTrilinearRepeat,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseShadow", "_ShadowBorderMaskLOD" },
-                    SwitchedUv0("_UseShadow"),
-                    UnheldShadowBorderMaskValue),
+                    new[] { "_ShadowBorderMaskLOD" }, Uv0,
+                    UnheldShadowBorderMaskValue,
+                    switches: new[] { "_UseShadow" }),
                 new AtlasCompanionRoute(
                     "_MatCapBlendMask",
                     AtlasCompanionSampler.Member,
                     new[] { ("_MatCapBlendMask_ST", IdentityScaleOffset) },
-                    new[] { "_UseMatCap" },
-                    SwitchedUv0("_UseMatCap")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseMatCap" }),
                 new AtlasCompanionRoute(
                     "_RimColorTex",
                     AtlasCompanionSampler.Member,
                     new[] { ("_RimColorTex_ST", IdentityScaleOffset) },
-                    new[] { "_UseRim" },
-                    SwitchedUv0("_UseRim")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseRim" }),
                 new AtlasCompanionRoute(
                     "_RimShadeMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseRimShade" },
-                    SwitchedUv0("_UseRimShade")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseRimShade" }),
                 new AtlasCompanionRoute(
                     "_EmissionMap",
                     AtlasCompanionSampler.Own,
@@ -818,26 +808,26 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_EmissionMap_ST", IdentityScaleOffset),
                         ("_EmissionMap_ScrollRotate", ZeroVector),
                     },
-                    new[] { "_UseEmission", "_EmissionMap_UVMode" },
-                    SwitchedModeUv0("_UseEmission", "_EmissionMap_UVMode")),
+                    new[] { "_EmissionMap_UVMode" },
+                    ModeUv0("_EmissionMap_UVMode"),
+                    switches: new[] { "_UseEmission" }),
                 new AtlasCompanionRoute(
                     "_ReflectionColorTex",
                     AtlasCompanionSampler.Member,
                     new[] { ("_ReflectionColorTex_ST", IdentityScaleOffset) },
-                    new[] { "_UseReflection" },
-                    SwitchedUv0("_UseReflection")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseReflection" }),
                 new AtlasCompanionRoute(
                     "_MainColorAdjustMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    Array.Empty<string>(),
-                    (material, outlineRow) => AtlasRouteUse.Uv0),
+                    Array.Empty<string>(), Uv0),
                 new AtlasCompanionRoute(
                     "_Main2ndBlendMask",
                     AtlasCompanionSampler.Member,
                     Array.Empty<(string, Vector4)>(),
-                    new[] { "_UseMain2ndTex" },
-                    SwitchedUv0("_UseMain2ndTex")),
+                    Array.Empty<string>(), Uv0,
+                    switches: new[] { "_UseMain2ndTex" }),
                 new AtlasCompanionRoute(
                     "_OutlineTex",
                     AtlasCompanionSampler.Own,
@@ -862,8 +852,9 @@ namespace Alrauna.Amuse.Editor.Semantics
                         ("_Main2ndTex_ST", IdentityScaleOffset),
                         ("_Main2ndTex_ScrollRotate", ZeroVector),
                     },
-                    new[] { "_UseMain2ndTex", "_Main2ndTex_UVMode" },
-                    SwitchedModeUv0("_UseMain2ndTex", "_Main2ndTex_UVMode")),
+                    new[] { "_Main2ndTex_UVMode" },
+                    ModeUv0("_Main2ndTex_UVMode"),
+                    switches: new[] { "_UseMain2ndTex" }),
             };
         }
 

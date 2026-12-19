@@ -175,17 +175,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             var selectorUse = PoiyomiCompanionRoutes.SelectorUse(
                 "_AlphaMaskUV", Array.Empty<string>());
 
-            Func<Material, bool, AtlasRouteUse> use =
-                (material, outlineRow) =>
-                {
-                    if (material.GetFloat("_MainAlphaMaskMode") == 0f)
-                    {
-                        return AtlasRouteUse.Inert;
-                    }
-
-                    return selectorUse(material, outlineRow);
-                };
-
             return new AtlasCompanionRoute(
                 "_AlphaMask",
                 AtlasCompanionSampler.Member,
@@ -196,17 +185,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 },
                 new[]
                 {
-                    "_MainAlphaMaskMode",
                     "_AlphaMaskUV",
                     "_AlphaMask_ST",
                     "_AlphaMaskPan",
                 },
-                use,
+                selectorUse,
                 material =>
-                    use(material, false) == AtlasRouteUse.Uv0
+                    selectorUse(material, false) == AtlasRouteUse.Uv0
                         ? PoiyomiCompanionRoutes.UnheldSelector(
                             material, "_AlphaMaskUV")
-                        : null);
+                        : null,
+                switches: new[] { "_MainAlphaMaskMode" });
         }
 
         /// <summary>
