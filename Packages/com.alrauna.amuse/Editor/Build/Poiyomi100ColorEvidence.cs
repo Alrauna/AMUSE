@@ -91,16 +91,20 @@ namespace Alrauna.Amuse.Editor.Build
             // be the only difference between two candidate destinations.
             parts.Add(animation.HasUnnormalizedDirectBlendTree ? "unnormalized" : "normalized");
             foreach (var clip in animation.Clips)
-            foreach (var binding in clip.FloatBindings)
             {
-                if (!AnimationBindingResolution.AddressesAnalyzedRenderer(binding.Path, binding.TypeName, path, type))
-                    continue;
-                if (!AnimationBindingResolution.TryStripPrefix(binding.PropertyName,
-                        AnimationBindingResolution.MaterialPrefix, out _) &&
-                    !AnimationBindingResolution.TryStripIndexedMaterialPrefix(binding.PropertyName, out _)) continue;
-                parts.Add(binding.TypeName + ":" + binding.PropertyName + ":" + clip.IsFromAdditiveLayer +
-                    ":" + binding.IsFiniteExact);
-                foreach (var value in binding.Values) parts.Add(value.ToString("R", CultureInfo.InvariantCulture));
+                // Separate clips cannot supply each other's missing channels.
+                parts.Add("clip");
+                foreach (var binding in clip.FloatBindings)
+                {
+                    if (!AnimationBindingResolution.AddressesAnalyzedRenderer(binding.Path, binding.TypeName, path, type))
+                        continue;
+                    if (!AnimationBindingResolution.TryStripPrefix(binding.PropertyName,
+                            AnimationBindingResolution.MaterialPrefix, out _) &&
+                        !AnimationBindingResolution.TryStripIndexedMaterialPrefix(binding.PropertyName, out _)) continue;
+                    parts.Add(binding.TypeName + ":" + binding.PropertyName + ":" + clip.IsFromAdditiveLayer +
+                        ":" + binding.IsFiniteExact);
+                    foreach (var value in binding.Values) parts.Add(value.ToString("R", CultureInfo.InvariantCulture));
+                }
             }
             foreach (var source in sources)
             {
@@ -117,14 +121,17 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        // The barrier proves possible values, not clip identities. A removed
-        // binding only leaves the static input. A new live curve must be
-        // covered by a captured curve for the same renderer and property.
+        // Without a mask a removed binding leaves the static input. With a
+        // mask, removing even one component can zero a channel. Each live
+        // clip's complete material binding set must then have been proved
+        // together on one captured clip.
         internal static bool CurvesStillCovered(PreparedRendererSeparation prepared,
             IReadOnlyList<nadena.dev.ndmf.animator.VirtualClip> clips, bool allMaterialCurves = false)
         {
             foreach (var clip in clips)
             {
+                List<CapturedClipEvidence> candidates = null;
+                var count = 0;
                 foreach (var binding in clip.GetFloatCurveBindings())
                 {
                     if (!AnimationBindingResolution.AddressesAnalyzedRenderer(binding.path, binding.type.FullName,
@@ -136,14 +143,32 @@ namespace Alrauna.Amuse.Editor.Build
                     if (!allMaterialCurves && !AnimationBindingResolution.CouldAddressAny(property, Names)) continue;
                     var keys = clip.GetFloatCurve(binding).keys;
                     var exact = LiveAnimationObservation.IsFiniteExact(keys);
-                    if (!Covered(binding, keys, exact)) return false;
+                    if (allMaterialCurves)
+                    {
+                        candidates ??= new List<CapturedClipEvidence>(prepared.Evidence.Clips);
+                        for (var i = candidates.Count - 1; i >= 0; i--)
+                            if (!Covered(candidates[i], binding, keys, exact)) candidates.RemoveAt(i);
+                        if (candidates.Count == 0) return false;
+                        count++;
+                    }
+                    else if (!prepared.Evidence.Clips.Any(item => Covered(item, binding, keys, exact)))
+                        return false;
                 }
+                if (candidates != null && !candidates.Any(item => item.FloatBindings.Count(Relevant) == count))
+                    return false;
             }
             return true;
 
-            bool Covered(UnityEditor.EditorCurveBinding binding, Keyframe[] keys, bool exact)
+            bool Relevant(CapturedFloatBinding binding) =>
+                AnimationBindingResolution.AddressesAnalyzedRenderer(binding.Path, binding.TypeName,
+                    prepared.RendererPath, prepared.RendererTypeName) &&
+                (AnimationBindingResolution.TryStripPrefix(binding.PropertyName,
+                     AnimationBindingResolution.MaterialPrefix, out _) ||
+                 AnimationBindingResolution.TryStripIndexedMaterialPrefix(binding.PropertyName, out _));
+
+            static bool Covered(CapturedClipEvidence clip, UnityEditor.EditorCurveBinding binding,
+                Keyframe[] keys, bool exact)
             {
-                foreach (var clip in prepared.Evidence.Clips)
                 foreach (var captured in clip.FloatBindings)
                 {
                     if (captured.Path != binding.path || captured.TypeName != binding.type.FullName ||
