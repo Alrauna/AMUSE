@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 using Census = Alrauna.Amuse.Research.Census;
 
@@ -17,12 +19,10 @@ namespace Alrauna.Amuse.Research.Collection
     /// was measured. <c>CensusVocabularyTests</c> pins the frontend set instead.
     /// </para>
     /// <para>
-    /// AMUSE's own selector runs this same exclusive trial and then discards
-    /// which frontend answered, and the census's highest-value number is exactly
-    /// that answer. Repeating the trial here costs a second attestation per
-    /// distinct material; changing AMUSE to report it would be a production
-    /// result-object change made solely so the census could measure something,
-    /// which the harness design forbids.
+    /// AMUSE's renderer analysis does not report which frontend attested
+    /// the material. Repeat the identity check here rather than changing a
+    /// production result just for the census. A verified material still
+    /// belongs to its family when its alpha is unknown.
     /// </para>
     /// <para>
     /// Attestation hashes the whole normalized shader source, and avatars repeat
@@ -51,13 +51,16 @@ namespace Alrauna.Amuse.Research.Collection
                 return cached;
             }
 
-            // AMUSE's own trial order, restated. No material can be attested by
-            // both frontends, so the order affects cost, not the answer.
+            // A recognized Poiyomi name selects the trial, not its result.
+            // A failed identity never falls through to lilToon.
             var family = Census.ShaderFamilyAttestation.None;
-            if (PoiyomiMaterialSemantics
-                .AnalyzeBaseMaterial(material).IsSupportedMaterial)
+            if (PoiyomiSourceAttestation.TryClassifyShaderName(
+                    material.shader.name, out _))
             {
-                family = Census.ShaderFamilyAttestation.Poiyomi;
+                if (AttestsPoiyomi(material))
+                {
+                    family = Census.ShaderFamilyAttestation.Poiyomi;
+                }
             }
             else if (LilToonMaterialSemantics
                      .AnalyzeBaseMaterial(material).IsSupportedMaterial)
@@ -67,6 +70,22 @@ namespace Alrauna.Amuse.Research.Collection
 
             _memo[material] = family;
             return family;
+        }
+
+        private static bool AttestsPoiyomi(Material material)
+        {
+            // The GUID chooses the request only. The 10.0 frontend has
+            // no AnalyzeBaseMaterial; use its production alpha capture
+            // and identity gate, including the measured source hash.
+            if (Poiyomi100MaterialSemantics.UsesTenZeroRequests(material.shader))
+            {
+                var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
+                    new[] { material })[0];
+                return UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
+            }
+
+            return PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material)
+                .IsSupportedMaterial;
         }
     }
 }

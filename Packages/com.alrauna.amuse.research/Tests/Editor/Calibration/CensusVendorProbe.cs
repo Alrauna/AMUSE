@@ -147,10 +147,9 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Calibration
         /// <summary>
         /// The admitted rows the probe walks: only 9.3 rows with IsTwoPass
         /// false, in row order (K6.2, docs/superpowers/specs/2026-10-23-
-        /// poiyomi-per-shader-attestation-design.md). The probe reports
-        /// the source the 9.3 frontend serves. A measured 10.0 row admits
-        /// no feature yet, so it never counts as a probe match (2026-12-17
-        /// Poiyomi 10.0 row measurement, docs/decisions.md "Attestation").
+        /// poiyomi-per-shader-attestation-design.md). These calibration
+        /// cases exercise the 9.3 frontend. The collector independently
+        /// attests both generations in CensusShaderFamily.
         /// </summary>
         internal static IReadOnlyList<PoiyomiAdmittedSource> PoiyomiProbeRows()
         {
