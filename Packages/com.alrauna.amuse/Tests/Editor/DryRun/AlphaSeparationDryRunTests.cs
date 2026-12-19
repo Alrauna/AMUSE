@@ -1976,6 +1976,48 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             Assert.That(Preview(), Does.StartWith("Splittable:"));
         }
 
+        // --- Falsifier 70: the current shader hides a swap-only alpha input. ---
+        [Test]
+        public void TenZeroPreviewRechecksHiddenPreForceInputsAndCurves()
+        {
+            var root = _scope.Track(NewAvatarRoot("mixed split preview"));
+            var optimizer = AddOptimizer(root);
+            var current = NewRealCutoutMaterial(ImportHalfTexture("mixed_split", 255), 0.5f);
+            var swap = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(true)));
+            swap.SetFloat("_AlphaForceOpaque", 1f);
+            swap.SetFloat("_AlphaForceOpaque2", 1f);
+            swap.SetFloat("_AlphaPremultiply", 1f);
+            swap.SetColor("_Color", new Color(1f, 1f, 1f, 0.5f));
+            var renderer = AddSkinnedRenderer(root, TwoTriangleMesh(), current);
+            var clip = _scope.Track(new AnimationClip());
+            AddSlotSwap(clip, 0, current, swap);
+            root.AddComponent<Animator>().runtimeAnimatorController =
+                _scope.Track(NewSingleLayerController("mixed", clip, false));
+            var block = new MaterialPropertyBlock();
+            block.SetFloat("_AlphaPremultiply", 1f);
+            renderer.SetPropertyBlock(block, 0);
+
+            string Preview()
+            {
+                var run = new AlphaSeparationDryRun(optimizer, () => BuildTarget.StandaloneWindows64);
+                Run(run);
+                var row = SlotRows(run).Single();
+                Assert.That(row.ProvenTriangles, Is.EqualTo(1));
+                return row.Sentence;
+            }
+
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            block.SetFloat("_AlphaMod", 0.25f);
+            renderer.SetPropertyBlock(block);
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+            renderer.SetPropertyBlock(block, 0);
+            Assert.That(Preview(), Does.StartWith("Splittable:"));
+            clip.SetCurve(AnimationUtility.CalculateTransformPath(renderer.transform, root.transform),
+                typeof(SkinnedMeshRenderer), "material._LightingMinLightBrightness",
+                AnimationCurve.Constant(0f, 1f, 0.5f));
+            Assert.That(Preview(), Does.StartWith("Refused:"));
+        }
+
         // --- Falsifier 58: preview ignores a boost that refuses the build. ---
         [TestCase(0f)]
         [TestCase(1f)]

@@ -298,6 +298,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase("splitPremultiplySame", 1f, 1, true)]
         [TestCase("splitAnimatedMax", 1f, 1, false)]
         [TestCase("splitAnimatedBoost", 1f, 1, false)]
+        // --- Falsifier 69: a converted split loses ordinary shader inputs. ---
+        [TestCase("splitLighting", 1f, 1, false)]
+        [TestCase("splitTint", 1f, 1, false)]
+        [TestCase("splitTexture", 1f, 1, false)]
+        [TestCase("splitTextureST", 1f, 1, false)]
+        [TestCase("splitLightingCurve", 1f, 1, false)]
+        [TestCase("splitLightingSame", 1f, 1, true)]
         public void ForwardAddReadsOnlyTheRelevantEffectiveBoost(
             string store, float boost, int preset, bool converts)
         {
@@ -358,6 +365,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     {
                         material.SetFloat("_Mode", 2f);
                         block.SetFloat("_Mode", 3f);
+                    }
+                    if (store == "splitLighting") block.SetFloat("_LightingMinLightBrightness", 0.5f);
+                    if (store == "splitTint") block.SetColor("_Color", Color.red);
+                    if (store == "splitTexture") block.SetTexture("_BumpMap", Texture2D.normalTexture);
+                    if (store == "splitTextureST") block.SetVector("_BumpMap_ST", new Vector4(2f, 1f, 0f, 0f));
+                    if (store == "splitLightingCurve" || store == "splitLightingSame")
+                    {
+                        const string lighting = "_LightingMinLightBrightness";
+                        material.SetFloat(lighting, 0f);
+                        var clip = _scope.Track(new AnimationClip());
+                        clip.SetCurve("body", typeof(SkinnedMeshRenderer), "material." + lighting,
+                            AnimationCurve.Constant(0f, 1f, converts ? 0f : 0.5f));
+                        controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "lighting", clip));
                     }
                     if (store == "splitPremultiplyMasked" || store == "splitPremultiplySame" ||
                         store == "splitAnimatedMax" || store == "splitAnimatedBoost")
@@ -432,8 +452,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [TestCase(false, true, false)]
         [TestCase(true, true, true)]
         [TestCase(true, true, false)]
+        // --- Falsifier 67: equal switches hide a different pre-force multiplier. ---
+        [TestCase(true, true, false, "alpha")]
+        [TestCase(true, true, false, "wide")]
+        [TestCase(true, true, true, "same")]
+        [TestCase(true, true, true, "sameDefault")]
+        [TestCase(true, true, false, "late")]
+        [TestCase(true, true, false, "lateCurve")]
+        // --- Falsifier 68: an unconverted cutout changes to Fade at the new index. ---
+        [TestCase(false, true, false, "mode")]
+        [TestCase(false, true, true, "sameMode")]
         public void TenZeroTwoPassSwapKeepsItsColorOnTheAppendedIndex(
-            bool lilToon, bool split, bool equivalent)
+            bool lilToon, bool split, bool equivalent, string change = null)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = new GameObject("AMUSE mixed color");
@@ -449,26 +479,79 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     ? AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(
                         Alrauna.Amuse.Editor.Semantics.LilToon.LilToonSourceAttestation.CutoutShaderGuid))
                     : Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(false)));
-                if (!lilToon) Poiyomi100OpaqueConversionTests.ApplyPreset(main, 3);
-                if (split) main.SetTexture("_MainTex", ImportCutoutTexture());
-                var second = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(true)));
-                second.SetFloat("_AlphaForceOpaque", 1f);
-                second.SetFloat("_AlphaForceOpaque2", 1f);
-                second.SetFloat("_AlphaPremultiply", equivalent ? 1f : 0f);
-                second.SetColor("_Color", new Color(1f, 1f, 1f, 0.5f));
-                second.SetFloat("_ZTest2", (float)CompareFunction.Never);
+                var mode = change == "mode" || change == "sameMode";
+                if (mode)
+                {
+                    var policy = new SerializedObject(root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                    policy.FindProperty("_cutoutPreserveTransparencyMaxMipLevel").intValue = 0;
+                    policy.ApplyModifiedPropertiesWithoutUndo();
+                }
+                if (!lilToon) Poiyomi100OpaqueConversionTests.ApplyPreset(main, mode ? 1 : 3);
+                if (split) main.SetTexture("_MainTex", mode ? ImportCutoutTexture(160, true) : ImportCutoutTexture());
+                var second = _scope.Track(new Material(Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(!mode)));
+                if (mode)
+                {
+                    Poiyomi100OpaqueConversionTests.ApplyPreset(second, 1);
+                    second.SetTexture("_MainTex", main.GetTexture("_MainTex"));
+                    second.SetFloat("_Cutoff", 0.25f);
+                    second.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                    second.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+                    second.SetFloat("_ZTest", (float)CompareFunction.Always);
+                }
+                else
+                {
+                    second.SetFloat("_AlphaForceOpaque", 1f);
+                    second.SetFloat("_AlphaForceOpaque2", 1f);
+                    second.SetFloat("_AlphaPremultiply", equivalent || change != null ? 1f : 0f);
+                    second.SetColor("_Color", new Color(1f, 1f, 1f, 0.5f));
+                    second.SetFloat("_ZTest2", (float)CompareFunction.Never);
+                }
                 var renderer = AlphaSeparationTestLifecycle.AddRendererPadded(
                     root, "body", _scope.Track(NewQuad()), main);
                 if (split)
                 {
                     var block = new MaterialPropertyBlock();
-                    block.SetFloat("_AlphaPremultiply", 1f);
+                    if (mode)
+                    {
+                        block.SetFloat("_Mode", equivalent ? 1f : 2f);
+                        renderer.SetPropertyBlock(block);
+                        block.SetFloat("_Mode", 1f);
+                    }
+                    else
+                    {
+                        if (lilToon) Assert.That(main.HasProperty("_AlphaMod"), Is.False);
+                        if (change == "wide" || change == "same")
+                        {
+                            block.SetFloat("_AlphaMod", 0.25f);
+                            renderer.SetPropertyBlock(block);
+                            block.Clear();
+                        }
+                        if (change == "alpha" || change == "same") block.SetFloat("_AlphaMod", 0.25f);
+                        if (change == "sameDefault") block.SetFloat("_AlphaMod", 0f);
+                        block.SetFloat("_AlphaPremultiply", 1f);
+                    }
                     renderer.SetPropertyBlock(block, 0);
                 }
                 var clip = _scope.Track(AlphaSeparationTestLifecycle.NewSwapClip(
                     "mixed color", "body", 0, (0f, main), (1f, second)));
                 controller = _scope.Track(AlphaSeparationTestLifecycle.NewController(root, "mixed", clip));
                 using var capture = new AlphaSeparationApplyTests.ProductionCaptureScope();
+                using var probe = new AlphaSeparationApplyTests.ProbeScope(_ =>
+                {
+                    if (change == "late")
+                    {
+                        var wide = new MaterialPropertyBlock();
+                        wide.SetFloat("_AlphaMod", 0.25f);
+                        renderer.SetPropertyBlock(wide);
+                    }
+                    if (change == "lateCurve")
+                    {
+                        var target = AlphaSeparationTestLifecycle.CommittedClipWithObjectBinding(
+                            root, "body", "m_Materials.Array.data[0]");
+                        target.SetCurve("body", typeof(SkinnedMeshRenderer), "material._LightingMinLightBrightness",
+                            AnimationCurve.Constant(0f, 1f, 0.5f));
+                    }
+                });
                 var context = AvatarProcessor.ProcessAvatar(root, AlphaSeparationApplyTests.ApplyTestPlatform.Instance);
                 state = context.GetState<AmusePlatformFinishState>();
                 Assert.That(context.Successful, Is.True);
@@ -477,8 +560,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(state.AppliedOpaqueTriangleCount, Is.EqualTo(equivalent ? candidates : 0));
                 if (!equivalent)
                 {
-                    Assert.That(state.SlotRefusalCount(AlphaSeparationSlotRefusal.ConversionStateNotAdmitted),
-                        Is.EqualTo(1));
+                    var refusal = change == "late" || change == "lateCurve"
+                        ? AlphaSeparationSlotRefusal.RuntimeMaterialValueNotMapped
+                        : AlphaSeparationSlotRefusal.ConversionStateNotAdmitted;
+                    Assert.That(state.SlotRefusalCount(refusal), Is.EqualTo(1));
                     Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { main }));
                     return;
                 }

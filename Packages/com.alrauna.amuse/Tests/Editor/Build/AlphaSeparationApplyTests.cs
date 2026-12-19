@@ -581,7 +581,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private static Action<BuildContext> ProbeAction { get; set; }
 
-        private sealed class ProbeScope : IDisposable
+        internal sealed class ProbeScope : IDisposable
         {
             private readonly Action<BuildContext> previous;
 
