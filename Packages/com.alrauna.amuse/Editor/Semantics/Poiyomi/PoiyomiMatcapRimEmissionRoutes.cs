@@ -240,7 +240,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap",
                     AtlasCompanionSampler.Member,
                     new[] { "_EMISSION" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask1",
                     AtlasCompanionSampler.Member,
@@ -250,7 +251,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap1",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_1" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled1"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask2",
                     AtlasCompanionSampler.Member,
@@ -260,7 +262,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap2",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_2" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled2"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask3",
                     AtlasCompanionSampler.Member,
@@ -270,7 +273,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap3",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_3" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled3"),
 
                 // The scrolling curves never move. The sample follows
                 // the map selector, and the scroll rule refuses an

@@ -491,7 +491,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_RGBMask",
                     AtlasCompanionSampler.InlineTrilinearRepeat,
                     VignetteKeywords,
-                    false),
+                    false,
+                    coordinateDisabledBy: "_RGBMaskType"),
                 PackedRgbMapRoute("_RGBAMetallicMaps"),
                 PackedRgbMapRoute("_RGBASmoothnessMaps"),
                 MergedTransformRoute("_RedTexture", "_RGBARedScaleOffset"),
@@ -688,7 +689,31 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 use,
                 UnheldPackedSplitValues(
                     selectorProperty, stochasticProperty, use),
-                selectorProperty);
+                selectorProperty,
+                customBoundReads: (material, reads) =>
+                {
+                    if (PlainPackedReadRuns(material))
+                    {
+                        reads.Record(selectorProperty, material.GetFloat(selectorProperty));
+                    }
+                });
+        }
+
+        /// <summary>
+        /// Both packed maps share the PBR gate. Inside it, any unsplit
+        /// channel triggers the plain sample, even if the enabled PBR
+        /// channel is a different one. SplitGates guards both sets.
+        /// </summary>
+        private static bool PlainPackedReadRuns(Material material)
+        {
+            return (material.GetFloat("_RGBAPBRRedEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRGreenEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRBlueEnabled") != 0f ||
+                    material.GetFloat("_RGBAPBRAlphaEnabled") != 0f) &&
+                   (material.GetFloat("_RGBARedPBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBAGreenPBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBABluePBRSplitMaskSample") == 0f ||
+                    material.GetFloat("_RGBAAlphaPBRSplitMaskSample") == 0f);
         }
 
         /// <summary>
@@ -1373,7 +1398,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// The UV gradient path source reads the selected mesh UV as
-        /// data. Source 1 on UV0 refuses.
+        /// data for every source other than zero, including NaN.
         /// </summary>
         private static string UnheldPathingSource(
             Material material, AtlasMeshChannelReads meshChannelReads)
@@ -1383,7 +1408,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 return null;
             }
 
-            if (material.GetFloat("_PathSource") != 1f)
+            var source = material.GetFloat("_PathSource");
+            if (source == 0f)
             {
                 return null;
             }
@@ -1395,8 +1421,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 return null;
             }
 
-            return "The property '_PathSource' is 1. The route needs" +
-                   " the tex gradient source, or the selector" +
+            return "The property '_PathSource' is " + Number(source) +
+                   ". The route needs source 0 or the selector" +
                    " 1, 2, 3, 4, 5, 8, or 9.";
         }
 
@@ -1585,7 +1611,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                            " reads the mesh UV as data.";
                 }
 
-                meshChannelReads.Record(selector, value);
+                // Direction indexes X or Y within the selected UV.
+                if (selector == "_ALVolumeColorUV")
+                {
+                    meshChannelReads.Record(selector, value);
+                }
             }
 
             return null;

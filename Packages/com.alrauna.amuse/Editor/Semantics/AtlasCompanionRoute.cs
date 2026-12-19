@@ -84,6 +84,11 @@ namespace Alrauna.Amuse.Editor.Semantics
             CustomBoundReads = customBoundReads;
         }
 
+        /// <summary>
+        /// Record the coordinates of an assigned texture that stays bound.
+        /// A view-only or disabled sample may have no mesh read. The route
+        /// conditions must guard every switch that can enable a selector.
+        /// </summary>
         internal void RecordBoundReads(Material material, AtlasMeshChannelReads reads)
         {
             if (CustomBoundReads != null)
