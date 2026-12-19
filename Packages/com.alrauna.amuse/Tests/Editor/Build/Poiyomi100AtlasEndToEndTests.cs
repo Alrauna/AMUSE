@@ -1106,5 +1106,219 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 },
                 "_LookAtMask");
         }
+
+        /// <summary>
+        /// Q6 distortion (P10-AT-270, P10-AT-271): the distortion writes
+        /// only the coordinate slot 7, which no admitted read uses, so a
+        /// strong distortion of UV0 leaves the page set as the source. The
+        /// fresh flow textures stay bound.
+        /// </summary>
+        [Test]
+        public void DistortionLeavesThePageSetAlone(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "distortion",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Distortion(material);
+                    material.SetFloat("_DistortionUvToDistort", 0f);
+                    material.SetFloat("_DistortionStrength", 1f);
+                    material.SetFloat("_DistortionStrength1", 1f);
+                });
+        }
+
+        /// <summary>
+        /// Q6 parallax (P10-AT-272): a strong parallax on the world
+        /// coordinate leaves UV0 and the main texture read alone. The
+        /// subject mesh has no tangents, so the height textures cannot
+        /// change the frame; their routes have capture tests only.
+        /// </summary>
+        [Test]
+        public void ParallaxOffUvZeroLeavesThePageSetAlone(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "parallax",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Parallax(material);
+                    material.SetFloat("_ParallaxUV", 5f);
+                    material.SetFloat("_HeightStrength", 1f);
+                });
+        }
+
+        /// <summary>
+        /// Q6 tile discard (P10-AT-275): with no row flag set the discard
+        /// reads the tile of UV0 but discards nothing, so the page set
+        /// renders as the source.
+        /// </summary>
+        [Test]
+        public void UvTileDiscardWithoutFlagsSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(twoPass, "tile discard", Poiyomi100UvEffectsRoutesTests.UdimDiscard);
+        }
+
+        /// <summary>
+        /// Q6 dissolve (P10-AT-277 to P10-AT-279): the noise texture sets
+        /// the dissolve gradient, the inverted mask scales the amount, the
+        /// detail noise moves the soft border, and the dissolved texels
+        /// take the dissolve texture. All four move at selector 0. The
+        /// cases share one ramp, so the inverted mask keeps the border on
+        /// the subject.
+        /// </summary>
+        [Test]
+        public void DissolveSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "dissolve",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Dissolve(material);
+                    material.SetFloat("_DissolveType", 1f);
+                    material.SetFloat("_DissolveAlpha", 0.4f);
+                    material.SetFloat("_DissolveMaskInvert", 1f);
+                    material.SetFloat("_DissolveSoftness", 0.1f);
+                    material.SetFloat("_DissolveDetailEdgeMask", 1f);
+                    material.SetFloat("_DissolveDetailNoiseEnabled", 1f);
+                    material.SetFloat("_DissolveDetailStrength", 0.5f);
+                },
+                "_DissolveNoiseTexture",
+                "_DissolveMask",
+                "_DissolveToTexture",
+                "_DissolveDetailNoise");
+        }
+
+        /// <summary>
+        /// Q6 pathing (P10-AT-282, P10-AT-284): the path map and the color
+        /// map move at selector 0, with point sampling on. The fill time
+        /// is pinned, so the frame does not follow the clock, and only the
+        /// red path fills.
+        /// </summary>
+        [Test]
+        public void PathingSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "pathing",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Pathing(material);
+                    material.SetFloat("_PathPointSampling", 1f);
+                    material.SetVector("_PathTime", new Vector4(0.4f, 0.4f, 0.4f, 0.4f));
+                    material.SetFloat("_PathTypeR", 0f);
+                    material.SetFloat("_PathTypeG", 4f);
+                    material.SetFloat("_PathTypeB", 4f);
+                    material.SetFloat("_PathTypeA", 4f);
+                    material.SetColor("_PathColorR", new Color(1f, 1f, 1f, 0.6f));
+                },
+                "_PathingMap",
+                "_PathingColorMap");
+        }
+
+        /// <summary>
+        /// Q6 truchet (P10-AT-285 to P10-AT-287): the pattern runs on the
+        /// world coordinate, the mask moves at selector 0, and the truchet
+        /// texture stays bound at the cell coordinate.
+        /// </summary>
+        [Test]
+        public void TruchetSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "truchet",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Truchet(material);
+                    material.SetFloat("_TruchetUV", 5f);
+                    material.SetFloat("_TruchetThiccness", 0.25f);
+                },
+                new[] { "_TruchetMask" },
+                new[] { "_TruchetTex" },
+                false);
+        }
+
+        /// <summary>
+        /// Q6 voronoi (P10-AT-288, P10-AT-289): the cells run in local
+        /// space, and the mask and the edge noise move at selector 0.
+        /// </summary>
+        [Test]
+        public void VoronoiSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "voronoi",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.Voronoi(material);
+                    material.SetFloat("_VoronoiSpace", 0f);
+                    material.SetFloat("_VoronoiBlend", 1f);
+                    material.SetFloat("_VoronoiOuterEmissionStrength", 1f);
+                    material.SetFloat("_VoronoiInnerEmissionStrength", 1f);
+                    material.SetFloat("_VoronoiNoiseIntensity", 1f);
+                },
+                "_VoronoiMask",
+                "_VoronoiNoise");
+        }
+
+        /// <summary>
+        /// Q6 video effects (P10-AT-294): the OLED screen turns the color
+        /// grey, and the screen mask moves at selector 0 and limits it.
+        /// </summary>
+        [Test]
+        public void VideoEffectsSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "video effects",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.VideoEffects(material);
+                    material.SetFloat("_VideoType", 3f);
+                    material.SetFloat("_VideoSaturation", -1f);
+                },
+                "_VideoMaskTexture");
+        }
+
+        /// <summary>
+        /// Q6 text (P10-AT-295, P10-AT-296): with every text layer off,
+        /// the keyword adds no read of UV0, and the fresh glyphs stay
+        /// bound.
+        /// </summary>
+        [Test]
+        public void TextWithItsLayersOffSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(twoPass, "text", Poiyomi100UvEffectsRoutesTests.Text);
+        }
+
+        /// <summary>
+        /// Q6 depth FX (P10-AT-297, P10-AT-298): the harness camera
+        /// renders no depth texture, so the effect returns before its
+        /// reads (Poiyomi Toon.shader:35890) and its textures have capture
+        /// tests only. The keyword alone shares one page set.
+        /// </summary>
+        [Test]
+        public void DepthFxSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "depth fx",
+                material =>
+                {
+                    Poiyomi100UvEffectsRoutesTests.DepthFx(material);
+                    material.SetFloat("_DepthColorToggle", 1f);
+                });
+        }
     }
 }

@@ -24,8 +24,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// <see cref="Poiyomi100MatcapRimEmissionRoutesTests"/>,
     /// <see cref="Poiyomi100LightingRoutesTests"/>,
     /// <see cref="Poiyomi100ColorEffectsRoutesTests"/>,
-    /// <see cref="Poiyomi100SpecularRoutesTests"/> and
-    /// <see cref="Poiyomi100VertexAudioRoutesTests"/>.
+    /// <see cref="Poiyomi100SpecularRoutesTests"/>,
+    /// <see cref="Poiyomi100VertexAudioRoutesTests"/> and
+    /// <see cref="Poiyomi100UvEffectsRoutesTests"/>.
     /// </summary>
     public sealed class Poiyomi100AtlasRoutesTests
     {
@@ -390,7 +391,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 .Concat(Poiyomi100LightingRoutesTests.ReviewedLines)
                 .Concat(Poiyomi100ColorEffectsRoutesTests.ReviewedLines)
                 .Concat(Poiyomi100SpecularRoutesTests.ReviewedLines)
-                .Concat(Poiyomi100VertexAudioRoutesTests.ReviewedLines);
+                .Concat(Poiyomi100VertexAudioRoutesTests.ReviewedLines)
+                .Concat(Poiyomi100UvEffectsRoutesTests.ReviewedLines);
 
         /// <summary>
         /// The admitted variants read a mesh coordinate or name a
@@ -445,25 +447,29 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 string.Join("\n", neutralReads));
         }
 
-        // The no-op guard of the line test: one queued keyword adds
-        // unreviewed reads, so the reader is not blind.
+        // The no-op guard of the line test: one refused keyword adds
+        // unreviewed reads, so the reader is not blind. Since Task 5f no
+        // keyword is queued, so the guard uses the refused decal keyword.
         [Test]
-        public void AQueuedKeywordAddsUnreviewedLines()
+        public void ARefusedKeywordAddsUnreviewedLines()
         {
             var allowed = new HashSet<string>(
                 Table.AllowedKeywords, StringComparer.Ordinal)
             {
-                "POI_PATHING",
+                "GEOM_TYPE_BRANCH",
             };
             var found = AdmittedCoordinateLines(SourceOf(false), allowed);
             var reviewed = new HashSet<string>(
                 ReviewedLines.Select(row => row.Text), StringComparer.Ordinal);
 
             Assert.That(
+                Poiyomi100LiveValues.RefusedKeywords,
+                Does.Contain("GEOM_TYPE_BRANCH"),
+                "fixture precondition: the decal keyword is refused");
+            Assert.That(
                 found.Keys.Where(text => !reviewed.Contains(text)),
-                Has.Some.Contains("_PathingMap"),
-                "the pathing keyword samples its map at a mesh" +
-                " coordinate");
+                Has.Some.Contains("_DecalTexture"),
+                "the decal keyword samples its texture");
         }
 
         // --- capture: the fresh material and the table rule --------------
@@ -479,7 +485,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         /// <summary>
         /// A fresh 10.0.29 material with a main texture is admitted.
         /// Its six default keywords are allowed, its seven default
-        /// textures are neutral, and every table value holds.
+        /// textures are neutral or unread while their keywords are off,
+        /// and every table value holds.
         /// </summary>
         [Test]
         public void AFreshTenZeroMaterialIsAdmitted(

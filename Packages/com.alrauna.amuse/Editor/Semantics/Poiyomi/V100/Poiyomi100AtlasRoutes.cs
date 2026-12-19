@@ -27,8 +27,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
     /// <see cref="Poiyomi100MatcapRimEmissionRoutes"/>,
     /// <see cref="Poiyomi100LightingRoutes"/>,
     /// <see cref="Poiyomi100ColorEffectsRoutes"/>,
-    /// <see cref="Poiyomi100SpecularRoutes"/> and
-    /// <see cref="Poiyomi100VertexAudioRoutes"/>.
+    /// <see cref="Poiyomi100SpecularRoutes"/>,
+    /// <see cref="Poiyomi100VertexAudioRoutes"/> and
+    /// <see cref="Poiyomi100UvEffectsRoutes"/>.
     /// </para>
     /// </summary>
     internal static class Poiyomi100AtlasRoutes
@@ -93,20 +94,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             .Concat(Poiyomi100ColorEffectsRoutes.AllowedKeywords)
             .Concat(Poiyomi100SpecularRoutes.AllowedKeywords)
             .Concat(Poiyomi100VertexAudioRoutes.AllowedKeywords)
+            .Concat(Poiyomi100UvEffectsRoutes.AllowedKeywords)
             .ToArray();
 
         /// <summary>
         /// The textures a fresh 10.0.29 material assigns, besides the
-        /// member, that no admitted variant reads: only keywords off
-        /// the allowed list sample them (P10-AT-030). The ramp and the
+        /// member, that no admitted variant reads: only a keyword off
+        /// the allowed list samples them (P10-AT-030). The ramp and the
         /// skin and cloth lookups are read under admitted lighting
-        /// modes, so they carry routes instead (P10-AT-172).
+        /// modes, so they carry routes instead (P10-AT-172), as do the
+        /// glyphs and the distortion flow textures since the UV effects
+        /// were admitted (P10-AT-270, P10-AT-296).
         /// </summary>
         internal static readonly string[] NeutralTextures =
         {
-            "_TextGlyphs",
-            "_DistortionFlowTexture",
-            "_DistortionFlowTexture1",
             "_PoiSkinLUT",
         };
 
@@ -142,6 +143,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 .Concat(Poiyomi100MatcapRimEmissionRoutes.ConditionProperties)
                 .Concat(Poiyomi100LightingRoutes.ConditionProperties)
                 .Concat(Poiyomi100VertexAudioRoutes.ConditionProperties)
+                .Concat(Poiyomi100UvEffectsRoutes.ConditionProperties)
                 .ToArray();
 
         /// <summary>
@@ -243,6 +245,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             routes.AddRange(Poiyomi100ColorEffectsRoutes.Routes());
             routes.AddRange(Poiyomi100SpecularRoutes.Routes());
             routes.AddRange(Poiyomi100VertexAudioRoutes.Routes());
+            routes.AddRange(Poiyomi100UvEffectsRoutes.Routes());
             return routes.ToArray();
         }
 
@@ -263,7 +266,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             return UnheldMainValue(material) ??
                    Poiyomi100MatcapRimEmissionRoutes.UnheldRequiredValue(material) ??
                    Poiyomi100LightingRoutes.UnheldRequiredValue(material) ??
-                   Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material);
+                   Poiyomi100VertexAudioRoutes.UnheldRequiredValue(material) ??
+                   Poiyomi100UvEffectsRoutes.UnheldRequiredValue(material);
         }
 
         private static string UnheldMainValue(Material material)
