@@ -21,7 +21,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
     /// (docs/decisions.md "Attestation"). This fixture holds the main
     /// route, the table and the source tests over every group; each
     /// feature group has its own fixture, as in 9.3:
-    /// <see cref="Poiyomi100MatcapRimEmissionRoutesTests"/>.
+    /// <see cref="Poiyomi100MatcapRimEmissionRoutesTests"/>,
+    /// <see cref="Poiyomi100LightingRoutesTests"/> and
+    /// <see cref="Poiyomi100ColorEffectsRoutesTests"/>.
     /// </summary>
     public sealed class Poiyomi100AtlasRoutesTests
     {
@@ -382,7 +384,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         /// </summary>
         private static IEnumerable<(string Row, string Text)> ReviewedLines =>
             MainReviewedLines
-                .Concat(Poiyomi100MatcapRimEmissionRoutesTests.ReviewedLines);
+                .Concat(Poiyomi100MatcapRimEmissionRoutesTests.ReviewedLines)
+                .Concat(Poiyomi100LightingRoutesTests.ReviewedLines)
+                .Concat(Poiyomi100ColorEffectsRoutesTests.ReviewedLines);
 
         /// <summary>
         /// The admitted variants read a mesh coordinate or name a
@@ -445,7 +449,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             var allowed = new HashSet<string>(
                 Table.AllowedKeywords, StringComparer.Ordinal)
             {
-                "POI_BACKFACE",
+                "POI_PATHING",
             };
             var found = AdmittedCoordinateLines(SourceOf(false), allowed);
             var reviewed = new HashSet<string>(
@@ -453,8 +457,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             Assert.That(
                 found.Keys.Where(text => !reviewed.Contains(text)),
-                Has.Some.Contains("_BackFaceTexture"),
-                "the back face keyword samples its texture at a mesh" +
+                Has.Some.Contains("_PathingMap"),
+                "the pathing keyword samples its map at a mesh" +
                 " coordinate");
         }
 

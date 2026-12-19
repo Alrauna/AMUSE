@@ -1,4 +1,6 @@
+using System;
 using System.Linq;
+using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
@@ -29,6 +31,25 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                 material => material.IsKeywordEnabled(keyword)
                     ? route.UnheldRequiredValue(material)
                     : null);
+        }
+
+        /// <summary>
+        /// A route for a texture that the shader samples only at a
+        /// coordinate that no page moves, such as a lookup at a light
+        /// or color value. While the keyword is on, the texture stays
+        /// bound and keyed; otherwise it is never read.
+        /// </summary>
+        internal static AtlasCompanionRoute Bound(
+            string texture, AtlasCompanionSampler sampler, string keyword)
+        {
+            return new AtlasCompanionRoute(
+                texture,
+                sampler,
+                Array.Empty<(string, Vector4)>(),
+                Array.Empty<string>(),
+                (material, outlineRow) => material.IsKeywordEnabled(keyword)
+                    ? AtlasRouteUse.OtherCoordinates
+                    : AtlasRouteUse.Inert);
         }
     }
 }

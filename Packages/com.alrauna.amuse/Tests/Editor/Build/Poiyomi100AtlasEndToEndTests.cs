@@ -7,6 +7,7 @@ using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEditor;
@@ -128,9 +129,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// The subject dome of the 9.3 end to end tests: a 35 degree
         /// cap of a sphere that faces the camera, with UVs that fill
-        /// the unit square.
+        /// the unit square. With <paramref name="backFaces"/> the
+        /// triangles wind the other way, so a material that culls
+        /// nothing draws the cap as back faces.
         /// </summary>
-        private Mesh NewSubjectMesh()
+        private Mesh NewSubjectMesh(bool backFaces)
         {
             const float capAngle = 35f * Mathf.Deg2Rad;
             const int rings = 24;
@@ -168,6 +171,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     var b = a + segments + 1;
                     AddFrontFacing(triangles, vertices, normals, a, b, a + 1);
                     AddFrontFacing(triangles, vertices, normals, b, b + 1, a + 1);
+                }
+            }
+
+            if (backFaces)
+            {
+                for (var index = 0; index < triangles.Count; index += 3)
+                {
+                    (triangles[index + 1], triangles[index + 2]) =
+                        (triangles[index + 2], triangles[index + 1]);
                 }
             }
 
@@ -340,7 +352,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Action<Material> setup,
             params string[] companions)
         {
-            RunCase(twoPass, caseName, setup, companions, Array.Empty<string>());
+            RunCase(twoPass, caseName, setup, companions, Array.Empty<string>(), false);
         }
 
         /// <summary>
@@ -354,7 +366,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             string caseName,
             Action<Material> setup,
             string[] companions,
-            string[] bound)
+            string[] bound,
+            bool backFaces)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewAtlasOnlyRoot("AMUSE poiyomi 10 atlas " + caseName);
@@ -414,8 +427,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     firstUse.Use.RouteSignature,
                     Is.EqualTo(secondUse.Use.RouteSignature));
 
-                var firstMesh = NewSubjectMesh();
-                var secondMesh = NewSubjectMesh();
+                var firstMesh = NewSubjectMesh(backFaces);
+                var secondMesh = NewSubjectMesh(backFaces);
                 var firstRenderer = NewDomeRenderer(
                     root, caseName + " first", firstMesh, first);
                 var secondRenderer = NewDomeRenderer(
@@ -622,7 +635,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     material.EnableKeyword("POI_MATCAP0");
                 },
                 new[] { "_MatcapMask" },
-                new[] { "_Matcap" });
+                new[] { "_Matcap" },
+                false);
         }
 
         /// <summary>
@@ -645,6 +659,225 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 },
                 "_RimMask",
                 "_RimTex");
+        }
+
+        private static void LightingMode(Material material, string keyword) =>
+            Poiyomi100LightingRoutesTests.LightingMode(material, keyword);
+
+        /// <summary>
+        /// Q1 shade map lighting (P10-AT-164): the first shade map moves
+        /// at selector 0 with the sampler of the main texture. The
+        /// second shade map uses the same pattern, but it left the frame
+        /// of the subject unchanged under the default steps, so a render
+        /// could not tell a moved map from a bound one.
+        /// </summary>
+        [Test]
+        public void ShadeMapLightingSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "shade map",
+                material => LightingMode(material, "_LIGHTINGMODE_SHADEMAP"),
+                "_1st_ShadeMap");
+        }
+
+        /// <summary>
+        /// Q1 texture ramp lighting (P10-AT-161): the ramp is read at the
+        /// light coordinate, so it stays bound, one shared source on
+        /// both materials. One ramp row reads no mesh coordinate.
+        /// </summary>
+        [Test]
+        public void TextureRampLightingSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "texture ramp",
+                material => LightingMode(material, "_LIGHTINGMODE_TEXTURERAMP"),
+                Array.Empty<string>(),
+                new[] { "_ToonRamp" },
+                false);
+        }
+
+        /// <summary>
+        /// Q1 light data (P10-AT-170): the AO map moves at selector 0
+        /// under its texture keyword, with wrapped lighting. The detail
+        /// shadow map and the shadow mask use the same pattern; a
+        /// detail shadow map left the frame of the subject unchanged
+        /// under wrapped lighting, so the case keeps the AO map only.
+        /// </summary>
+        [Test]
+        public void LightDataMapsShareOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "light data",
+                material =>
+                {
+                    WrappedLighting(material);
+                    material.EnableKeyword("PROP_LIGHTINGAOMAPS");
+                },
+                "_LightingAOMaps");
+        }
+
+        /// <summary>
+        /// Q5 color adjust (P10-AT-187): the adjust mask and the tint
+        /// texture move at selector 0, with a hue shift and a tint.
+        /// </summary>
+        [Test]
+        public void ColorAdjustSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "color adjust",
+                material =>
+                {
+                    material.SetFloat("_MainColorAdjustToggle", 1f);
+                    material.EnableKeyword("COLOR_GRADING_HDR");
+                    material.SetFloat("_MainHueShiftToggle", 1f);
+                    material.SetFloat("_MainHueShift", 0.3f);
+                    material.SetColor("_MainTintColor", new Color(1f, 1f, 1f, 1f));
+                },
+                "_MainColorAdjustTexture",
+                "_MainTintTexture");
+        }
+
+        /// <summary>
+        /// Q5 detail (P10-AT-189): the detail texture and mask move at
+        /// selector 0 with their stochastic flags at 0.
+        /// </summary>
+        [Test]
+        public void DetailSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "detail",
+                material =>
+                {
+                    material.SetFloat("_DetailEnabled", 1f);
+                    material.EnableKeyword("FINALPASS");
+                },
+                "_DetailTex",
+                "_DetailMask");
+        }
+
+        /// <summary>
+        /// Q5 RGB mask (P10-AT-190, P10-AT-191): the mask and the red
+        /// texture move at selector 0, the red texture through the
+        /// identity channel transform.
+        /// </summary>
+        [Test]
+        public void RgbMaskSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "rgb mask",
+                material =>
+                {
+                    material.SetFloat("_RGBMaskEnabled", 1f);
+                    material.EnableKeyword("VIGNETTE");
+                    material.EnableKeyword("PROP_RGBMASK");
+                    material.EnableKeyword("PROP_REDTEXTURE");
+                    material.SetFloat("_RGBARedEnable", 1f);
+                },
+                "_RGBMask",
+                "_RedTexture");
+        }
+
+        /// <summary>
+        /// Q5 global masks (P10-AT-192): the first global mask moves at
+        /// selector 0, with split sampling off, and drives the hue
+        /// shift of color adjust.
+        /// </summary>
+        [Test]
+        public void GlobalMaskSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "global mask",
+                material =>
+                {
+                    material.SetFloat("_GlobalMaskTexturesEnable", 1f);
+                    material.EnableKeyword("POI_GLOBALMASK_TEXTURES");
+                    material.SetFloat("_MainColorAdjustToggle", 1f);
+                    material.EnableKeyword("COLOR_GRADING_HDR");
+                    material.SetFloat("_MainHueShiftToggle", 1f);
+                    material.SetFloat("_MainHueShift", 0.3f);
+                    material.SetFloat("_MainHueGlobalMask", 1f);
+                },
+                "_GlobalMaskTexture0");
+        }
+
+        /// <summary>
+        /// Q5 back face (P10-AT-193): the back face texture and mask
+        /// move at selector 0. The subject winds the other way and the
+        /// material culls nothing, so the cap draws as back faces.
+        /// </summary>
+        [Test]
+        public void BackFaceSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "back face",
+                material =>
+                {
+                    material.SetFloat("_Cull", 0f);
+                    material.SetFloat("_BackFaceEnabled", 1f);
+                    material.EnableKeyword("POI_BACKFACE");
+                },
+                new[] { "_BackFaceTexture", "_BackFaceMask" },
+                Array.Empty<string>(),
+                true);
+        }
+
+        /// <summary>
+        /// Q5 mirror texture (P10-AT-194): the mirror texture moves at
+        /// selector 0, forced on outside a mirror.
+        /// </summary>
+        [Test]
+        public void MirrorTextureSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "mirror texture",
+                material =>
+                {
+                    material.SetFloat("_EnableMirrorOptions", 1f);
+                    material.EnableKeyword("POI_MIRROR");
+                    material.SetFloat("_MirrorTextureEnabled", 1f);
+                    material.EnableKeyword("POI_MIRROR_TEXTURE");
+                    material.SetFloat("_MirrorTextureForceEnabled", 1f);
+                },
+                "_MirrorTexture");
+        }
+
+        /// <summary>
+        /// Q5 post process mask (P10-AT-195): the mask moves at selector
+        /// 0 and limits a brightness change.
+        /// </summary>
+        [Test]
+        public void PostProcessMaskSharesOnePageSet(
+            [Values(false, true)] bool twoPass)
+        {
+            RunCase(
+                twoPass,
+                "post process mask",
+                material =>
+                {
+                    material.SetFloat("_PostProcess", 1f);
+                    material.EnableKeyword("POSTPROCESS");
+                    material.EnableKeyword("PROP_PPMASK");
+                    material.SetFloat("_PPBrightness", 0.5f);
+                },
+                "_PPMask");
         }
     }
 }
