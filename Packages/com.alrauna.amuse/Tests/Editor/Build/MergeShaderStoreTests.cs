@@ -53,13 +53,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             var shader = MergeShaderStore.Persist(context, source);
 
-            var folder = Path.GetDirectoryName(
+            var parent = Path.GetDirectoryName(
                     AssetDatabase.GetAssetPath(context.AssetContainer))
-                .Replace('\\', '/') + "/AMUSE/" + source.Digest;
+                .Replace('\\', '/') + "/AMUSE";
+            var path = AssetDatabase.GetAssetPath(shader);
+            var folder = Path.GetDirectoryName(path).Replace('\\', '/');
             Assert.That(shader.name, Is.EqualTo(source.ShaderName));
-            Assert.That(
-                AssetDatabase.GetAssetPath(shader),
-                Does.StartWith(folder + "/").And.EndWith(".shader"));
+            Assert.That(path, Does.EndWith(".shader"));
+            Assert.That(Path.GetDirectoryName(folder).Replace('\\', '/'), Is.EqualTo(parent));
             foreach (var include in source.Includes)
             {
                 Assert.That(
@@ -67,6 +68,59 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.EqualTo(include.Value),
                     include.Key);
             }
+        }
+
+        /// <summary>
+        /// Catches: using the full shader digest as a folder name. The
+        /// longest include then reaches 260 characters on a Windows upload.
+        /// </summary>
+        [Test]
+        public void ALongProjectPathAndAvatarNameFitTheWindowsUploadPathLimit()
+        {
+            // Persist under a short test name. Substitute only the project,
+            // upload root and avatar so the checkout length does not matter.
+            var source = Generated();
+            var shader = MergeShaderStore.Persist(NewContext(true, "A"), source);
+            var folder = Path.GetDirectoryName(AssetDatabase.GetAssetPath(shader))
+                .Replace('\\', '/');
+            const string testRoot = TempFolder + "/A";
+            Assert.That(folder, Does.StartWith(testRoot + "/"));
+            var uploadFolder = new string('p', 60) +
+                "/Packages/nadena.dev.ndmf/__Generated/" + new string('a', 32) +
+                folder.Substring(testRoot.Length);
+            var longest = source.Includes.Keys.OrderByDescending(name => name.Length).First();
+            Assert.That((uploadFolder + "/" + longest).Length, Is.LessThan(260), longest);
+        }
+
+        /// <summary>
+        /// Catches: choosing a folder that already holds files on disk
+        /// but that Unity has not imported yet.
+        /// </summary>
+        [Test]
+        public void AnOccupiedShaderFolderIsNeverReused()
+        {
+            var source = Generated();
+            var first = MergeShaderStore.Persist(NewContext(true, "A"), source);
+            var firstFolder = Path.GetDirectoryName(AssetDatabase.GetAssetPath(first));
+            var context = NewContext(true, "B");
+            var occupied = Path.GetDirectoryName(AssetDatabase.GetAssetPath(context.AssetContainer))
+                .Replace('\\', '/') + "/AMUSE/" + Path.GetFileName(firstFolder);
+            Directory.CreateDirectory(occupied);
+            var include = occupied + "/" + source.Includes.Keys.First();
+            const string previous = "// Another shader's include";
+            File.WriteAllText(include, previous);
+
+            var shader = MergeShaderStore.Persist(context, source);
+            var differentLayout = Generated("_Cutoff");
+            Assert.That(differentLayout.Digest, Is.Not.EqualTo(source.Digest),
+                "fixture precondition: the second shader has a different source");
+            var other = MergeShaderStore.Persist(context, differentLayout);
+
+            Assert.That(shader.name, Is.EqualTo(source.ShaderName));
+            Assert.That(other.name, Is.EqualTo(differentLayout.ShaderName));
+            Assert.That(AssetDatabase.GetAssetPath(other),
+                Is.Not.EqualTo(AssetDatabase.GetAssetPath(shader)));
+            Assert.That(File.ReadAllText(include), Is.EqualTo(previous));
         }
 
         /// <summary>
@@ -228,7 +282,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return new BuildContext(root, persisted ? TempFolder : null);
         }
 
-        private static MergeShaderSource Generated()
+        private static MergeShaderSource Generated(params string[] perIdAnimated)
         {
             return LilToonMergeShaderGenerator.Generate(
                 LilToonSourceAttestation.SupportedShaderName,
@@ -239,7 +293,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         new MergeTableEntry("_Color", MergeValueKind.Vector),
                     },
                     Array.Empty<string>(),
-                    Array.Empty<string>(),
+                    perIdAnimated,
                     Array.Empty<string>()));
         }
 
