@@ -31,12 +31,15 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <c>&lt;T&gt;UV</c>, <c>&lt;T&gt;_ST</c>,
         /// <c>&lt;T&gt;Pan</c>, and <c>&lt;T&gt;Stochastic</c> when
         /// <paramref name="hasStochastic"/> is true.
+        /// If <paramref name="coordinateDisabledBy"/> names a switch,
+        /// only zero samples the bound texture at its selector.
         /// </summary>
         internal static AtlasCompanionRoute Standard(
             string texture,
             AtlasCompanionSampler sampler,
             string[] featureKeywords,
-            bool hasStochastic)
+            bool hasStochastic,
+            string coordinateDisabledBy = null)
         {
             var stochasticProperty = texture + "Stochastic";
             return Build(
@@ -44,7 +47,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 sampler,
                 featureKeywords,
                 hasStochastic ? stochasticProperty : null,
-                null);
+                null,
+                coordinateDisabledBy);
         }
 
         /// <summary>
@@ -154,7 +158,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             AtlasCompanionSampler sampler,
             string[] featureKeywords,
             string stochasticProperty,
-            Func<Material, string> clampSentence)
+            Func<Material, string> clampSentence,
+            string coordinateDisabledBy = null)
         {
             var selectorProperty = texture + "UV";
             var transformProperty = texture + "_ST";
@@ -171,6 +176,14 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 conditions.Add(stochasticProperty);
             }
 
+            Func<Material, bool> readsBoundCoordinate = null;
+            if (coordinateDisabledBy != null)
+            {
+                conditions.Add(coordinateDisabledBy);
+                readsBoundCoordinate = material =>
+                    material.GetFloat(coordinateDisabledBy) == 0f;
+            }
+
             return new AtlasCompanionRoute(
                 texture,
                 sampler,
@@ -185,7 +198,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     selectorProperty,
                     stochasticProperty,
                     clampSentence,
-                    SelectorUse(selectorProperty, featureKeywords)));
+                    SelectorUse(selectorProperty, featureKeywords)),
+                selectorProperty,
+                readsBoundCoordinate);
         }
 
         private static Func<Material, string> UnheldValue(

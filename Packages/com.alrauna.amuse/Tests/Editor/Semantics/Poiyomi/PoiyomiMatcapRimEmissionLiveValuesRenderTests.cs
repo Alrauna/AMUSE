@@ -162,7 +162,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             Assert.That(
                 PoiyomiMatcapRimEmissionRoutes.UnheldRequiredValue(
-                    material),
+                    material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: the case material must hold" +
                 " every value that the reviewed route requires");
@@ -265,7 +265,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             Assert.That(
                 PoiyomiMatcapRimEmissionRoutes.UnheldRequiredValue(
-                    material),
+                    material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: the live material must hold" +
                 " every value that the reviewed route requires");
