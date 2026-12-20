@@ -240,7 +240,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap",
                     AtlasCompanionSampler.Member,
                     new[] { "_EMISSION" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask1",
                     AtlasCompanionSampler.Member,
@@ -250,7 +251,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap1",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_1" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled1"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask2",
                     AtlasCompanionSampler.Member,
@@ -260,7 +262,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap2",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_2" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled2"),
                 PoiyomiCompanionRoutes.Standard(
                     "_EmissionMask3",
                     AtlasCompanionSampler.Member,
@@ -270,7 +273,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     "_EmissionMap3",
                     AtlasCompanionSampler.Member,
                     new[] { "POI_EMISSION_3" },
-                    false),
+                    false,
+                    coordinateDisabledBy: "_EmissionCenterOutEnabled3"),
 
                 // The scrolling curves never move. The sample follows
                 // the map selector, and the scroll rule refuses an
@@ -329,11 +333,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// The table level required value function of the group. It
         /// checks the rules of record section 5 for the enabled
         /// keywords of the group and returns the first failing
-        /// sentence, or null.
+        /// sentence, or null. A rule that passes with a read of the
+        /// mesh channel UV1, UV2, or UV3 records that read.
         /// </summary>
-        internal static string UnheldRequiredValue(Material material)
+        internal static string UnheldRequiredValue(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
-            return MatcapBlendSentence(material)
+            return MatcapBlendSentence(material, meshChannelReads)
                 ?? CenterOutSentence(material)
                 ?? ScrollCurveSentence(material)
                 ?? SplitSentence(material);
@@ -473,7 +479,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         private static readonly string[] SplitChannels = { "G", "B", "A" };
 
-        private static string MatcapBlendSentence(Material material)
+        /// <summary>
+        /// A matcap blends its view coordinate toward the selected mesh
+        /// UV by the x and y of the blend vector. A blend vector with x
+        /// and y at 0 reads no mesh UV.
+        /// </summary>
+        private static string MatcapBlendSentence(
+            Material material, AtlasMeshChannelReads meshChannelReads)
         {
             foreach (var rule in MatcapBlendRules)
             {
@@ -482,15 +494,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     continue;
                 }
 
-                var selector = material.GetFloat(rule.UvToBlend);
-                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
+                var blend = material.GetVector(rule.BlendVector);
+                if (blend.x == 0f && blend.y == 0f)
                 {
                     continue;
                 }
 
-                var blend = material.GetVector(rule.BlendVector);
-                if (blend.x == 0f && blend.y == 0f)
+                var selector = material.GetFloat(rule.UvToBlend);
+                if (PoiyomiCompanionRoutes.IsOtherCoordinate(selector))
                 {
+                    meshChannelReads.Record(rule.UvToBlend, selector);
                     continue;
                 }
 
