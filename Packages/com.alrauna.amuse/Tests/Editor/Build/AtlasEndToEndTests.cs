@@ -784,6 +784,113 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
+        /// --- Falsifier 14: a lilToon UV tile discard on a missing UV1.
+        /// Unity feeds UV0 to a missing mesh channel. Two lilToon quads
+        /// that would share a page discard the vertices of tile 0_0 on
+        /// UV1, and their meshes have no UV1. The atlas rewrites UV0 into
+        /// the page, so every vertex would land in tile 0_0 and vanish.
+        /// Both uses must refuse with CoordinateChannelMissing and render
+        /// as before. ---
+        /// </summary>
+        [Test]
+        public void LilToonUdimDiscardOnAMissingUv1KeepsTheSourceRender()
+        {
+            RunLilToonUdimDiscardCase(false);
+        }
+
+        /// <summary>
+        /// The no-op guard of falsifier 14. The same quads with a real
+        /// UV1 share one page, and each renders as before.
+        /// </summary>
+        [Test]
+        public void LilToonUdimDiscardOnARealUv1SharesOnePage()
+        {
+            RunLilToonUdimDiscardCase(true);
+        }
+
+        private void RunLilToonUdimDiscardCase(bool meshHasUv1)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var materials = new[]
+                {
+                    NewAdmittedLilToonMaterial(
+                        "liltoon udim first",
+                        new Color32(220, 40, 40, 255),
+                        new Color32(40, 40, 220, 255)),
+                    NewAdmittedLilToonMaterial(
+                        "liltoon udim second",
+                        new Color32(40, 200, 60, 255),
+                        new Color32(220, 200, 40, 255)),
+                };
+                foreach (var material in materials)
+                {
+                    material.SetFloat("_UDIMDiscardCompile", 1f);
+                    material.SetFloat("_UDIMDiscardMode", 0f);
+                    material.SetFloat("_UDIMDiscardUV", 1f);
+                    material.SetFloat("_UDIMDiscardRow0_0", 1f);
+                }
+
+                var renderers = new MeshRenderer[materials.Length];
+                for (var index = 0; index < materials.Length; index++)
+                {
+                    var mesh = Track(NewQuadMesh());
+                    if (meshHasUv1)
+                    {
+                        mesh.SetUVs(1, new List<Vector2>(mesh.uv));
+                    }
+
+                    Assert.That(
+                        mesh.HasVertexAttribute(VertexAttribute.TexCoord1),
+                        Is.EqualTo(meshHasUv1),
+                        "fixture precondition: the UV1 channel");
+                    renderers[index] = NewQuadRenderer(
+                        root, "liltoon udim " + index, mesh, materials[index]);
+                }
+
+                var before = RenderEachQuad(renderers);
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+
+                Assert.That(context.Successful, Is.True,
+                    "fixture precondition: the build must complete");
+                Assert.That(
+                    LargestChannelDifference(before, RenderEachQuad(renderers)),
+                    Is.LessThanOrEqualTo(1),
+                    "each slot must render as its source did");
+                if (meshHasUv1)
+                {
+                    Assert.That(state.AtlasUseRefusals, Is.Empty);
+                    Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(2),
+                        "both uses must move onto the page");
+                    return;
+                }
+
+                Assert.That(
+                    state.AtlasUseRefusals.Select(record => record.Cause),
+                    Is.EqualTo(new[]
+                    {
+                        AtlasUseRefusal.CoordinateChannelMissing,
+                        AtlasUseRefusal.CoordinateChannelMissing,
+                    }));
+                Assert.That(
+                    state.AtlasUseRefusals[0].Detail,
+                    Does.Contain("'_UDIMDiscardUV'").And.Contain("UV1"));
+                Assert.That(renderers[0].sharedMaterial, Is.SameAs(materials[0]));
+                Assert.That(renderers[1].sharedMaterial, Is.SameAs(materials[1]));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        /// <summary>
         /// --- Falsifier: a companion page that keeps the source
         /// layout, or a page material that keeps the source emission
         /// map. Two lilToon quads with identical settings and their own

@@ -192,6 +192,15 @@ namespace Alrauna.Amuse.Editor.Build
             return "The mesh '" + mesh.name + "' has no UV0 channel.";
         }
 
+        internal static string CoordinateChannelMissing(
+            string selectorProperty, float value, int channel, Mesh mesh)
+        {
+            return "The property '" + selectorProperty + "' is " +
+                   Number(value) + ", so the shader reads UV" +
+                   Number(channel) + ". The mesh '" + mesh.name +
+                   "' has no UV" + Number(channel) + " channel.";
+        }
+
         internal static string EmptySubmesh(Mesh mesh, int submeshIndex)
         {
             return "Part " + Number(submeshIndex) + " of the mesh '" +

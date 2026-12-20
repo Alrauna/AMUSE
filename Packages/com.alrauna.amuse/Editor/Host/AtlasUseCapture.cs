@@ -81,10 +81,10 @@ namespace Alrauna.Amuse.Editor.Host
     /// row, the feature keywords, the required values, the assigned
     /// textures, the companion route values, property blocks
     /// renderer-wide first, animated route properties, the member
-    /// texture, the texture transform, the UV0 channel, the unit
-    /// square, and then the companion textures. An earlier check
-    /// therefore never reads state a later refusal would have made
-    /// unreachable.
+    /// texture, the texture transform, the UV0 channel, the mesh
+    /// channels that other reads need, the unit square, and then the
+    /// companion textures. An earlier check therefore never reads
+    /// state a later refusal would have made unreachable.
     /// </para>
     /// <para>
     /// The animation breadth is deliberately wider than an exact match.
@@ -319,7 +319,9 @@ namespace Alrauna.Amuse.Editor.Host
                 return;
             }
 
-            var unheldValue = table.UnheldRequiredValue(material);
+            var meshChannelReads = new AtlasMeshChannelReads();
+            var unheldValue = table.UnheldRequiredValue(
+                material, meshChannelReads);
             if (unheldValue != null)
             {
                 refusal = AtlasUseRefusal.RequiredValueNotHeld;
@@ -350,7 +352,7 @@ namespace Alrauna.Amuse.Editor.Host
 
             var outlineRow = table.HasOutlinePass(shaderRowName);
             var resolution = ResolveRouteTextures(
-                material, table, outlineRow, deadProperties);
+                material, table, outlineRow, deadProperties, meshChannelReads);
             if (resolution.Unlisted.Count > 0)
             {
                 refusal = AtlasUseRefusal.UnlistedTexture;
@@ -480,6 +482,18 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 refusal = AtlasUseRefusal.MissingRouteChannel;
                 detail = AtlasRefusalDetail.MissingRouteChannel(mesh);
+                return;
+            }
+
+            if (TryFindMissingChannelRead(
+                    mesh, meshChannelReads, out var missingRead))
+            {
+                refusal = AtlasUseRefusal.CoordinateChannelMissing;
+                detail = AtlasRefusalDetail.CoordinateChannelMissing(
+                    missingRead.SelectorProperty,
+                    missingRead.Value,
+                    missingRead.Channel,
+                    mesh);
                 return;
             }
 
@@ -1270,7 +1284,10 @@ namespace Alrauna.Amuse.Editor.Host
         /// texture without a route is unlisted. A companion route asks
         /// the material how it uses the texture. An inert texture
         /// leaves the key, unless a VRChat fallback shader can read
-        /// the texture under its Standard name. A UV0 texture leaves
+        /// the texture under its Standard name. An assigned texture on
+        /// another coordinate stays keyed, and a route that names a
+        /// coordinate selector records its read of the mesh channel
+        /// UV1, UV2, or UV3. A UV0 texture leaves
         /// the key and waits for the companion checks. A null texture
         /// on a UV0 route stays in the key, so a material without the
         /// texture never joins a group whose page material binds one.
@@ -1279,7 +1296,8 @@ namespace Alrauna.Amuse.Editor.Host
             Material material,
             AtlasRouteTable table,
             bool outlineRow,
-            ISet<string> deadProperties)
+            ISet<string> deadProperties,
+            AtlasMeshChannelReads meshChannelReads)
         {
             var resolution = new AtlasRouteResolution();
             var shader = material.shader;
@@ -1357,6 +1375,16 @@ namespace Alrauna.Amuse.Editor.Host
 
                         break;
                     case AtlasRouteUse.OtherCoordinates:
+                        // An empty slot binds a uniform default
+                        // texture, so the sample coordinate does not
+                        // matter. A table rule records a coordinate
+                        // read that runs without a texture, such as
+                        // the lilToon Main2nd decal mask.
+                        if (texture != null)
+                        {
+                            route.RecordBoundCoordinate(material, meshChannelReads);
+                        }
+
                         break;
                     case AtlasRouteUse.Uv0:
                         if (texture != null)
@@ -1374,6 +1402,56 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return resolution;
+        }
+
+        /// <summary>
+        /// The first recorded read whose mesh channel the mesh lacks.
+        /// Unity feeds UV0 to a shader input whose mesh channel is
+        /// missing, and the atlas rewrites UV0, so such a read would
+        /// follow the page coordinates.
+        /// </summary>
+        private static bool TryFindMissingChannelRead(
+            Mesh mesh,
+            AtlasMeshChannelReads meshChannelReads,
+            out (string SelectorProperty, float Value, int Channel) missingRead)
+        {
+            foreach (var read in meshChannelReads.Reads)
+            {
+                if (!mesh.HasVertexAttribute(TexCoordOf(read.Channel)))
+                {
+                    missingRead = read;
+                    return true;
+                }
+            }
+
+            missingRead = default;
+            return false;
+        }
+
+        private static UnityEngine.Rendering.VertexAttribute TexCoordOf(
+            int channel)
+        {
+            switch (channel)
+            {
+                case 1:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord1;
+                case 2:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord2;
+                case 3:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord3;
+                case 4:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord4;
+                case 5:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord5;
+                case 6:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord6;
+                case 7:
+                    return UnityEngine.Rendering.VertexAttribute.TexCoord7;
+                default:
+                    throw new InvalidOperationException(
+                        "The mesh channel UV" + channel +
+                        " is not a channel that a selector reads.");
+            }
         }
 
         private static bool Lists(
