@@ -175,6 +175,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 case SlotTransformOutcome.AlreadyOpaque:
                 case SlotTransformOutcome.CoverageBelowMinimum:
                     return RowText.UntouchableSlotSentence(verdict.TotalTriangles);
+                case SlotTransformOutcome.OpaqueConversionRefused:
                 case SlotTransformOutcome.AnisotropyDifferences:
                     return RowText.RefusedSlotSentence();
                 default:

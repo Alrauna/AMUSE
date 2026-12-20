@@ -175,7 +175,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static PoiyomiAdmittedSource ReleaseMainRow()
         {
             return PoiyomiSourceAttestation.AdmittedSources().Single(
-                row => row.ShaderName == ".poiyomi/Poiyomi Toon");
+                row => row.ShaderName == ".poiyomi/Poiyomi Toon" &&
+                    row.Generation == PoiyomiShaderGeneration.V93);
         }
 
         private static PoiyomiAdmittedSource BundledMainRow()
@@ -335,6 +336,128 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Is.False,
                 "an absent or empty name tag never attests a locked " +
                 "original");
+        }
+
+        // --- Falsifier 3: locked-original admission by name only. ---
+        // The 10.0 main shader carries the same name as the 9.3.64
+        // release row, and that row admits locked originals. A gate that
+        // reads the name tag alone admits every locked 10.0 material and
+        // sends it to the 9.3 reproduction. Both measured releases now
+        // admit locked originals and take the 10.0 rules. The dry run
+        // can defer the shared name until the mirror checks the bytes.
+        // This stand-in uses a synthetic locked
+        // shader with the Thry identity tags of the installed 10.0 file.
+        [Test]
+        public void ALockedTenZeroMaterialAttestsOnlyThroughAnAdmittedTenZeroRow()
+        {
+            var row = TenZeroMainRow();
+            Assert.That(
+                row.ShaderName,
+                Is.EqualTo(ReleaseMainRow().ShaderName),
+                "fixture precondition: the 10.0 main row shares the name " +
+                "of the 9.3.64 release row");
+            Assert.That(
+                ReleaseMainRow().LockedOriginalAdmitted, Is.True,
+                "fixture precondition: the name alone would pass");
+
+            Assert.That(
+                LockedMaterialIdentity.AttestsLockedOriginal(
+                    row.ShaderName, EvidenceOf(row)),
+                Is.True,
+                "the measured 10.0 main row admits locked originals");
+            Assert.That(
+                PoiyomiSourceAttestation.LockedSourceGeneration(
+                    row.ShaderName, row.AssetGuid, row.NormalizedSourceHash),
+                Is.EqualTo(PoiyomiShaderGeneration.V100),
+                "an admitted 10.0 original takes the 10.0 rules");
+            Assert.That(
+                PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                    row.ShaderName, row.AssetGuid),
+                Is.True,
+                "both releases with this name and GUID admit locked originals");
+            Assert.That(
+                PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                    ReleaseMainRow().ShaderName,
+                    ReleaseMainRow().AssetGuid),
+                Is.True,
+                "no-op guard: the release identity still passes");
+            Assert.That(
+                PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                    row.ShaderName, null),
+                Is.True,
+                "every measured row with this name admits locked originals");
+
+            var material = NewTenZeroLockedMaterial(row);
+            Assert.That(LockedMaterialIdentity.OriginalShaderAttested(material), Is.True);
+            Assert.That(LockedMaterialIdentity.PreCheckRefusal(material), Is.EqualTo(RendererAnalysisRefusal.None));
+        }
+
+        private const string TenZeroLockedStandInShaderName =
+            "Hidden/Locked/Alrauna/AmuseTests/TenZeroPrecheckStandIn";
+
+        /// <summary>
+        /// Resolve the installed row independently of lock admission.
+        /// </summary>
+        private static PoiyomiAdmittedSource TenZeroMainRow()
+        {
+            var guid = PoiyomiSourceAttestation.TenZeroMainShaderGuid;
+            var path = AssetDatabase.GUIDToAssetPath(guid);
+            Assert.That(
+                path, Is.Not.Empty,
+                "fixture precondition: the installed 10.0 shader must " +
+                "resolve from its row GUID");
+            var hash = PoiyomiSourceAttestation.ComputeNormalizedSourceHash(
+                System.IO.File.ReadAllText(path, System.Text.Encoding.UTF8));
+            Assert.That(
+                PoiyomiSourceAttestation.TryMatchAdmittedSource(
+                    PoiyomiSourceAttestation.PoiyomiToonShaderName,
+                    guid,
+                    hash,
+                    out var row),
+                Is.True,
+                "fixture precondition: the installed 10.0 bytes match a " +
+                "measured row");
+            Assert.That(
+                row.Generation, Is.EqualTo(PoiyomiShaderGeneration.V100));
+            return row;
+        }
+
+        private Material NewTenZeroLockedMaterial(PoiyomiAdmittedSource row)
+        {
+            var assetPath = AssetDatabase.GUIDToAssetPath(row.AssetGuid);
+            Assert.That(
+                assetPath, Is.Not.Empty,
+                "fixture precondition: the installed 10.0 shader must " +
+                "resolve from its row GUID");
+
+            var lockedShader = Shader.Find(TenZeroLockedStandInShaderName);
+            if (lockedShader == null)
+            {
+                _scope.EnsureTempFolder();
+                lockedShader = TestShaderWriter.WriteStandInShader(
+                    TempFolder + "/ten_zero_precheck_stand_in.shader",
+                    TenZeroLockedStandInShaderName,
+                    "_ShaderOptimizerEnabled " +
+                    "(\"Shader Optimizer Enabled\", Float) = 0");
+            }
+
+            var material = _scope.Track(new Material(lockedShader));
+            material.SetFloat(
+                LockedMaterialIdentity.OptimizerEnabledPropertyName, 1f);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderTagName,
+                row.ShaderName);
+            material.SetOverrideTag(
+                LockedMaterialIdentity.OriginalShaderGuidTagName,
+                row.AssetGuid);
+
+            Assert.That(
+                LockedMaterialIdentity.RecognizedLockedIdentity(material),
+                Is.True,
+                "the fixture must carry the recognized locked identity, " +
+                "or the pin proves nothing");
+
+            return material;
         }
     }
 }

@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -293,6 +294,76 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AssertNothingMoves(
                 KeywordOnlyFeature("POIBS_ENABLE", "_BSSEnabled", 0f),
                 SetEmissionMapScaleOffsetBlock);
+        }
+
+        // --- Falsifier 18: the keyword gates over a capture without
+        // keywords (H11) ------------------------------------------------------
+        //
+        // A capture under a request that gathered no keywords holds an
+        // empty keyword list, which proves no keyword off. A wrong
+        // implementation reads the empty list as "DISTORT and
+        // POIBS_ENABLE are off" and proves alpha 1 for a material that
+        // draws with one of them. The guard capture with keywords shows
+        // the same material reaches the keyword gate: it refuses with the
+        // keyword on and proves with the keyword off.
+
+        [TestCase("DISTORT", "_EnableDissolve", true)]
+        [TestCase("POIBS_ENABLE", "_BSSEnabled", true)]
+        [TestCase("DISTORT", "_EnableDissolve", false)]
+        public void ACaptureWithoutKeywordFactsRefusesTheKeywordGates(
+            string keyword, string toggle, bool keywordOn)
+        {
+            var material = KeywordOnlyFeature(
+                keyword, toggle, 0f, keywordOn);
+            var request = PoiyomiMaterialSemantics.AlphaEvidenceRequest;
+
+            var withKeywords = CaptureAlphaEvidence(material, request);
+            Assert.That(withKeywords.HasKeywords, Is.True);
+            var guard = PoiyomiMaterialSemantics.InterpretVerifiedAlpha(
+                withKeywords, out var guardReason);
+            Assert.That(
+                guard.IsComplete, Is.EqualTo(!keywordOn),
+                "fixture precondition: only the keyword decides the guard");
+            if (keywordOn)
+            {
+                Assert.That(guardReason.Property, Is.EqualTo(keyword));
+            }
+
+            var withoutKeywords = CaptureAlphaEvidence(
+                material, WithoutKeywords(request));
+            Assert.That(withoutKeywords.HasKeywords, Is.False);
+            var alpha = PoiyomiMaterialSemantics.InterpretVerifiedAlpha(
+                withoutKeywords, out var reason);
+            Assert.That(
+                alpha.IsComplete, Is.False,
+                "an unread keyword set proves no keyword off");
+            Assert.That(reason.Property, Is.EqualTo("DISTORT"));
+        }
+
+        private static CapturedMaterialEvidence CaptureAlphaEvidence(
+            Material material, MaterialEvidenceRequest request)
+        {
+            return UnityMaterialEvidenceCapture.Capture(new[]
+            {
+                new MaterialEvidenceCaptureInput(
+                    material, request,
+                    PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                        material, false)),
+            })[0];
+        }
+
+        private static MaterialEvidenceRequest WithoutKeywords(
+            MaterialEvidenceRequest request)
+        {
+            return new MaterialEvidenceRequest(
+                request.ShaderName,
+                request.ActiveColorSpace,
+                request.PresenceProperties,
+                request.ScalarProperties,
+                request.ColorProperties,
+                request.VectorProperties,
+                request.TextureProperties,
+                captureKeywords: false);
         }
 
         private static void SetEmissionMapScaleOffsetBlock(Renderer renderer)

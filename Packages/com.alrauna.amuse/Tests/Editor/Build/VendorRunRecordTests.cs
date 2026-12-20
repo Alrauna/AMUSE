@@ -160,6 +160,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 VendorOptInGate.DaoIntegration,
                 VendorOptInGate.ProductionOrderDispatch,
                 VendorOptInGate.RealLacPass,
+                VendorOptInGate.Poiyomi10032,
             };
             var saved = new string[variables.Length];
             for (var i = 0; i < variables.Length; i++)
@@ -190,6 +191,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(report,
                     Does.Contain("RealLacPassGroundCheckTests"),
                     "every mapped gated fixture must be named");
+                Assert.That(report,
+                    Does.Contain("Poiyomi100PatchQualificationTests"),
+                    "the patch run must be distinguishable from the normal run");
                 foreach (var variable in variables)
                 {
                     Assert.That(report, Does.Contain(variable),
@@ -272,6 +276,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 VendorOptInGate.DaoIntegration,
                 VendorOptInGate.ProductionOrderDispatch,
                 VendorOptInGate.RealLacPass,
+                VendorOptInGate.Poiyomi10032,
             };
             var saved = new string[variables.Length];
             for (var i = 0; i < variables.Length; i++)

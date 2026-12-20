@@ -232,7 +232,8 @@ namespace Alrauna.Amuse.Editor.Host
                     textureEntries,
                     new ReadOnlyCollection<CapturedTextureEvidence>(
                         distinctTextures),
-                    material.Keywords);
+                    material.Keywords,
+                    material.HasKeywords);
             }
 
             return new ReadOnlyCollection<CapturedMaterialEvidence>(results);
@@ -282,6 +283,7 @@ namespace Alrauna.Amuse.Editor.Host
                 Keywords = request.CaptureKeywords
                     ? CaptureKeywords(material, isLive)
                     : Array.Empty<string>(),
+                HasKeywords = isLive && request.CaptureKeywords,
                 Presence = CapturePresence(request, facts),
                 Scalars = CaptureScalars(material, request, facts),
                 Colors = CaptureColors(material, request, facts),
@@ -715,6 +717,7 @@ namespace Alrauna.Amuse.Editor.Host
             internal bool HasActiveColorSpace;
             internal ColorSpace ActiveColorSpace;
             internal string[] Keywords = Array.Empty<string>();
+            internal bool HasKeywords;
             internal CapturedMaterialEvidence.PresenceEntry[] Presence;
             internal CapturedMaterialEvidence.ScalarEntry[] Scalars;
             internal CapturedMaterialEvidence.ColorEntry[] Colors;

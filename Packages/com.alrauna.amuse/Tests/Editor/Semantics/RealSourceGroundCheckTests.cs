@@ -3,6 +3,7 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -328,8 +329,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     "the verified evidence must carry the shader the " +
                     "pinned GUID loaded");
                 Assert.That(
-                    PoiyomiSourceAttestation.IsLockedOriginalAdmittedName(
-                        mainShader.name),
+                    PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                        mainShader.name, mainEvidence.AssetGuid),
                     Is.True,
                     "the admitted row of the installed bundled main " +
                     "shader must admit locked originals");
@@ -354,8 +355,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     "the verified evidence must carry the shader the " +
                     "pinned GUID loaded");
                 Assert.That(
-                    PoiyomiSourceAttestation.IsLockedOriginalAdmittedName(
-                        twoPassShader.name),
+                    PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
+                        twoPassShader.name, twoPassEvidence.AssetGuid),
                     Is.True,
                     "the admitted row of the installed bundled two-pass " +
                     "shader must admit locked originals");
@@ -368,7 +369,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         }
 
         [Test]
-        public void RealPoiyomiTenMaterialAnswersUnattested()
+        public void RealPoiyomiTenMaterialReachesOnlyTheTenZeroAlphaRules()
         {
             var tenXShader = Shader.Find(
                 PoiyomiSourceAttestation.PoiyomiToonShaderName);
@@ -396,6 +397,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     Is.True,
                     "the release name is an admitted Poiyomi name");
 
+                // The installed 10.0 file matches its measured 10.0 row
+                // (2026-12-17 Poiyomi 10.0 row measurement), so the 9.3
+                // alpha gate refuses it for its generation.
                 var evidence = PoiyomiSourceAttestation
                     .GatherAlphaSourceEvidence(
                         tenXShader,
@@ -406,36 +410,43 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                     PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
                         evidence, out var diagnostic),
                     Is.False,
-                    "a real Poiyomi 10.x material must answer unattested");
+                    "a real Poiyomi 10.x material must not reach the 9.3 " +
+                    "alpha rules");
                 Assert.That(
                     diagnostic?.Code,
                     Is.EqualTo(
-                        PoiyomiSemanticDiagnosticCode.MissingSourceEvidence),
-                    "the 10.x shader fails the GUID gate of the admitted " +
-                    "rows");
+                        PoiyomiSemanticDiagnosticCode.UnsupportedShader));
                 Assert.That(
                     diagnostic?.Detail,
-                    Does.Contain("GUID"),
-                    "the refusal must name the GUID gate");
+                    Does.Contain("generation"),
+                    "the refusal must name the generation gate");
 
+                // The 10.0.29 row admits the 10.0 alpha frontend
+                // (2026-12-18 Poiyomi 10.0 alpha review), so the slot
+                // proves the forced-opaque default through the 10.0 rules.
                 var success = UnityMaterialSemantics
                     .TryCaptureClosedAlphaMaterials(
                         new[] { material },
                         new[] { CapturedAlphaMaterialFamily.Poiyomi },
-                        PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                        Poiyomi100MaterialSemantics.CaptureRequest,
                         AlphaPolicyBounds.Inert,
                         out var outcome,
                         RegisteredSourceIdentity.Resolve);
                 Assert.That(success, Is.True);
                 Assert.That(
-                    outcome.Captured, Is.Empty,
-                    "the production capture must not admit the 10.x " +
-                    "material");
+                    outcome.Captured, Has.Count.EqualTo(1),
+                    "the production capture admits the measured source");
                 Assert.That(
-                    outcome.UnattestedOrdinals,
-                    Is.EqualTo(new[] { 0 }),
-                    "the production capture must name the 10.x material " +
-                    "unattested");
+                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
+                        outcome.Captured[0]),
+                    Is.True);
+                var analysis = UnityMaterialSemantics.AnalyzeAlphaMaterial(
+                    outcome.Captured[0]);
+                Assert.That(analysis.Semantics.Alpha.IsComplete, Is.True);
+                Assert.That(
+                    analysis.Semantics.Alpha.GetCompleteValue()
+                        .GetConstantValue(),
+                    Is.EqualTo(1f));
             }
             finally
             {

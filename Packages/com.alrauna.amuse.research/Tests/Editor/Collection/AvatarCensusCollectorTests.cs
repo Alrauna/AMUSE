@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Research.Census;
 using Alrauna.Amuse.Research.Collection;
 using NUnit.Framework;
@@ -115,6 +116,32 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
 
             Assert.That(observed.AssetPath, Is.Null);
             Assert.That(observed.AssetGuid, Is.Null);
+        }
+
+        [TestCase(PoiyomiSourceAttestation.TenZeroMainShaderGuid)]
+        [TestCase(PoiyomiSourceAttestation.TenZeroTwoPassShaderGuid)]
+        public void OnlyVerifiedTenZeroMaterialsCountAsPoiyomi(string guid)
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(
+                AssetDatabase.GUIDToAssetPath(guid));
+            Assert.That(shader, Is.Not.Null);
+            var unlocked = _scene.NewMaterial(shader, "Unlocked");
+            var locked = _scene.NewMaterial(shader, "Locked");
+            Assert.That(locked.HasProperty("_ShaderOptimizerEnabled"), Is.True);
+            locked.SetFloat("_ShaderOptimizerEnabled", 1f);
+
+            // Same installed file, different identity verdicts. Neither the
+            // GUID nor the shader name alone attests a material.
+            var root = _scene.NewRoot("Avatar");
+            _scene.NewMeshRenderer(
+                root, "Mesh", _scene.NewTriangleMesh(2), unlocked, locked);
+            var submeshes = AvatarCensusCollector.Collect(root, null)
+                .Renderers[0].Submeshes;
+
+            Assert.That(submeshes[0].ShaderFamilyAttestation,
+                Is.EqualTo(ShaderFamilyAttestation.Poiyomi));
+            Assert.That(submeshes[1].ShaderFamilyAttestation,
+                Is.EqualTo(ShaderFamilyAttestation.None));
         }
 
         [Test]

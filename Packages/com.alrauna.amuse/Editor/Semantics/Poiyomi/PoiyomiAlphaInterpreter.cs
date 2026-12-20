@@ -449,12 +449,18 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         /// <summary>
         /// Returns the first named keyword the captured keyword set enables,
-        /// or null. Every alpha request captures keywords.
+        /// or null. A capture that holds no keyword facts returns the first
+        /// named keyword: an unread keyword set proves nothing off.
         /// </summary>
         private static string FirstEnabledKeyword(
             CapturedMaterialEvidence evidence,
             string[] keywords)
         {
+            if (!evidence.HasKeywords)
+            {
+                return keywords[0];
+            }
+
             foreach (var keyword in keywords)
             {
                 foreach (var enabled in evidence.Keywords)

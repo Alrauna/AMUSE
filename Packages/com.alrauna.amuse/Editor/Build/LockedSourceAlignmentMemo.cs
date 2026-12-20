@@ -40,7 +40,12 @@ namespace Alrauna.Amuse.Editor.Build
         /// Returns the aligned facts of the pair, aligned again only when
         /// either file changed since the last call (A8.4). A refusal is
         /// memoized like a success, because the key already covers every
-        /// input of the alignment.
+        /// input of the alignment. The alignment runs the rules of the
+        /// original's generation, which
+        /// <see cref="PoiyomiSourceAttestation.LockedSourceGeneration"/>
+        /// reads. The key covers that input too, because the original
+        /// path binds the GUID and the digest binds the name and the
+        /// hash.
         /// </summary>
         internal static LockedSourceAlignmentResult GetOrAlign(
             Shader generated,
@@ -67,8 +72,15 @@ namespace Alrauna.Amuse.Editor.Build
                 return entry.Result;
             }
 
+            var hasGuid = AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
+                original, out var originalGuid, out long _);
+            var generation = PoiyomiSourceAttestation.LockedSourceGeneration(
+                original.name,
+                hasGuid ? originalGuid.ToLowerInvariant() : null,
+                PoiyomiSourceAttestation.ComputeNormalizedSourceHash(
+                    originalText));
             var result = PoiyomiLockedSourceAlignment.Align(
-                originalText, generatedText, properties);
+                originalText, generatedText, properties, generation);
             Entries[generatedPath] = new Entry
             {
                 Key = key,

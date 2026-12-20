@@ -44,6 +44,15 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// slot refusal value differs: retention, not missing support.
         /// </summary>
         FeatureRetention,
+
+        /// <summary>
+        /// The material's shader source matches a measured Poiyomi 10.0
+        /// row, but no alpha frontend has reviewed that row yet. 10.0
+        /// does not reuse the 9.3 alpha rules, so the alpha stays Unknown
+        /// (2026-12-17 Poiyomi 10.0 row measurement, docs/decisions.md
+        /// "Attestation").
+        /// </summary>
+        RowNotAdmittedForAlpha,
     }
 
     /// <summary>
@@ -68,8 +77,8 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal string Property { get; }
 
         /// <summary>The live shader name captured at capture time. Set for
-        /// the two shader kinds, null for UnsupportedFeature and
-        /// UnsupportedMultiState.</summary>
+        /// the three shader kinds (UnsupportedShader, UnattestedShader, and
+        /// RowNotAdmittedForAlpha), null for every other kind.</summary>
         internal string ShaderName { get; }
 
         private AlphaUnknownReason(
@@ -117,6 +126,16 @@ namespace Alrauna.Amuse.Editor.Semantics
         {
             return new AlphaUnknownReason(
                 AlphaUnknownKind.UnsupportedMultiState, feature, null, null);
+        }
+
+        internal static AlphaUnknownReason RowNotAdmittedForAlpha(
+            string shaderName)
+        {
+            return new AlphaUnknownReason(
+                AlphaUnknownKind.RowNotAdmittedForAlpha,
+                null,
+                null,
+                shaderName);
         }
     }
 }

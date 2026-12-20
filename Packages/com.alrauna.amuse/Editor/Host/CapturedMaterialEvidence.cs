@@ -212,6 +212,14 @@ namespace Alrauna.Amuse.Editor.Host
         /// </summary>
         internal IReadOnlyList<string> Keywords => _keywords;
 
+        /// <summary>
+        /// Whether a request gathered the keyword set of a live material.
+        /// An empty <see cref="Keywords"/> proves no keyword off unless this
+        /// is true, because a capture that never read the keywords also
+        /// holds an empty set.
+        /// </summary>
+        internal bool HasKeywords { get; }
+
         internal IReadOnlyCollection<CapturedTextureEvidence> Textures { get; }
 
         /// <summary>
@@ -245,7 +253,8 @@ namespace Alrauna.Amuse.Editor.Host
             VectorEntry[] vectors,
             TextureEntry[] textureAssignments,
             IReadOnlyCollection<CapturedTextureEvidence> textures,
-            string[] keywords = null)
+            string[] keywords = null,
+            bool hasKeywords = false)
         {
             HasShaderName = hasShaderName;
             ShaderName = shaderName;
@@ -265,6 +274,7 @@ namespace Alrauna.Amuse.Editor.Host
             _vectors = vectors;
             _textureAssignments = textureAssignments;
             _keywords = keywords ?? Array.Empty<string>();
+            HasKeywords = hasKeywords;
             Textures = textures;
             CaptureRefusals = AggregateCaptureRefusals(textureAssignments);
         }
@@ -505,7 +515,8 @@ namespace Alrauna.Amuse.Editor.Host
                 vectors,
                 _textureAssignments,
                 Textures,
-                _keywords);
+                _keywords,
+                HasKeywords);
         }
 
         private static void ValidatePropertyName(string name)

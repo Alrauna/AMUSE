@@ -6,6 +6,7 @@ using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -26,7 +27,12 @@ namespace Alrauna.Amuse.Editor.Build
             out Material opaque,
             out bool depthTestDivergence,
             out bool premultiplyNormalization,
-            out string refusedDetail)
+            out string refusedDetail,
+            CapturedAnimationEvidence animation = null,
+            Poiyomi100ColorEvidence.Use? color = null,
+            string rendererPath = null,
+            string rendererTypeName = null,
+            bool preview = false)
         {
             opaque = null;
             depthTestDivergence = false;
@@ -72,7 +78,7 @@ namespace Alrauna.Amuse.Editor.Build
                                     multiMode, allowDepthTestChange);
                         if (!TryMapLilToonOutcome(
                                 multiEligibility,
-                                () => preparedOpaque ??
+                                () => preview ? null : preparedOpaque ??
                                     LilToonOpaqueTarget
                                         .PrepareCanonicalOpaqueClone(
                                             live, derived),
@@ -151,7 +157,7 @@ namespace Alrauna.Amuse.Editor.Build
                                     allowDepthTestChange);
                         if (!TryMapLilToonOutcome(
                                 eligibility,
-                                () => preparedOpaque ??
+                                () => preview ? null : preparedOpaque ??
                                     LilToonOpaqueTarget
                                         .PrepareCanonicalOpaqueClone(
                                             live, derived),
@@ -177,6 +183,33 @@ namespace Alrauna.Amuse.Editor.Build
                     if (admission != AlphaSeparationSlotRefusal.None)
                     {
                         return admission;
+                    }
+
+                    // An admitted 10.0 record converts through the 10.0
+                    // conversion, before the verified-fixture seam, which
+                    // stands in for 9.3 originals only (2026-12-18 Poiyomi
+                    // 10.0 alpha review, docs/decisions.md "Attestation").
+                    if (UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(
+                            captured))
+                    {
+                        if (color.HasValue)
+                        {
+                            derived = color.Value.Effective(derived);
+                            var refusal = color.Value.Check(true, animation, rendererPath, rendererTypeName);
+                            if (refusal != AlphaSeparationSlotRefusal.None) return refusal;
+                        }
+
+                        return ConvertTenZeroPoiyomi(
+                            live,
+                            derived,
+                            preparedOpaque,
+                            allowDepthTestChange,
+                            color?.ConvertedMode ?? 0f,
+                            preview,
+                            out opaque,
+                            out depthTestDivergence,
+                            out premultiplyNormalization,
+                            out refusedDetail);
                     }
 
                     if (poiyomiConversion != null)
@@ -226,7 +259,11 @@ namespace Alrauna.Amuse.Editor.Build
                                     derived, queue, renderType,
                                     allowDepthTestChange);
                         if (!TryMapPoiyomiOutcome(
-                                eligibility, live, preparedOpaque,
+                                eligibility,
+                                live,
+                                () => preview ? null : preparedOpaque ??
+                                    PoiyomiOpaqueConversion
+                                        .PrepareCanonicalOpaqueClone(live),
                                 out opaque,
                                 out var poiyomiRefusal,
                                 out depthTestDivergence,
@@ -244,6 +281,55 @@ namespace Alrauna.Amuse.Editor.Build
                     return AlphaSeparationSlotRefusal
                         .OpaqueConversionUnsupportedFamily;
             }
+        }
+
+        private static AlphaSeparationSlotRefusal ConvertTenZeroPoiyomi(
+            Material live,
+            CapturedMaterialEvidence derived,
+            Material preparedOpaque,
+            bool allowDepthTestChange,
+            float destinationMode,
+            bool preview,
+            out Material opaque,
+            out bool depthTestDivergence,
+            out bool premultiplyNormalization,
+            out string refusedDetail)
+        {
+            refusedDetail = null;
+            EffectiveRenderState.ReadEffectiveRenderState(
+                live, out var queue, out var renderType);
+            var sourceEvidence =
+                Poiyomi100OpaqueConversion.GatherConversionSourceEvidence(
+                    live.shader, derived);
+            if (!Poiyomi100OpaqueConversion.TryVerifyConversionIdentity(
+                    sourceEvidence, out var identityDiagnostic))
+            {
+                opaque = null;
+                depthTestDivergence = false;
+                premultiplyNormalization = false;
+                refusedDetail = "SourceIdentity." + identityDiagnostic.Code;
+                return AlphaSeparationSlotRefusal.OpaqueConversionRefused;
+            }
+
+            var eligibility =
+                Poiyomi100OpaqueConversion.EvaluateVerifiedEligibility(
+                    derived, queue, renderType, allowDepthTestChange, destinationMode);
+            if (!TryMapPoiyomiOutcome(
+                    eligibility,
+                    live,
+                    () => preview ? null : preparedOpaque ??
+                        Poiyomi100OpaqueConversion
+                            .PrepareCanonicalOpaqueClone(live),
+                    out opaque,
+                    out var refusal,
+                    out depthTestDivergence,
+                    out premultiplyNormalization))
+            {
+                refusedDetail = refusal.ToString();
+                return AlphaSeparationSlotRefusal.OpaqueConversionRefused;
+            }
+
+            return AlphaSeparationSlotRefusal.None;
         }
 
         internal static bool TryMapLilToonOutcome(
@@ -271,7 +357,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal static bool TryMapPoiyomiOutcome(
             PoiyomiOpaqueConversionEligibility eligibility,
             Material live,
-            Material preparedOpaque,
+            Func<Material> createClone,
             out Material opaque,
             out PoiyomiOpaqueConversionRefusal refusal,
             out bool depthTestDivergence,
@@ -286,9 +372,7 @@ namespace Alrauna.Amuse.Editor.Build
                     premultiplyNormalization = false;
                     return true;
                 case PoiyomiOpaqueConversionOutcome.Convertible:
-                    opaque = preparedOpaque ??
-                        PoiyomiOpaqueConversion.PrepareCanonicalOpaqueClone(
-                            live);
+                    opaque = createClone();
                     refusal = PoiyomiOpaqueConversionRefusal.None;
                     depthTestDivergence = eligibility.DepthTestDivergence;
                     premultiplyNormalization =
@@ -310,10 +394,16 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyCollection<string> conversionPropertyNames,
             out CapturedMaterialEvidence derived)
         {
+            // Only preset writes can be overwritten. The extra ForwardAdd
+            // inputs are read, never written, and have their own proof.
+            var tenZero =
+                UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
             if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
                     captured,
                     conversionBindings,
-                    ConversionRequestForFamily(captured.Family),
+                    tenZero
+                        ? Poiyomi100OpaqueConversion.ConversionEvidenceRequest
+                        : ConversionRequestForFamily(captured.Family),
                     out derived,
                     out _,
                     UnityAnimationEvidenceCapture.TextureScaleOffsetSuffix))
@@ -322,8 +412,9 @@ namespace Alrauna.Amuse.Editor.Build
                     .ConversionStateNotAdmitted;
             }
 
-            foreach (var (property, canonicalValue) in
-                         CanonicalPropertiesForFamily(captured.Family))
+            foreach (var (property, canonicalValue) in tenZero
+                         ? Poiyomi100OpaqueConversion.OpaqueWrites
+                         : CanonicalPropertiesForFamily(captured.Family))
             {
                 if (!conversionPropertyNames.Contains(property))
                 {
@@ -342,7 +433,13 @@ namespace Alrauna.Amuse.Editor.Build
             return AlphaSeparationSlotRefusal.None;
         }
 
-        internal static MaterialEvidenceRequest ConversionRequestForFamily(
+        internal static MaterialEvidenceRequest ConversionBindingRequestFor(CapturedAlphaMaterial material) =>
+            material.Family == CapturedAlphaMaterialFamily.Poiyomi &&
+            UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(material)
+                ? Poiyomi100OpaqueConversion.WriteRequest
+                : ConversionRequestForFamily(material.Family);
+
+        private static MaterialEvidenceRequest ConversionRequestForFamily(
             CapturedAlphaMaterialFamily family)
         {
             switch (family)

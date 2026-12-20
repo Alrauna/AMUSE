@@ -168,13 +168,32 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
         }
 
         [Test]
+        public void BorrowingThePoiyomiNameDoesNotAttestAnUnknownShader()
+        {
+            var shader = UnityEditor.ShaderUtil.CreateShaderAsset(
+                "Shader \".poiyomi/Poiyomi Toon\" { SubShader { Pass { } } }");
+            var material = new UnityEngine.Material(shader);
+            try
+            {
+                Assert.That(shader.name, Is.EqualTo(".poiyomi/Poiyomi Toon"));
+                Assert.That(new CensusShaderFamily().Of(material),
+                    Is.EqualTo(ShaderFamilyAttestation.None));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(shader);
+            }
+        }
+
+        [Test]
         public void AmuseDeclaresNoShaderFrontendTheCensusDoesNotMeasure()
         {
             // The census names Poiyomi and lilToon directly in its attestation
             // trial; production depends on no naming convention. This is the
-            // other half of that bargain: a pin against a literal, so a third
-            // vendor adapter fails here in the commit that adds it and a person
-            // decides whether the census should measure it.
+            // other half of that bargain: pin every namespace, even when
+            // another frontend (V100) measures the same family (Poiyomi).
+            // A new namespace must trigger an explicit coverage decision.
             //
             // Blind spot, recorded rather than hidden: a frontend added inside
             // an existing vendor namespace creates no new namespace and would
@@ -200,6 +219,7 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
                 {
                     "Alrauna.Amuse.Editor.Semantics.LilToon",
                     "Alrauna.Amuse.Editor.Semantics.Poiyomi",
+                    "Alrauna.Amuse.Editor.Semantics.Poiyomi.V100",
                 },
                 namespaces);
         }

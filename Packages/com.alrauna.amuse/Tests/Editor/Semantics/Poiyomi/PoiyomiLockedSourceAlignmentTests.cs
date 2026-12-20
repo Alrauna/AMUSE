@@ -363,7 +363,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             string generated,
             IReadOnlyList<LockedSourceProperty> properties)
         {
-            return PoiyomiLockedSourceAlignment.Align(original, generated, properties);
+            return PoiyomiLockedSourceAlignment.Align(
+                original, generated, properties, PoiyomiShaderGeneration.V93);
         }
 
         private static int LineOf(string text, string needle)
@@ -665,12 +666,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 ("_P (\"P\"", "_P_S (\"P\""));
             var properties = new[] { Prop("_P", ShaderPropertyType.Float) };
             var bundled = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Bundled9364);
+                original, generated, properties, PoiyomiLockEra.Bundled9364, PoiyomiShaderGeneration.V93);
             Assert.That(bundled.Succeeded, Is.True, bundled.RefusalDetail ?? "refused");
             Assert.That(bundled.Source.States["_P"], Is.EqualTo(LockedPropertyState.Renamed));
             Assert.That(bundled.Source.RenamedNames["_P"], Is.EqualTo("_P_S"));
             var thry274 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry274To2742);
+                original, generated, properties, PoiyomiLockEra.Thry274To2742, PoiyomiShaderGeneration.V93);
             Assert.That(thry274.Succeeded, Is.False);
             Assert.That(thry274.Source, Is.Null);
         }
@@ -704,14 +705,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 ("_Tex (\"T\"", "_Tex_S (\"T\""));
             var properties = new[] { Prop("_Tex", ShaderPropertyType.Texture) };
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             Assert.That(thry2743.Source.RenamedNames["_Tex"], Is.EqualTo("_Tex_S"));
             var thry274 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry274To2742);
+                original, generated, properties, PoiyomiLockEra.Thry274To2742, PoiyomiShaderGeneration.V93);
             Assert.That(thry274.Succeeded, Is.False);
             var bundled = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Bundled9364);
+                original, generated, properties, PoiyomiLockEra.Bundled9364, PoiyomiShaderGeneration.V93);
             Assert.That(bundled.Succeeded, Is.False);
         }
 
@@ -725,14 +726,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 ("o.Albedo = -_P;", "o.Albedo = -(-0.5);"));
             var properties = new[] { Prop("_P", ShaderPropertyType.Float) };
             var thry274 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry274To2742);
+                original, generated, properties, PoiyomiLockEra.Thry274To2742, PoiyomiShaderGeneration.V93);
             Assert.That(thry274.Succeeded, Is.True, thry274.RefusalDetail ?? "refused");
             Assert.That(thry274.Source.BakedLiterals["_P"], Is.EqualTo("-0.5"));
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             var bundled = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Bundled9364);
+                original, generated, properties, PoiyomiLockEra.Bundled9364, PoiyomiShaderGeneration.V93);
             Assert.That(bundled.Succeeded, Is.False);
         }
 
@@ -893,11 +894,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var (original, generated) = BasePair();
             var bundled = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, BaseProperties(), PoiyomiLockEra.Bundled9364);
+                original, generated, BaseProperties(), PoiyomiLockEra.Bundled9364, PoiyomiShaderGeneration.V93);
             var thry274 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, BaseProperties(), PoiyomiLockEra.Thry274To2742);
+                original, generated, BaseProperties(), PoiyomiLockEra.Thry274To2742, PoiyomiShaderGeneration.V93);
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, BaseProperties(), PoiyomiLockEra.Thry2743);
+                original, generated, BaseProperties(), PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(bundled.Succeeded, Is.True, bundled.RefusalDetail ?? "refused");
             Assert.That(thry274.Succeeded, Is.True, thry274.RefusalDetail ?? "refused");
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
@@ -1248,7 +1249,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             };
             var (original, generated) = SmallPair(properties, null, program, edits);
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, names, PoiyomiLockEra.Thry2743);
+                original, generated, names, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_C"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_C"], Is.EqualTo("float4(1,1,1,1)"));
@@ -2692,7 +2693,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Prop("_W", ShaderPropertyType.Float),
                 Prop("_A", ShaderPropertyType.Float)
             };
-            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
             Assert.That(result.RefusalDetail, Is.EqualTo(BlockTieDetail));
@@ -2722,7 +2723,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Prop("_W", ShaderPropertyType.Float),
                 Prop("_A", ShaderPropertyType.Float)
             };
-            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Blocks.Count, Is.EqualTo(2));
             Assert.That(result.Source.Blocks[0].Kind, Is.EqualTo(LockedBlockKind.Ifex));
@@ -2770,7 +2771,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Prop("_Q", ShaderPropertyType.Float),
                 Prop("_V", ShaderPropertyType.Vector)
             };
-            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Suffix, Is.EqualTo("_S"));
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Renamed));
@@ -2805,7 +2806,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Prop("_Color", ShaderPropertyType.Color),
                 Prop("_Cutoff", ShaderPropertyType.Float)
             };
-            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Suffix, Is.EqualTo("_Cutoff_X"));
             Assert.That(result.Source.States["_Color"], Is.EqualTo(LockedPropertyState.Renamed));
@@ -2835,7 +2836,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 original,
                 generated,
                 new[] { Prop("_Q", ShaderPropertyType.Float), Prop("_W", ShaderPropertyType.Float) },
-                era);
+                era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Suffix, Is.EqualTo("_S"));
             Assert.That(result.Source.States["_W"], Is.EqualTo(LockedPropertyState.Renamed));
@@ -2866,7 +2867,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 Prop("_B", ShaderPropertyType.Float),
                 Prop("_C", ShaderPropertyType.Float)
             };
-            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+            var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Blocks.Count, Is.EqualTo(2));
             Assert.That(result.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Removed));
@@ -3005,7 +3006,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null));
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             var source = thry2743.Source;
             Assert.That(source.Blocks.Count, Is.EqualTo(4));
@@ -3035,7 +3036,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // contracts and still refuse this shape (LA-F12).
             foreach (var era in new[] { PoiyomiLockEra.Bundled9364, PoiyomiLockEra.Thry274To2742 })
             {
-                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(historical.Succeeded, Is.False, era.ToString());
                 Assert.That(historical.Source, Is.Null);
             }
@@ -3047,7 +3048,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null).Replace("first = 0;", "first = 1;")).Generated;
             var mutated = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, mutatedGenerated, properties, PoiyomiLockEra.Thry2743);
+                original, mutatedGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(mutated.Succeeded, Is.False);
             Assert.That(mutated.Source, Is.Null);
         }
@@ -3154,7 +3155,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 program,
                 generatedProgram);
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             var source = thry2743.Source;
             Assert.That(source.Blocks.Count, Is.EqualTo(3));
@@ -3243,7 +3244,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null));
             var control = PoiyomiLockedSourceAlignment.AlignForEra(
-                controlOriginal, controlGenerated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743);
+                controlOriginal, controlGenerated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(control.Succeeded, Is.True, control.RefusalDetail ?? "refused");
 
             var excludedHead = "            //ifex _W==0"
@@ -3256,7 +3257,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 excludedHead + NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null));
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, new[] { Prop("_W", ShaderPropertyType.Float) }, PoiyomiLockEra.Thry2743);
+                original, generated, new[] { Prop("_W", ShaderPropertyType.Float) }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3278,7 +3279,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null));
             var control = PoiyomiLockedSourceAlignment.AlignForEra(
-                controlOriginal, controlGenerated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743);
+                controlOriginal, controlGenerated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(control.Succeeded, Is.True, control.RefusalDetail ?? "refused");
 
             var commentedHead = "            /*"
@@ -3291,7 +3292,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 commentedHead + NestedRetainedProgram(null),
                 NestedRetainedGeneratedProgram(null));
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743);
+                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3344,7 +3345,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            CGPROGRAM\n #define OPTIMIZER_ENABLED ",
                 "            CGPROGRAM\n #define OPTIMIZER_ENABLED \n #define J ");
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             Assert.That(thry2743.Source.Blocks.Count, Is.EqualTo(2));
             Assert.That(thry2743.Source.Blocks[0].Kind, Is.EqualTo(LockedBlockKind.Ifdef));
@@ -3362,7 +3363,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // for this shape.
             foreach (var era in new[] { PoiyomiLockEra.Bundled9364, PoiyomiLockEra.Thry274To2742 })
             {
-                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(historical.Succeeded, Is.False, era.ToString());
                 Assert.That(historical.Source, Is.Null);
             }
@@ -3376,7 +3377,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            CGPROGRAM\n #define OPTIMIZER_ENABLED ",
                 "            CGPROGRAM\n #define OPTIMIZER_ENABLED \n #define J ");
             var mutated = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, mutatedGenerated, properties, PoiyomiLockEra.Thry2743);
+                original, mutatedGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(mutated.Succeeded, Is.False);
             Assert.That(mutated.Source, Is.Null);
         }
@@ -3395,7 +3396,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram("HLSLSupport.cginc"),
                 NestedRetainedGeneratedProgram("HLSLSupport.cginc"));
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743);
+                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3412,7 +3413,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram("unitycg.cginc"),
                 NestedRetainedGeneratedProgram("unitycg.cginc"));
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743);
+                original, generated, new LockedSourceProperty[] { }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3430,7 +3431,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NestedRetainedProgram("UnityCG.cginc"),
                 NestedRetainedGeneratedProgram("UnityCG.cginc"));
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             Assert.That(thry2743.Source.Blocks.Count, Is.EqualTo(4));
             Assert.That(thry2743.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Kept));
@@ -3442,7 +3443,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // contracts and still refuse this shape (LA-F12).
             foreach (var era in new[] { PoiyomiLockEra.Bundled9364, PoiyomiLockEra.Thry274To2742 })
             {
-                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+                var historical = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(historical.Succeeded, Is.False, era.ToString());
                 Assert.That(historical.Source, Is.Null);
             }
@@ -3465,7 +3466,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     + "\n            #ifdef K\n            o.Albedo = _A;\n            #endif",
                 " #define K ");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, new[] { Prop("_A", ShaderPropertyType.Float) }, PoiyomiLockEra.Thry2743);
+                original, generated, new[] { Prop("_A", ShaderPropertyType.Float) }, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3533,14 +3534,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "}"
             });
             var bundled = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Bundled9364);
+                original, generated, properties, PoiyomiLockEra.Bundled9364, PoiyomiShaderGeneration.V93);
             Assert.That(bundled.Succeeded, Is.True, bundled.RefusalDetail ?? "refused");
             Assert.That(bundled.Source.Blocks.Count, Is.EqualTo(1));
             Assert.That(bundled.Source.Blocks[0].Kind, Is.EqualTo(LockedBlockKind.Ifdef));
             Assert.That(bundled.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Kept));
             Assert.That(bundled.Source.Blocks[0].ConditionOrKeyword, Is.EqualTo("K // synthetic note"));
             var thry2743 = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(thry2743.Succeeded, Is.True, thry2743.RefusalDetail ?? "refused");
             Assert.That(thry2743.Source.Blocks.Count, Is.EqualTo(1));
             Assert.That(thry2743.Source.Blocks[0].Kind, Is.EqualTo(LockedBlockKind.Ifdef));
@@ -3574,7 +3575,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var properties = new[] { Prop("_P", ShaderPropertyType.Float) };
             var (original, generated) = InitializerPair();
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
@@ -3586,7 +3587,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            float _P;\n            float c = _P;\n            o.Albedo = _P;",
                 "            float _P;\n            float c = 0.5;\n            o.Albedo = 0.75;");
             var conflict = PoiyomiLockedSourceAlignment.AlignForEra(
-                conflicting.Original, conflicting.Generated, properties, PoiyomiLockEra.Thry2743);
+                conflicting.Original, conflicting.Generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(conflict.Succeeded, Is.False);
             Assert.That(conflict.Source, Is.Null);
             Assert.That(conflict.RefusalDetail, Is.EqualTo(TwoLiteralsDetail));
@@ -3595,7 +3596,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var (editedOriginal, editedGenerated) = InitializerPair();
             editedGenerated = editedGenerated.Replace("float _P;", "float _Q;");
             var edited = PoiyomiLockedSourceAlignment.AlignForEra(
-                editedOriginal, editedGenerated, properties, PoiyomiLockEra.Thry2743);
+                editedOriginal, editedGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(edited.Succeeded, Is.False);
             Assert.That(edited.Source, Is.Null);
         }
@@ -3612,14 +3613,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var properties = new[] { Prop("_P", ShaderPropertyType.Float) };
             var (original, baked) = InitializerPair();
             var installed = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, baked, properties, PoiyomiLockEra.Thry2743);
+                original, baked, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(installed.Succeeded, Is.True, installed.RefusalDetail ?? "refused");
             Assert.That(installed.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(installed.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
             foreach (var era in new[] { PoiyomiLockEra.Bundled9364, PoiyomiLockEra.Thry274To2742 })
             {
                 var historical = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, baked, properties, era);
+                    original, baked, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(historical.Succeeded, Is.False, "a historical era baked the initializer");
                 Assert.That(historical.Source, Is.Null);
             }
@@ -3636,7 +3637,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var control = PoiyomiLockedSourceAlignment.AlignForEra(
-                    liveOriginal, liveGenerated, properties, era);
+                    liveOriginal, liveGenerated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(control.Succeeded, Is.True, control.RefusalDetail ?? "refused");
             }
         }
@@ -3656,7 +3657,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            float c = UNITY_BRANCH_P;",
                 "            float c = _P;");
             var exposedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, exposed, properties, PoiyomiLockEra.Thry2743);
+                original, exposed, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(exposedResult.Succeeded, Is.True, exposedResult.RefusalDetail ?? "refused");
             Assert.That(exposedResult.Source.States["_P"], Is.EqualTo(LockedPropertyState.Unused));
 
@@ -3665,7 +3666,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            float c = UNITY_BRANCH_P;",
                 "            float c = 0.5;");
             var allegedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, alleged, properties, PoiyomiLockEra.Thry2743);
+                original, alleged, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(allegedResult.Succeeded, Is.False);
             Assert.That(allegedResult.Source, Is.Null);
 
@@ -3676,7 +3677,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            UNITY_BRANCH float c = _P;",
                 "             float c = 0.5;");
             var control = PoiyomiLockedSourceAlignment.AlignForEra(
-                controlOriginal, controlGenerated, properties, PoiyomiLockEra.Thry2743);
+                controlOriginal, controlGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(control.Succeeded, Is.True, control.RefusalDetail ?? "refused");
             Assert.That(control.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(control.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
@@ -3702,7 +3703,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P; o.Albedo = _P;",
                 "            int 2; o.Albedo = 2;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("2"));
@@ -3712,7 +3713,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P;",
                 "            int 2;");
             var loneBakedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                loneOriginal, loneGenerated, properties, PoiyomiLockEra.Thry2743);
+                loneOriginal, loneGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(loneBakedResult.Succeeded, Is.False);
             Assert.That(loneBakedResult.Source, Is.Null);
 
@@ -3721,7 +3722,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P;",
                 "            int _P;");
             var unchangedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                unchangedOriginal, unchangedGenerated, properties, PoiyomiLockEra.Thry2743);
+                unchangedOriginal, unchangedGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(unchangedResult.Succeeded, Is.True, unchangedResult.RefusalDetail ?? "refused");
             Assert.That(unchangedResult.Source.States["_P"], Is.EqualTo(LockedPropertyState.Unused));
         }
@@ -3740,7 +3741,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = \"_P\";",
                 "            o.Albedo = \"_P\";");
             var unchangedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, unchanged, properties, PoiyomiLockEra.Thry2743);
+                original, unchanged, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(unchangedResult.Succeeded, Is.True, unchangedResult.RefusalDetail ?? "refused");
             Assert.That(unchangedResult.Source.States["_P"], Is.EqualTo(LockedPropertyState.Unused));
 
@@ -3749,7 +3750,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = \"_P\";",
                 "            o.Albedo = \"0.5\";");
             var allegedResult = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, alleged, properties, PoiyomiLockEra.Thry2743);
+                original, alleged, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(allegedResult.Succeeded, Is.False);
             Assert.That(allegedResult.Source, Is.Null);
 
@@ -3758,7 +3759,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = _P;",
                 "            o.Albedo = 0.5;");
             var control = PoiyomiLockedSourceAlignment.AlignForEra(
-                controlOriginal, controlGenerated, properties, PoiyomiLockEra.Thry2743);
+                controlOriginal, controlGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(control.Succeeded, Is.True, control.RefusalDetail ?? "refused");
             Assert.That(control.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
         }
@@ -3776,7 +3777,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = _P/*_P*/;",
                 "            o.Albedo = 0.5/*_P*/;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
@@ -3794,7 +3795,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = _P + _P;",
                 "            o.Albedo = _P + 0.5;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
             Assert.That(result.RefusalDetail, Is.EqualTo(MixedUsesDetail));
@@ -3813,7 +3814,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            o.Albedo = _P + _P;",
                 "            o.Albedo = 0.5 + 0.75;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -3836,7 +3837,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            //ifex _K==0\n            int _P;\n            //endex\n            o.Albedo = _P;",
                 "            o.Albedo = 0.5;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Blocks.Count, Is.EqualTo(1));
             Assert.That(result.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Removed));
@@ -3864,7 +3865,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     + "            //endex\n            o.Albedo = _P;\n            int _P;\n            o.Alpha = 2;",
                 "            o.Albedo = 0.5;\n            int _P;\n            o.Alpha = 2;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Removed));
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
@@ -3897,7 +3898,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                     + filler + "            o.Albedo = _P;",
                 "            int _P;\n            o.Gloss = 1;\n" + filler + "            o.Albedo = 2;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.Blocks[0].Outcome, Is.EqualTo(LockedBlockOutcome.Kept));
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
@@ -3973,7 +3974,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "}"
             });
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("0.5"));
@@ -3990,7 +3991,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P;\n            o.Albedo = _P;",
                 "            int _P;\n            o.Albedo = 2;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("2"));
@@ -4009,7 +4010,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P \t;\n            o.Albedo = _P;",
                 "            int _P \t;\n            o.Albedo = 2;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
             Assert.That(result.Source.States["_P"], Is.EqualTo(LockedPropertyState.Baked));
             Assert.That(result.Source.BakedLiterals["_P"], Is.EqualTo("2"));
@@ -4028,7 +4029,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            int _P;\n            o.Albedo = _P;\n            float _P;\n            o.Alpha = _P;",
                 "            int _P;\n            o.Albedo = 2;\n            float _P;\n            o.Alpha = 0.5;");
             var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(result.Succeeded, Is.False);
             Assert.That(result.Source, Is.Null);
         }
@@ -4067,7 +4068,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, generated, properties, era);
+                    original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
                 Assert.That(result.Source.States["_T"], Is.EqualTo(LockedPropertyState.Unused));
                 Assert.That(result.Source.States["_U"], Is.EqualTo(LockedPropertyState.Unused));
@@ -4100,7 +4101,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, generated, properties, era);
+                    original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
                 Assert.That(result.Source.States["_T"], Is.EqualTo(LockedPropertyState.Live));
             }
@@ -4114,7 +4115,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            sampler2D _T; o.Albedo *= tex2D(_T, IN.uv).rgb;",
                 "            sampler2D _T; o.Albedo *= tex2D(_T, IN.uv).rgb;");
             var sameLine = PoiyomiLockedSourceAlignment.AlignForEra(
-                sameOriginal, sameGenerated, properties, PoiyomiLockEra.Thry2743);
+                sameOriginal, sameGenerated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(sameLine.Succeeded, Is.True, sameLine.RefusalDetail ?? "refused");
             Assert.That(sameLine.Source.States["_T"], Is.EqualTo(LockedPropertyState.Live));
         }
@@ -4142,7 +4143,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, generated, properties, era);
+                    original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(result.Succeeded, Is.True, result.RefusalDetail ?? "refused");
                 Assert.That(result.Source.Suffix, Is.EqualTo("_S"));
                 Assert.That(result.Source.RenamedNames["_T"], Is.EqualTo("_T_S"));
@@ -4159,7 +4160,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var changed = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, changedName, properties, era);
+                    original, changedName, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(changed.Succeeded, Is.False, "a changed declaration name aligned");
                 Assert.That(changed.Source, Is.Null);
             }
@@ -4178,7 +4179,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var alleged = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, allegedLiteral, properties, era);
+                    original, allegedLiteral, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(alleged.Succeeded, Is.False, "an alleged declaration literal aligned");
                 Assert.That(alleged.Source, Is.Null);
             }
@@ -4203,7 +4204,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "            sampler2D _T;\n            float4 st = float4(2,0.5,0.25,0.125);\n"
                     + "            float4 ts = float4(0.25,0.5,4,2);");
             var installed = PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
             Assert.That(installed.Succeeded, Is.True, installed.RefusalDetail ?? "refused");
             Assert.That(
                 installed.Source.BakedLiterals["_T_ST"],
@@ -4245,7 +4246,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             string original, string generated, params LockedSourceProperty[] properties)
         {
             return PoiyomiLockedSourceAlignment.AlignForEra(
-                original, generated, properties, PoiyomiLockEra.Thry2743);
+                original, generated, properties, PoiyomiLockEra.Thry2743, PoiyomiShaderGeneration.V93);
         }
 
         private static LockedSourceProperty[] CrossingPropertyTable()
@@ -4424,7 +4425,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var (original, generated) = ProgramPair(CrossingProperties, CrossingOriginalProgram, CrossingBothKept);
             foreach (var era in new[] { PoiyomiLockEra.Bundled9364, PoiyomiLockEra.Thry274To2742 })
             {
-                var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era);
+                var result = PoiyomiLockedSourceAlignment.AlignForEra(original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(result.Succeeded, Is.False, era.ToString());
                 Assert.That(result.Source, Is.Null, era.ToString());
             }
@@ -4645,7 +4646,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             })
             {
                 var result = PoiyomiLockedSourceAlignment.AlignForEra(
-                    original, generated, properties, era);
+                    original, generated, properties, era, PoiyomiShaderGeneration.V93);
                 Assert.That(result.Succeeded, Is.True,
                     result.RefusalDetail ?? "refused in " + era);
             }

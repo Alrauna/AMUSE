@@ -337,22 +337,22 @@ namespace Alrauna.Amuse.Editor.Host
             var liveValues = table.LiveValues;
             var deadProperties = NoDeadProperties;
             var toonStandardFallback = IsToonStandardFallback(material);
-            var skipStaleSavedNames = false;
-            if (liveValues != null)
+            var skipStaleSavedNames = liveValues != null && !toonStandardFallback;
+            var hasBlock = renderer.HasPropertyBlock();
+            var switchIsDynamic = hasBlock || skipStaleSavedNames
+                ? SwitchIsDynamicOf(renderer, slotIndex, animation)
+                : null;
+            if (skipStaleSavedNames)
             {
-                skipStaleSavedNames = !toonStandardFallback;
-                if (skipStaleSavedNames)
-                {
-                    deadProperties = liveValues.DeadProperties(
-                        material,
-                        shaderRowName,
-                        SwitchIsDynamicOf(renderer, slotIndex, animation));
-                }
+                deadProperties = liveValues.DeadProperties(
+                    material, shaderRowName, switchIsDynamic);
             }
 
             var outlineRow = table.HasOutlinePass(shaderRowName);
+            var unassignedRoutes = hasBlock ? new List<string>() : null;
             var resolution = ResolveRouteTextures(
-                material, table, outlineRow, deadProperties, meshChannelReads);
+                material, table, outlineRow, deadProperties,
+                unassignedRoutes, switchIsDynamic, meshChannelReads);
             if (resolution.Unlisted.Count > 0)
             {
                 refusal = AtlasUseRefusal.UnlistedTexture;
@@ -376,18 +376,22 @@ namespace Alrauna.Amuse.Editor.Host
             var conditions = new List<string>(table.ConditionProperties);
             conditions.AddRange(resolution.ConditionProperties);
 
-            var blockProperty = PropertyBlockRouteProperty(
-                renderer,
-                slotIndex,
-                table.MemberProperty,
-                conditions,
-                out var rendererWide);
-            if (blockProperty != null)
+            if (unassignedRoutes != null)
             {
-                refusal = AtlasUseRefusal.PropertyBlockOnRouteProperty;
-                detail = AtlasRefusalDetail.PropertyBlock(
-                    blockProperty, rendererWide, slotIndex);
-                return;
+                var blockProperty = PropertyBlockRouteProperty(
+                    renderer,
+                    slotIndex,
+                    table.MemberProperty,
+                    conditions,
+                    unassignedRoutes,
+                    out var rendererWide);
+                if (blockProperty != null)
+                {
+                    refusal = AtlasUseRefusal.PropertyBlockOnRouteProperty;
+                    detail = AtlasRefusalDetail.PropertyBlock(
+                        blockProperty, rendererWide, slotIndex);
+                    return;
+                }
             }
 
             var animatedProperty = AnimatedRouteProperty(
@@ -958,13 +962,14 @@ namespace Alrauna.Amuse.Editor.Host
         /// <summary>
         /// The shader row gate. It returns the route table of the one
         /// exactly attested row that the material shader matches. An
-        /// attested lilToon Multi container has no route table in 0.2.0,
-        /// so it refuses with its own name. Every other shader refuses
-        /// as unattested. Version consent never extends a row here. An
-        /// attested row is an asset, so an in-memory shader that borrows
-        /// a row name refuses as unattested before any source gather.
-        /// The gather would look up the package of an empty asset path,
-        /// which throws.
+        /// attested row without a route table for its generation (a
+        /// Poiyomi 10.0 row before its review, or a lilToon Multi
+        /// container in 0.2.0) refuses with its own name. Every other
+        /// shader refuses as unattested. Version consent never extends a
+        /// row here. An attested row is an asset, so an in-memory shader
+        /// that borrows a row name refuses as unattested before any
+        /// source gather. The gather would look up the package of an
+        /// empty asset path, which throws.
         /// </summary>
         internal static AtlasUseRefusal AttestRow(
             Material material,
@@ -972,12 +977,20 @@ namespace Alrauna.Amuse.Editor.Host
             out AtlasRouteTable table)
         {
             table = null;
-            if (TryAttestPoiyomi(
-                    material, out shaderRowName, out var reviewed))
+            if (TryAttestPoiyomi(material, out var row))
             {
-                table = PoiyomiTableOf(reviewed);
+                table = PoiyomiTableOf(row);
+                if (table == null)
+                {
+                    shaderRowName = null;
+                    return AtlasUseRefusal.NoRouteTable;
+                }
+
+                shaderRowName = row.ShaderName;
                 return AtlasUseRefusal.None;
             }
+
+            shaderRowName = null;
 
             var shader = material.shader;
             if (shader == null ||
@@ -1051,15 +1064,34 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         /// <summary>
-        /// The route table of one attested Poiyomi row. The keyword
-        /// review of 2026-11-23 read the two bundled 9.3 rows only,
-        /// so a release row keeps the plain route until a review
-        /// reads its source. The seam mirrors the lilToon version
-        /// gate above.
+        /// The route table of one attested Poiyomi row, or null when the
+        /// row has no reviewed route table. The keyword review of
+        /// 2026-11-23 read the two bundled 9.3 rows only, so a 9.3
+        /// release row keeps the plain route until a review reads its
+        /// source. A 10.0 row never gets a 9.3 table, because no 9.3
+        /// rule applies to 10.0 by inheritance (2026-12-17 Poiyomi 10.0
+        /// row measurement, docs/decisions.md "Attestation"). The
+        /// 2026-12-18 atlas review and 2026-12-19 Poiyomi 10.0.32 admission
+        /// cover only flagged rows (P10-AT-083). They take the 10.0 table.
+        /// Every other 10.0 row refuses with NoRouteTable. The seam
+        /// mirrors the lilToon version gate above.
         /// </summary>
-        internal static AtlasRouteTable PoiyomiTableOf(bool atlasRouteReviewed)
+        internal static AtlasRouteTable PoiyomiTableOf(
+            PoiyomiAdmittedSource row)
         {
-            return atlasRouteReviewed
+            if (row.Generation == PoiyomiShaderGeneration.V100)
+            {
+                return row.AtlasRouteReviewed
+                    ? AtlasRouteTable.Poiyomi100ReviewedMainColor
+                    : null;
+            }
+
+            if (row.Generation != PoiyomiShaderGeneration.V93)
+            {
+                return null;
+            }
+
+            return row.AtlasRouteReviewed
                 ? AtlasRouteTable.PoiyomiReviewedMainColor
                 : AtlasRouteTable.PoiyomiMainColor;
         }
@@ -1071,11 +1103,9 @@ namespace Alrauna.Amuse.Editor.Host
         /// </summary>
         private static bool TryAttestPoiyomi(
             Material material,
-            out string shaderRowName,
-            out bool atlasRouteReviewed)
+            out PoiyomiAdmittedSource row)
         {
-            shaderRowName = null;
-            atlasRouteReviewed = false;
+            row = default;
             var shader = material.shader;
             if (shader == null ||
                 !PoiyomiSourceAttestation.TryClassifyShaderName(
@@ -1101,19 +1131,12 @@ namespace Alrauna.Amuse.Editor.Host
 
             try
             {
-                if (!File.Exists(assetPath) ||
-                    !PoiyomiSourceAttestation
+                return File.Exists(assetPath) &&
+                    PoiyomiSourceAttestation
                         .TryReadNormalizedSourceHashCached(
-                            assetPath, out var hash) ||
-                    !PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                        shader.name, assetGuid, hash, out var row))
-                {
-                    return false;
-                }
-
-                shaderRowName = row.ShaderName;
-                atlasRouteReviewed = row.AtlasRouteReviewed;
-                return true;
+                            assetPath, out var hash) &&
+                    PoiyomiSourceAttestation.TryMatchAdmittedSource(
+                        shader.name, assetGuid, hash, out row);
             }
             catch (IOException)
             {
@@ -1297,6 +1320,8 @@ namespace Alrauna.Amuse.Editor.Host
             AtlasRouteTable table,
             bool outlineRow,
             ISet<string> deadProperties,
+            List<string> unassignedRoutes,
+            Func<string, bool> switchIsDynamic,
             AtlasMeshChannelReads meshChannelReads)
         {
             var resolution = new AtlasRouteResolution();
@@ -1345,10 +1370,17 @@ namespace Alrauna.Amuse.Editor.Host
                             resolution.Unlisted.Add((name, texture));
                         }
                     }
+                    else if (unassignedRoutes != null && !deadProperties.Contains(name))
+                    {
+                        // An unlisted texture is no safer when only the block
+                        // supplies it (P10-AT-024, 2026-12-19 final proof review).
+                        unassignedRoutes.Add(name);
+                    }
 
                     continue;
                 }
 
+                var use = route.UseOf(material, outlineRow);
                 if (texture != null)
                 {
                     resolution.ConditionProperties.Add(route.Property);
@@ -1360,8 +1392,17 @@ namespace Alrauna.Amuse.Editor.Host
                     resolution.ConditionProperties.AddRange(
                         route.ConditionProperties);
                 }
+                else if (unassignedRoutes != null &&
+                         (use != AtlasRouteUse.Inert ||
+                          route.CanActivate(material, outlineRow, switchIsDynamic)))
+                {
+                    // A block can supply the only texture. Check its name
+                    // without making its transforms animation conditions
+                    // or creating a page for an empty material slot.
+                    unassignedRoutes.Add(name);
+                }
 
-                switch (route.UseOf(material, outlineRow))
+                switch (use)
                 {
                     case AtlasRouteUse.Inert:
                         // A fallback shader reads the texture under
@@ -1382,7 +1423,7 @@ namespace Alrauna.Amuse.Editor.Host
                         // the lilToon Main2nd decal mask.
                         if (texture != null)
                         {
-                            route.RecordBoundCoordinate(material, meshChannelReads);
+                            route.RecordBoundReads(material, meshChannelReads);
                         }
 
                         break;
@@ -1497,12 +1538,13 @@ namespace Alrauna.Amuse.Editor.Host
             int slotIndex,
             string memberProperty,
             IReadOnlyCollection<string> conditionProperties,
+            IReadOnlyCollection<string> unassignedRoutes,
             out bool rendererWide)
         {
             var block = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(block);
             var property = BlockRouteProperty(
-                block, memberProperty, conditionProperties);
+                block, memberProperty, conditionProperties, unassignedRoutes);
             if (property != null)
             {
                 rendererWide = true;
@@ -1512,13 +1554,14 @@ namespace Alrauna.Amuse.Editor.Host
             rendererWide = false;
             renderer.GetPropertyBlock(block, slotIndex);
             return BlockRouteProperty(
-                block, memberProperty, conditionProperties);
+                block, memberProperty, conditionProperties, unassignedRoutes);
         }
 
         private static string BlockRouteProperty(
             MaterialPropertyBlock block,
             string memberProperty,
-            IReadOnlyCollection<string> conditionProperties)
+            IReadOnlyCollection<string> conditionProperties,
+            IReadOnlyCollection<string> unassignedRoutes)
         {
             if (BlockNamesRoute(block, memberProperty))
             {
@@ -1530,6 +1573,14 @@ namespace Alrauna.Amuse.Editor.Host
                 if (BlockNamesRoute(block, condition))
                 {
                     return condition;
+                }
+            }
+
+            foreach (var property in unassignedRoutes)
+            {
+                if (block.HasTexture(property))
+                {
+                    return property;
                 }
             }
 

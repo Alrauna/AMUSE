@@ -289,17 +289,19 @@ namespace Alrauna.Amuse.Editor.Build
                 return false;
             }
 
-            if (!PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                    resolved, out _))
-            {
-                return false;
-            }
-
-            return PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                resolved.ShaderName,
-                resolved.AssetGuid,
-                resolved.NormalizedSourceHash,
-                out var row) && row.LockedOriginalAdmitted;
+            // The row's LockedOriginalAdmitted flag is the admission. The
+            // source gate itself is generation-blind. The reproduction
+            // classes route by generation: the alignment memo reads the
+            // original's row generation, and the alignment, the lock
+            // conditions, the keyword-set check, and the plan apply the
+            // 10.0 rules to a 10.0 row. The 2026-12-18 Poiyomi 10.0 lock
+            // review admits the 10.0.29 rows after the gated rerun of
+            // P10-LK-020 refused. The 2026-12-19 Poiyomi 10.0.32 lock
+            // review admits both .32 rows under the same V100 rules
+            // (P10-LK-022 to 024, docs/decisions.md "Attestation").
+            return PoiyomiSourceAttestation.TryVerifyPoiyomiSource(
+                    resolved, out var row, out _) &&
+                row.LockedOriginalAdmitted;
         }
 
         /// <summary>

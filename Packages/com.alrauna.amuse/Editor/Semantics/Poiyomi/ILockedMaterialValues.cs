@@ -87,6 +87,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// reads it (Y3). The strict check of a zero-and-zero record
         /// reads it.
         /// </summary>
-        bool HasNonZeroAnimatedTag(string propertyName);
+        bool HasThryAnimatedTag(string propertyName);
     }
 }

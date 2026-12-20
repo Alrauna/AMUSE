@@ -145,16 +145,19 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Calibration
         }
 
         /// <summary>
-        /// The admitted rows the probe walks: only rows with IsTwoPass
+        /// The admitted rows the probe walks: only 9.3 rows with IsTwoPass
         /// false, in row order (K6.2, docs/superpowers/specs/2026-10-23-
-        /// poiyomi-per-shader-attestation-design.md).
+        /// poiyomi-per-shader-attestation-design.md). These calibration
+        /// cases exercise the 9.3 frontend. The collector independently
+        /// attests both generations in CensusShaderFamily.
         /// </summary>
         internal static IReadOnlyList<PoiyomiAdmittedSource> PoiyomiProbeRows()
         {
             var rows = new List<PoiyomiAdmittedSource>();
             foreach (var row in PoiyomiSourceAttestation.AdmittedSources())
             {
-                if (row.IsTwoPass)
+                if (row.IsTwoPass ||
+                    row.Generation != PoiyomiShaderGeneration.V93)
                 {
                     continue;
                 }
@@ -167,11 +170,11 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Calibration
 
         /// <summary>
         /// Picks the reported shader from the resolved candidates. The first
-        /// candidate that matches an admitted row wins. When none matches,
-        /// the last candidate wins, so a 10.x install reports the bundled
-        /// shader and not the 10.0 shader. An empty list reports absence
-        /// (K6.3, docs/superpowers/specs/2026-10-23-poiyomi-per-shader-
-        /// attestation-design.md).
+        /// candidate that matches an admitted 9.3 row wins. When none
+        /// matches, the last candidate wins, so a 10.x install reports the
+        /// bundled shader and not the 10.0 shader. An empty list reports
+        /// absence (K6.3, docs/superpowers/specs/2026-10-23-poiyomi-per-
+        /// shader-attestation-design.md).
         /// </summary>
         internal static CensusPoiyomiCandidate? SelectPoiyomi(
             IReadOnlyList<CensusPoiyomiCandidate> resolvedInRowOrder)
@@ -196,10 +199,11 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Calibration
             in CensusPoiyomiCandidate candidate)
         {
             return PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                candidate.ShaderName,
-                candidate.AssetGuid,
-                candidate.NormalizedSourceHash,
-                out _);
+                    candidate.ShaderName,
+                    candidate.AssetGuid,
+                    candidate.NormalizedSourceHash,
+                    out var row) &&
+                row.Generation == PoiyomiShaderGeneration.V93;
         }
 
         // The thin shell around the pure selection. It resolves one

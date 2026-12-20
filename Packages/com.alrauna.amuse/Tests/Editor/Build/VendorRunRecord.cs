@@ -53,6 +53,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             VendorOptInGate.DaoIntegration,
             VendorOptInGate.ProductionOrderDispatch,
             VendorOptInGate.RealLacPass,
+            VendorOptInGate.Poiyomi10032,
         };
 
         // The fixtures an unset gate excludes from a run. A later task
@@ -71,6 +72,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             (VendorOptInGate.RealLacPass,
                 "Alrauna.Amuse.Tests.Editor.Build."
                 + "RealLacPassGroundCheckTests"),
+            (VendorOptInGate.Poiyomi10032,
+                "Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100."
+                + "Poiyomi100PatchQualificationTests"),
         };
 
         // The read seams of the capture. Tests inject hand-built texts

@@ -266,6 +266,37 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             }
         }
 
+        /// <summary>
+        /// The subject with a caller mesh and one material per submesh
+        /// renders once, for an end to end case whose built mesh holds
+        /// more than one submesh. The call restores the sphere mesh and
+        /// the sphere material after it.
+        /// </summary>
+        public Color32[] Render(Material[] materials, Mesh mesh)
+        {
+            var filter = sphereRenderer.GetComponent<MeshFilter>();
+            var sphereMesh = filter.sharedMesh;
+            var sphereMaterials = sphereRenderer.sharedMaterials;
+            filter.sharedMesh = mesh;
+            sphereRenderer.sharedMaterials = materials;
+            try
+            {
+                var active = RenderTexture.active;
+                RenderTexture.active = target;
+                camera.Render();
+                readback.ReadPixels(
+                    new Rect(0, 0, frameSize, frameSize), 0, 0);
+                readback.Apply(false, false);
+                RenderTexture.active = active;
+                return readback.GetPixels32();
+            }
+            finally
+            {
+                filter.sharedMesh = sphereMesh;
+                sphereRenderer.sharedMaterials = sphereMaterials;
+            }
+        }
+
         private GameObject NewChild(string name)
         {
             var child = new GameObject(name);

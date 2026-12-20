@@ -690,7 +690,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 UnheldPackedSplitValues(
                     selectorProperty, stochasticProperty, use),
                 selectorProperty,
-                PlainPackedReadRuns);
+                customBoundReads: (material, reads) =>
+                {
+                    if (PlainPackedReadRuns(material))
+                    {
+                        reads.Record(selectorProperty, material.GetFloat(selectorProperty));
+                    }
+                });
         }
 
         /// <summary>

@@ -50,7 +50,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 .EvaluateVerifiedEligibility(
                     derived, queue, renderType, allowDepthTestChange);
             return AlphaSeparationMaterialConverter.TryMapPoiyomiOutcome(
-                eligibility, live, preparedOpaque,
+                eligibility,
+                live,
+                () => preparedOpaque ??
+                    PoiyomiOpaqueConversion.PrepareCanonicalOpaqueClone(live),
                 out opaque, out refusal, out depthTestDivergence,
                 out premultiplyNormalization);
         }
