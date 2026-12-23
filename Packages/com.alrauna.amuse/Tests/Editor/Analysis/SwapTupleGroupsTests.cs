@@ -1,23 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Build;
-using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
-using UnityEngine;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis
 {
-    /// <summary>
-    /// The swap groups inside one renderer and their tuples, and how
-    /// the merge planner turns them into groups. Every fixture is a list
-    /// of captured uses built by hand, with the swap keys and swap
-    /// target evidence the capture would read, so each test changes one
-    /// fact. The table route rules read the real installed lilToon
-    /// 2.4.1 sources. Spec section 6.9, tuple route.
-    /// </summary>
     public sealed class SwapTupleGroupsTests
     {
         private const int OpaqueQueue = 2000;
@@ -26,43 +15,35 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             LilToonSourceAttestation.SupportedShaderName;
 
         private static readonly MergePlanSettings Strict =
-            new MergePlanSettings(0, false, false, 2048, 1);
+            new MergePlanSettings(0, false);
 
         /// <summary>One material as the capture would see it in a slot.</summary>
         private sealed class Look
         {
-            internal Look(int id, string liveKey, Color color, string state = "_Cull:00000002",
-                string remainder = "rest")
+            internal Look(int id, string liveKey, string state = "_Cull:00000002",
+                string row = null, int queue = OpaqueQueue, bool oneColorPass = true)
             {
                 Id = id;
                 LiveKey = liveKey;
-                Color = color;
                 State = state;
-                Remainder = remainder;
+                ShaderRow = row ?? Row;
+                Queue = queue;
+                OneColorPass = oneColorPass;
             }
 
             internal int Id { get; }
             internal string LiveKey { get; }
-            internal Color Color { get; }
             internal string State { get; }
-            internal string Remainder { get; }
+            internal string ShaderRow { get; }
+            internal int Queue { get; }
+            internal bool OneColorPass { get; }
         }
 
-        private static readonly Color Red = new Color(0.9f, 0.1f, 0.1f, 1f);
-        private static readonly Color Blue = new Color(0.1f, 0.2f, 0.9f, 1f);
-        private static readonly Color DarkRed = new Color(0.4f, 0.05f, 0.05f, 1f);
-        private static readonly Color DarkBlue = new Color(0.05f, 0.1f, 0.4f, 1f);
+        private static readonly Look RedLook = new Look(10, "red");
+        private static readonly Look BlueLook = new Look(20, "blue");
+        private static readonly Look DarkRedLook = new Look(11, "dark red");
+        private static readonly Look DarkBlueLook = new Look(21, "dark blue");
 
-        private static readonly Look RedLook = new Look(10, "red", Red);
-        private static readonly Look BlueLook = new Look(20, "blue", Blue);
-        private static readonly Look DarkRedLook = new Look(11, "dark red", DarkRed);
-        private static readonly Look DarkBlueLook = new Look(21, "dark blue", DarkBlue);
-
-        /// <summary>
-        /// The uses of one renderer, slot by slot. Every slot is on
-        /// renderer 0, and every use lists every slot of the renderer
-        /// that swaps, as the capture's renderer facts do.
-        /// </summary>
         private sealed class Renderer
         {
             private readonly List<(Look Look, (string Clip, float Time, Look Look)[] Keys)> _slots =
@@ -76,15 +57,6 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
             internal List<CapturedMergeUse> Uses()
             {
-                var swapped = new List<int>();
-                for (var slot = 0; slot < _slots.Count; slot++)
-                {
-                    if (_slots[slot].Keys.Length > 0)
-                    {
-                        swapped.Add(slot);
-                    }
-                }
-
                 var uses = new List<CapturedMergeUse>();
                 for (var slot = 0; slot < _slots.Count; slot++)
                 {
@@ -92,14 +64,13 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     var targets = new Dictionary<int, CapturedMergeUse>();
                     foreach (var key in keys)
                     {
-                        targets[key.Look.Id] = NewUse(slot, key.Look, swapped, slot, null, null);
+                        targets[key.Look.Id] = NewUse(slot, key.Look, false, null, null);
                     }
 
                     uses.Add(NewUse(
                         slot,
                         look,
-                        swapped,
-                        slot,
+                        keys.Length > 0,
                         keys.Select(key => (key.Clip, key.Time, key.Look.Id)),
                         targets));
                 }
@@ -111,8 +82,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         private static CapturedMergeUse NewUse(
             int slot,
             Look look,
-            List<int> swappedSlots,
-            int captureOrder,
+            bool swapped,
             IEnumerable<(string, float, int)> keys,
             IDictionary<int, CapturedMergeUse> targets)
         {
@@ -121,49 +91,30 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 slot,
                 slot,
                 "Body",
-                Row,
+                look.ShaderRow,
                 look.LiveKey,
-                "row=" + Row + "\nkeywords=\nqueue=" + OpaqueQueue +
+                "row=" + look.ShaderRow + "\nkeywords=\nqueue=" + look.Queue +
                 "\npasses=ForwardBase:1 \ninstancing=0\nfallback=Hidden\nstate=" + look.State + "\n",
-                look.Remainder,
-                look.Remainder,
-                new Dictionary<string, MergeValue> { ["_Color"] = MergeValue.Vector(look.Color) },
-                new Dictionary<string, CapturedTextureBinding>(),
                 new string[0],
-                swappedSlots.Contains(slot),
+                swapped,
                 new string[0],
                 new int[0],
-                OpaqueQueue,
-                false,
-                true,
-                true,
+                look.Queue,
+                look.Queue > 2500,
+                look.Queue <= 2500,
+                look.OneColorPass,
                 1000,
-                2,
                 8,
-                4,
-                20,
-                0,
-                2,
-                8,
-                0,
-                0,
-                new int[0],
-                new int[0],
-                swappedSlots,
-                new Dictionary<string, MergeValue>(),
-                new string[0],
-                new Dictionary<string, string>(),
-                new Dictionary<string, IReadOnlyList<int>>(),
-                captureOrder,
+                slot,
                 look.Id,
                 keys,
                 targets);
         }
 
-        private static MergePlan PlanOf(List<CapturedMergeUse> uses, MergeD4rkSharing d4rk = null)
+        private static MergePlan PlanOf(List<CapturedMergeUse> uses)
         {
             return MergeGroupPlanner.Plan(
-                uses, new CapturedAtlasUse[uses.Count], d4rk ?? MergeD4rkSharing.None, Strict);
+                uses, MergeD4rkSharing.None, Strict);
         }
 
         private static MergeUseRefusal RefusalOf(MergePlan plan, int useIndex)
@@ -186,7 +137,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         {
             var uses = new Renderer()
                 .Slot(RedLook, ("Dark", 0f, DarkRedLook))
-                .Slot(BlueLook, ("Dark", 0f, DarkBlueLook))
+                .Slot(new Look(20, "red"), ("Dark", 0f, new Look(21, "dark red")))
                 .Uses();
 
             var group = SwapTupleGroups.Plan(uses).Single();
@@ -198,15 +149,11 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 group.TupleMaterialIdsByUse,
                 Is.EqualTo(new[] { new[] { 10, 11 }, new[] { 20, 21 } }));
             var merged = plan.Groups.Single();
-            Assert.That(merged.Stage, Is.EqualTo(MergeStage.Generated));
             Assert.That(merged.UseIndices, Is.EqualTo(new[] { 0, 1 }));
             Assert.That(merged.Tuples, Is.Not.Null);
             Assert.That(
                 merged.Tuples.TupleMaterialIdsByUse,
                 Is.EqualTo(new[] { new[] { 10, 11 }, new[] { 20, 21 } }));
-            Assert.That(
-                merged.Layout.Entries.Select(entry => entry.Property),
-                Is.EqualTo(new[] { "_Color" }));
             Assert.That(plan.Refusals, Is.Empty);
         }
 
@@ -266,21 +213,22 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Is.EqualTo(new[] { new[] { 10, 11 }, new[] { 20, 21 } }));
         }
 
-        // --- Falsifier 3: a planner that checks only the default tuple. The defaults are live-equal, but the swap targets differ in a value the table cannot hold, so no tuple material renders both. ---
-        [Test]
-        public void ASwapTupleThatNoMaterialCanRenderRefusesEveryUse()
+        [TestCase(true)]
+        [TestCase(false)]
+        public void UnequalDefaultsOrUnequalSwapTargetsRefuseBothSlots(bool defaultsDiffer)
         {
             var uses = new Renderer()
-                .Slot(new Look(10, "white", Color.white), ("Dark", 0f, DarkRedLook))
-                .Slot(new Look(20, "white", Color.white),
-                    ("Dark", 0f, new Look(21, "dark blue", DarkBlue, remainder: "other")))
+                .Slot(RedLook, ("Dark", 0f, DarkRedLook))
+                .Slot(defaultsDiffer ? BlueLook : RedLook,
+                    ("Dark", 0f, defaultsDiffer ? DarkRedLook : DarkBlueLook))
                 .Uses();
 
             var plan = PlanOf(uses);
 
             Assert.That(plan.Groups, Is.Empty);
-            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.NoMergeModel));
-            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.NoMergeModel));
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
+            Assert.That(plan.Refusals[0].Detail, Does.Contain(defaultsDiffer ? "tuple 0" : "tuple 1"));
         }
 
         // --- Falsifier 4: a planner that compares the render state only inside each tuple. The targets agree with each other, but cull differs from the defaults, and every tuple material draws on one shader in the one merged slot. ---
@@ -288,8 +236,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         public void SwapTargetsWithAnotherRenderStateThanTheDefaultsRefuse()
         {
             var uses = new Renderer()
-                .Slot(RedLook, ("Dark", 0f, new Look(11, "dark red", DarkRed, "_Cull:00000000")))
-                .Slot(BlueLook, ("Dark", 0f, new Look(21, "dark blue", DarkBlue, "_Cull:00000000")))
+                .Slot(RedLook, ("Dark", 0f, new Look(11, "dark red", "_Cull:00000000")))
+                .Slot(new Look(20, "red"), ("Dark", 0f, new Look(21, "dark red", "_Cull:00000000")))
                 .Uses();
 
             var plan = PlanOf(uses);
@@ -299,36 +247,32 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.RenderStateDiffers));
         }
 
-        // --- Falsifier 5: a byte count that holds one table for a swap group. Each tuple material has its own table texture. ---
         [Test]
-        public void ASwapGroupCountsTheTableOfEveryTupleMaterial()
+        public void AnUnequalLaterTupleCannotHideBehindAnEqualFirstSwap()
         {
             var uses = new Renderer()
-                .Slot(RedLook, ("Dark", 0f, DarkRedLook), ("Dark", 1f, new Look(12, "pale", Color.white)))
-                .Slot(BlueLook, ("Dark", 0f, DarkBlueLook), ("Dark", 1f, new Look(22, "grey", Color.grey)))
+                .Slot(RedLook, ("Dark", 0f, DarkRedLook), ("Dark", 1f, BlueLook))
+                .Slot(RedLook, ("Dark", 0f, DarkRedLook), ("Dark", 1f, DarkBlueLook))
                 .Uses();
 
-            var group = PlanOf(uses).Groups.Single();
+            var plan = PlanOf(uses);
 
-            Assert.That(group.Tuples.TupleCount, Is.EqualTo(3));
-            Assert.That(group.Layout.TableBytes, Is.EqualTo(1 * 2 * 16));
-            Assert.That(group.TextureBytes, Is.EqualTo(3 * 1 * 2 * 16));
-            Assert.That(group.OwnBytes, Is.GreaterThanOrEqualTo(group.TextureBytes));
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(plan.Refusals.Select(item => item.UseIndex), Is.EqualTo(new[] { 0, 1 }));
+            Assert.That(plan.Refusals[0].Detail, Does.Contain("tuple 2"));
         }
 
-        // --- Falsifier 6: a planner that generates a shader where every tuple is live-equal. Each tuple then draws with one existing material, and nothing needs the ID channel. ---
         [Test]
         public void LiveEqualTuplesFormACanonicalSwapGroup()
         {
             var uses = new Renderer()
-                .Slot(new Look(10, "white", Color.white), ("Dark", 0f, new Look(11, "black", Color.black)))
-                .Slot(new Look(20, "white", Color.white), ("Dark", 0f, new Look(21, "black", Color.black)))
+                .Slot(new Look(10, "white"), ("Dark", 0f, new Look(11, "black")))
+                .Slot(new Look(20, "white"), ("Dark", 0f, new Look(21, "black")))
                 .Uses();
 
             var group = PlanOf(uses).Groups.Single();
 
-            Assert.That(group.Stage, Is.EqualTo(MergeStage.Canonical));
-            Assert.That(group.Layout, Is.Null);
+            Assert.That(group.AddedBytes, Is.Zero);
             Assert.That(
                 group.Tuples.TupleMaterialIdsByUse,
                 Is.EqualTo(new[] { new[] { 10, 11 }, new[] { 20, 21 } }));
@@ -341,9 +285,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var uses = new Renderer()
                 .Slot(RedLook, ("Dark", 0f, DarkRedLook))
                 .Slot(BlueLook, ("Dark", 0f, DarkBlueLook))
-                .Slot(new Look(30, "green", Color.green), ("Light", 0f, new Look(31, "lime", Color.yellow)))
-                .Slot(new Look(40, "cyan", Color.cyan), ("Light", 0f, new Look(41, "teal", Color.grey)))
-                .Slot(new Look(50, "pink", Color.magenta), ("Alone", 0f, new Look(51, "rose", Color.white)))
+                .Slot(new Look(30, "green"), ("Light", 0f, new Look(31, "lime")))
+                .Slot(new Look(40, "cyan"), ("Light", 0f, new Look(41, "teal")))
+                .Slot(new Look(50, "pink"), ("Alone", 0f, new Look(51, "rose")))
                 .Uses();
 
             var groups = SwapTupleGroups.Plan(uses);
@@ -359,14 +303,14 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         [Test]
         public void APartCutOffByDrawOrderKeepsOnlyTheTuplesItsUsesTellApart()
         {
-            var pale = new Look(41, "pale", Color.white);
-            var grey = new Look(51, "grey", Color.grey);
+            var pale = new Look(41, "pale");
+            var otherPale = new Look(51, "pale");
             var uses = new Renderer()
-                .Slot(new Look(30, "green", Color.green),
-                    ("Dark", 0f, new Look(31, "lime", Color.yellow)), ("Light", 0f, new Look(32, "teal", Color.cyan)))
-                .Slot(new Look(60, "between", Color.black))
+                .Slot(new Look(30, "green"),
+                    ("Dark", 0f, new Look(31, "lime")), ("Light", 0f, new Look(32, "teal")))
+                .Slot(new Look(60, "between"))
                 .Slot(RedLook, ("Dark", 0f, pale), ("Light", 0f, pale))
-                .Slot(BlueLook, ("Dark", 0f, grey), ("Light", 0f, grey))
+                .Slot(new Look(20, "red"), ("Dark", 0f, otherPale), ("Light", 0f, otherPale))
                 .Uses();
 
             var plan = PlanOf(uses);
@@ -379,53 +323,103 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
         }
 
-        // --- Falsifier 9: a tuple group that writes the ID channel where d4rk's behavior is unknown (R17). It refuses, while a swap group whose tuples are live-equal needs no ID and still forms. ---
-        [Test]
-        public void AnUnknownD4rkRefusesAGeneratedSwapGroupButNotACanonicalOne()
+        private static Look Poiyomi(int id, string key) =>
+            new Look(id, key, row: PoiyomiSourceAttestation.PoiyomiToonShaderName, oneColorPass: false);
+
+        private static Look Glass(int id, string key) =>
+            new Look(id, key, row: LilToonSourceAttestation.TransparentShaderName,
+                queue: 3000, oneColorPass: false);
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OpaqueSwapBeforeABreakCannotAdmitAMultipassTransparentRun(bool allowDrawOrder)
         {
-            var generated = MergeD4rkSharing.GeneratedRefusalOf(D4rkPresence.PendingUnknownSettings);
-            var d4rk = new MergeD4rkSharing(
-                new D4rkPredictedGroup[0],
-                generated.Refusal,
-                generated.Detail,
-                new (int, string, int, int, int, int)[0]);
             var uses = new Renderer()
-                .Slot(RedLook, ("Dark", 0f, DarkRedLook))
-                .Slot(BlueLook, ("Dark", 0f, DarkBlueLook))
-                .Slot(new Look(30, "white", Color.white), ("Light", 0f, new Look(31, "black", Color.black)))
-                .Slot(new Look(40, "white", Color.white), ("Light", 0f, new Look(41, "black", Color.black)))
+                .Slot(Poiyomi(30, "skin"), ("Dark", 0f, Poiyomi(31, "tan")))
+                .Slot(new Look(40, "between"))
+                .Slot(Glass(50, "clear"), ("Dark", 0f, Glass(51, "tinted")))
+                .Slot(Glass(60, "clear"), ("Dark", 0f, Glass(61, "tinted")))
+                .Slot(RedLook, ("Other", 0f, DarkRedLook))
+                .Slot(new Look(20, "red"), ("Other", 0f, new Look(21, "dark red")))
                 .Uses();
 
-            var plan = PlanOf(uses, d4rk);
+            var plan = MergeGroupPlanner.Plan(uses, MergeD4rkSharing.None,
+                new MergePlanSettings(0, allowDrawOrder));
 
-            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.IdChannelWouldChangeD4rkMerge));
-            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.IdChannelWouldChangeD4rkMerge));
-            var group = plan.Groups.Single();
-            Assert.That(group.Stage, Is.EqualTo(MergeStage.Canonical));
-            Assert.That(group.UseIndices, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(plan.Groups.Single().UseIndices, Is.EqualTo(new[] { 4, 5 }));
+            Assert.That(RefusalOf(plan, 2), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(RefusalOf(plan, 3), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(plan.Refusals.Single(r => r.UseIndex == 2).Detail, Does.Contain("color pass"));
         }
 
-        // --- Falsifier 10: a tuple group that writes IDs on a renderer d4rk might merge without the UV0 widening of every such renderer (R17). It must hold that fixed cost like any generated group. ---
         [Test]
-        public void AGeneratedSwapGroupOnARendererD4rkMightMergeNeedsTheWidening()
+        public void ARefusedTransparentHeadDoesNotBlockAnOpaqueSwapRunAfterABreak()
         {
-            var d4rk = new MergeD4rkSharing(
-                new D4rkPredictedGroup[0],
-                MergeUseRefusal.None,
-                string.Empty,
-                new[] { (0, "Body", 1000, 4, 2, 8), (1, "Hair", 1001, 4, 2, 8) });
+            var uses = new Renderer()
+                .Slot(Glass(50, "clear"), ("Dark", 0f, Glass(51, "tinted")))
+                .Slot(Glass(60, "between"))
+                .Slot(Poiyomi(30, "skin"), ("Dark", 0f, Poiyomi(31, "tan")))
+                .Slot(Poiyomi(40, "skin"), ("Dark", 0f, Poiyomi(41, "tan")))
+                .Uses();
+
+            var plan = PlanOf(uses);
+
+            var merged = plan.Groups.Single();
+            Assert.That(merged.UseIndices, Is.EqualTo(new[] { 2, 3 }));
+            Assert.That(merged.Tuples.TupleMaterialIdsByUse,
+                Is.EqualTo(new[] { new[] { 30, 31 }, new[] { 40, 41 } }));
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+        }
+
+        [Test]
+        public void AllowDrawOrderStillPermitsOpaqueSwapsAcrossAnOpaqueDraw()
+        {
+            var uses = new Renderer()
+                .Slot(Poiyomi(30, "skin"), ("Dark", 0f, Poiyomi(31, "tan")))
+                .Slot(new Look(50, "between"))
+                .Slot(Poiyomi(40, "skin"), ("Dark", 0f, Poiyomi(41, "tan")))
+                .Uses();
+
+            var plan = MergeGroupPlanner.Plan(uses, MergeD4rkSharing.None, new MergePlanSettings(0, true));
+
+            Assert.That(plan.Groups.Single().UseIndices, Is.EqualTo(new[] { 0, 2 }));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnOrderSensitiveLaterTargetCannotBorrowTheDefaultDrawOrder(bool allowDrawOrder)
+        {
+            var uses = new Renderer()
+                .Slot(RedLook, ("Dark", 0f, DarkRedLook), ("Dark", 1f, new Look(12, "clear")))
+                .Slot(new Look(20, "red"), ("Dark", 0f, new Look(21, "dark red")),
+                    ("Dark", 1f, Glass(22, "clear")))
+                .Uses();
+
+            var plan = MergeGroupPlanner.Plan(uses, MergeD4rkSharing.None,
+                new MergePlanSettings(0, allowDrawOrder));
+
+            Assert.That(plan.Groups, Is.Empty);
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
+            Assert.That(plan.Refusals[0].Detail, Does.Contain("tuple 2"));
+        }
+
+        [Test]
+        public void AnUnequalSwappedPairDoesNotBlockACanonicalPairOnAnotherClip()
+        {
             var uses = new Renderer()
                 .Slot(RedLook, ("Dark", 0f, DarkRedLook))
                 .Slot(BlueLook, ("Dark", 0f, DarkBlueLook))
+                .Slot(new Look(30, "white"), ("Light", 0f, new Look(31, "black")))
+                .Slot(new Look(40, "white"), ("Light", 0f, new Look(41, "black")))
                 .Uses();
 
-            var group = PlanOf(uses, d4rk).Groups.Single();
+            var plan = PlanOf(uses);
 
-            Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
-            Assert.That(d4rk.WideningBytes, Is.GreaterThan(0));
-            Assert.That(
-                group.FixedCostOf(MergeD4rkSharing.WideningCostKey), Is.EqualTo(d4rk.WideningBytes));
-            Assert.That(group.ChargedCosts, Does.Contain(MergeD4rkSharing.WideningCostKey));
+            Assert.That(RefusalOf(plan, 0), Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
+            Assert.That(RefusalOf(plan, 1), Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
+            var group = plan.Groups.Single();
+            Assert.That(group.UseIndices, Is.EqualTo(new[] { 2, 3 }));
         }
     }
 }

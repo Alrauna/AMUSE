@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using NUnit.Framework;
 using UnityEditor;
@@ -21,9 +20,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// lilToon 2.4.1 materials that hold the expected colors. A
     /// precondition checks that the expected render differs from the
     /// render of the plausible wrong belief by far more than 1, so a
-    /// pass tells the two apart. Measured on Unity 6000.0.67f1. The
-    /// facts feed <see cref="PinnedSemantics.Measured"/>. Spec section
-    /// 6.7.
+    /// pass tells the two apart. Measured on Unity 6000.0.67f1.
     /// </summary>
     public sealed class MergeAnimatedPropertySemanticsTests
     {
@@ -83,8 +80,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             rig.AssertState(OnState);
             AssertRendersAs(rig, expected, firstSlotOnly,
                 "the animated value reaches every slot");
-            Assert.That(PinnedSemantics.Measured.AnimatedValueReachesEverySlot,
-                Is.True);
         }
 
         /// <summary>
@@ -109,11 +104,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             rig.AssertState(OffState);
             AssertRendersAs(rig, expected, ownValues,
                 "the slot 0 value shows on every slot before any curve runs");
-            Assert.That(
-                PinnedSemantics.Measured.WriteDefaultsOnShowsTheDefaultBeforeTheFirstWrite,
-                Is.True);
-            Assert.That(PinnedSemantics.Measured.DefaultComesFromSlotZero,
-                Is.True);
         }
 
         /// <summary>
@@ -141,10 +131,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             rig.AssertState(OffState);
             AssertRendersAs(rig, expected, ownValues,
                 "the restored default is the slot 0 value on every slot");
-            Assert.That(PinnedSemantics.Measured.WriteDefaultsOnRestoresTheDefault,
-                Is.True);
-            Assert.That(PinnedSemantics.Measured.DefaultComesFromSlotZero,
-                Is.True);
         }
 
         /// <summary>
@@ -169,9 +155,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             rig.AssertState(OffState);
             AssertRendersAs(rig, expected, ownValues,
                 "the slot 0 value shows on every slot before any write");
-            Assert.That(
-                PinnedSemantics.Measured.WriteDefaultsOffShowsTheDefaultBeforeTheFirstWrite,
-                Is.True);
         }
 
         /// <summary>
@@ -199,9 +182,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             rig.AssertState(OffState);
             AssertRendersAs(rig, expected, restored,
                 "every slot keeps the last animated value");
-            Assert.That(
-                PinnedSemantics.Measured.WriteDefaultsOffKeepsTheLastWrittenValue,
-                Is.True);
         }
 
         /// <summary>
@@ -237,9 +217,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AssertRendersAs(rig, writeDefaults ? atRest : animated,
                 writeDefaults ? animated : atRest,
                 "after the exit the slot without the property is unchanged");
-            Assert.That(
-                PinnedSemantics.Measured.SlotWithoutThePropertyIsUntouched,
-                Is.True);
         }
 
         /// <summary>
@@ -281,9 +258,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 " show their own values");
             Assert.That(unbound.HasPropertyBlock(), Is.False,
                 "the animator writes no block to an unbound renderer");
-            Assert.That(
-                PinnedSemantics.Measured.RendererWithoutACurveShowsOwnValues,
-                Is.True);
         }
 
         /// <summary>
@@ -325,10 +299,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "the restored default is zero when slot 0 lacks the" +
                     " property");
             }
-
-            Assert.That(
-                PinnedSemantics.Measured.SlotZeroWithoutThePropertyGivesZero,
-                Is.True);
         }
 
         // --- fixture -------------------------------------------------------

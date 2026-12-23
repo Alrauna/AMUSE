@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics;
 
 namespace Alrauna.Amuse.Editor.Host

@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEditor;
 using UnityEngine;
 
@@ -24,13 +25,17 @@ namespace Alrauna.Amuse.Editor.Host
         /// saved name at a time.
         /// </summary>
         internal static readonly HashSet<string> FallbackPropertyNames =
-            new HashSet<string>(Semantics.VRChatFallbackProperties.Names);
+            new HashSet<string>(VRChatFallbackProperties.Names);
 
         private readonly ISet<string> skippedTextureProperties;
         private readonly ISet<string> deadProperties;
         private readonly AtlasLiveValueModel liveValues;
         private readonly bool skipStaleSavedNames;
         private readonly bool keepInvalidKeywords;
+        private readonly string projectedScalar;
+        private readonly float projectedValue;
+        private readonly NativeResponse response;
+        private readonly string clearedTexture;
         private readonly HashSet<string> shaderPropertyNames =
             new HashSet<string>();
         private readonly StringBuilder builder =
@@ -41,8 +46,16 @@ namespace Alrauna.Amuse.Editor.Host
             ISet<string> deadProperties,
             AtlasLiveValueModel liveValues,
             bool skipStaleSavedNames,
-            bool keepInvalidKeywords)
+            bool keepInvalidKeywords,
+            string projectedScalar = null,
+            float projectedValue = 0,
+            NativeResponse response = default,
+            string clearedTexture = null)
         {
+            this.projectedScalar = projectedScalar;
+            this.projectedValue = projectedValue;
+            this.response = response;
+            this.clearedTexture = clearedTexture;
             this.skippedTextureProperties = skippedTextureProperties;
             this.deadProperties = deadProperties;
             this.liveValues = liveValues;
@@ -312,11 +325,10 @@ namespace Alrauna.Amuse.Editor.Host
 
         /// <summary>
         /// Appends one saved section by name. The walk drops a
-        /// dead family value, a stale saved name, and a fallback
-        /// texture entry that holds no texture. A stale name is
-        /// one that the row does not declare, that no reviewed
-        /// uniform list declares, and that no VRChat fallback
-        /// shader reads. Such a value cannot reach a shader.
+        /// dead family value, a stale saved name, and an empty
+        /// texture entry known only to a fallback shader. A row
+        /// can read a texture transform even without a texture,
+        /// for example to derive cutout UVs from _MainTex_ST.
         /// </summary>
         private void AppendNamedSection(
             SerializedProperty array,
@@ -329,27 +341,38 @@ namespace Alrauna.Amuse.Editor.Host
                 return;
             }
 
-            var tokens = new List<(string Name, string Value)>();
-            for (var index = 0; index < array.arraySize; index++)
+            var count = array.arraySize;
+            if (count == 0) return;
+            var tokens = new List<(string Name, string Value)>(count);
+            // Walk Unity's saved pairs once. Looking up both children by path
+            // for every entry dominates key creation on large shaders.
+            using var cursor = array.GetArrayElementAtIndex(0);
+            var pairDepth = cursor.depth;
+            for (var index = 0; index < count; index++)
             {
-                var element = array.GetArrayElementAtIndex(index);
-                var name = SavedNameOf(element);
+                if ((index != 0 && !cursor.Next(false)) || cursor.depth != pairDepth ||
+                    !cursor.Next(true) || cursor.name != "first")
+                    throw new InvalidOperationException("Expected a saved material property name in " + array.propertyPath);
+                var name = ReadSavedName(cursor);
+                if (!cursor.Next(false) || cursor.depth != pairDepth + 1 || cursor.name != "second")
+                    throw new InvalidOperationException("Expected a saved material property value in " + array.propertyPath);
                 if (deadProperties.Contains(name))
                 {
                     continue;
                 }
 
-                if (skipStaleSavedNames && IsStaleSavedName(name))
+                if (skipStaleSavedNames && !shaderPropertyNames.Contains(name) &&
+                    !liveValues.Declares(name) &&
+                    !(texEnvSection && liveValues.Declares(name + "_ST")))
                 {
-                    continue;
+                    if (!FallbackPropertyNames.Contains(name) ||
+                        (texEnvSection && cursor.FindPropertyRelative("m_Texture").objectReferenceValue == null))
+                    {
+                        continue;
+                    }
                 }
 
-                if (texEnvSection && HoldsNoFallbackTexture(name, element))
-                {
-                    continue;
-                }
-
-                tokens.Add((name, formatValue(name, element)));
+                tokens.Add((name, formatValue(name, cursor)));
             }
 
             tokens.Sort((left, right) =>
@@ -372,40 +395,9 @@ namespace Alrauna.Amuse.Editor.Host
             }
         }
 
-        private bool IsStaleSavedName(string name)
-        {
-            return !shaderPropertyNames.Contains(name) &&
-                   !liveValues.Declares(name) &&
-                   !FallbackPropertyNames.Contains(name);
-        }
-
-        /// <summary>
-        /// Whether the entry names a fallback texture property
-        /// and holds no texture. A missing entry and a null entry
-        /// are the same material state, so the pair adds no
-        /// token. The rule needs a model, because only a
-        /// reviewed row knows the fallback names.
-        /// </summary>
-        private bool HoldsNoFallbackTexture(
-            string name, SerializedProperty element)
-        {
-            if (liveValues == null ||
-                !FallbackPropertyNames.Contains(name))
-            {
-                return false;
-            }
-
-            var texture = element
-                .FindPropertyRelative("second")
-                .FindPropertyRelative("m_Texture")
-                .objectReferenceValue;
-            return texture == null;
-        }
-
         private string TexEnvValueOf(
-            string name, SerializedProperty element)
+            string name, SerializedProperty second)
         {
-            var second = element.FindPropertyRelative("second");
             var texture = second
                 .FindPropertyRelative("m_Texture")
                 .objectReferenceValue;
@@ -426,6 +418,7 @@ namespace Alrauna.Amuse.Editor.Host
         private string TextureIdentityOf(
             string name, UnityEngine.Object texture)
         {
+            if (name == clearedTexture || response.RemovesMask && name == NativeResponse.Mask) return "null";
             if (skippedTextureProperties.Contains(name))
             {
                 return "member";
@@ -437,26 +430,107 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         private static string IntValueOf(
-            string name, SerializedProperty element)
+            string name, SerializedProperty second)
         {
-            return element.FindPropertyRelative("second")
-                .intValue.ToString();
+            return second.intValue.ToString();
         }
 
-        private static string FloatValueOf(
-            string name, SerializedProperty element)
+        private string FloatValueOf(
+            string name, SerializedProperty second)
         {
-            return Bits(element.FindPropertyRelative("second")
-                .floatValue);
+            return Bits(name == projectedScalar ? projectedValue : name == response.Property ? response.Value :
+                second.floatValue);
         }
 
-        private static string ColorValueOf(
-            string name, SerializedProperty element)
+        private string ColorValueOf(
+            string name, SerializedProperty second)
         {
-            var color = element.FindPropertyRelative("second")
-                .colorValue;
+            var color = name == response.Property && response.IsTint ? response.Tint : second.colorValue;
             return Bits(color.r) + "," + Bits(color.g) + "," +
                    Bits(color.b) + "," + Bits(color.a);
+        }
+
+        // GetColor returns a linear -> gamma round trip, not the saved
+        // value used by the key. Never measure a second round trip instead.
+        internal static bool TrySavedColor(Material material, string property, out Color color)
+        {
+            color = default;
+            using var serialized = new SerializedObject(material);
+            var entries = serialized.FindProperty(SavedPropertiesPath + "." + ColorsSectionName);
+            if (entries == null) return false;
+            bool found = false;
+            for (int i = 0; i < entries.arraySize; i++)
+            {
+                var entry = entries.GetArrayElementAtIndex(i);
+                if (SavedNameOf(entry) != property) continue;
+                if (found) return false;
+                color = entry.FindPropertyRelative("second").colorValue;
+                found = true;
+            }
+            return found && material.GetColor(property).Equals(color.linear.gamma);
+        }
+
+        // A shader swap may expose a saved value not declared by the
+        // active shader. The reviewed fallback defaults select UV0.
+        internal static bool UsesDefaultUv(Material material, string selector)
+        {
+            if (material.HasProperty(selector))
+            {
+                if (material.HasInteger(selector)) return material.GetInteger(selector) == 0;
+                return material.HasFloat(selector) && material.GetFloat(selector) == 0;
+            }
+            using var serialized = new SerializedObject(material);
+            return Zero(FloatsSectionName) && Zero(IntsSectionName);
+
+            bool Zero(string section)
+            {
+                var entries = serialized.FindProperty(SavedPropertiesPath + "." + section);
+                if (entries == null) return false;
+                for (int i = 0; i < entries.arraySize; i++)
+                {
+                    var pair = entries.GetArrayElementAtIndex(i);
+                    if (SavedNameOf(pair) != selector) continue;
+                    var value = pair.FindPropertyRelative("second");
+                    if (section == IntsSectionName ? value.intValue != 0 : value.floatValue != 0) return false;
+                }
+                return true;
+            }
+        }
+
+        // Equal bindings alone are insufficient for a relocated UV: even
+        // an inert shader input can still sample UV0 in the fallback.
+        internal static string UnmappedFallback(AtlasUseOutcome slot)
+        {
+            var material = slot.Material;
+            foreach (string name in FallbackPropertyNames)
+                if (material.HasTexture(name) && material.GetTexture(name) != null && !Mapped(name)) return name;
+            using var serialized = new SerializedObject(material);
+            var entries = serialized.FindProperty(SavedPropertiesPath + "." + TexEnvsSectionName);
+            if (entries == null) return "unknown saved texture bindings";
+            for (int i = 0; i < entries.arraySize; i++)
+            {
+                var entry = entries.GetArrayElementAtIndex(i);
+                var name = SavedNameOf(entry);
+                if (FallbackPropertyNames.Contains(name) && !Mapped(name) &&
+                    entry.FindPropertyRelative("second.m_Texture").objectReferenceValue != null) return name;
+            }
+            if (slot.Renderer.HasPropertyBlock())
+            {
+                var block = new MaterialPropertyBlock();
+                slot.Renderer.GetPropertyBlock(block);
+                foreach (string name in FallbackPropertyNames) if (block.HasTexture(name)) return name;
+                slot.Renderer.GetPropertyBlock(block, slot.SlotIndex);
+                foreach (string name in FallbackPropertyNames) if (block.HasTexture(name)) return name;
+            }
+            return null;
+
+            bool Mapped(string name)
+            {
+                if (name == "_MainTex") return true;
+                foreach (var property in slot.Use.PageAliasProperties) if (name == property) return true;
+                foreach (var companion in slot.Use.Companions) if (name == companion.Property) return true;
+                return false;
+            }
         }
 
         /// <summary>
@@ -470,17 +544,22 @@ namespace Alrauna.Amuse.Editor.Host
         private static string SavedNameOf(
             SerializedProperty element)
         {
-            var first = element.FindPropertyRelative("first");
+            using var first = element.FindPropertyRelative("first");
+            if (first == null)
+                throw new InvalidOperationException("Missing saved material property name at " + element.propertyPath);
+            return ReadSavedName(first);
+        }
+
+        private static string ReadSavedName(SerializedProperty first)
+        {
             string name = null;
-            if (first != null &&
-                first.propertyType ==
-                    SerializedPropertyType.String)
+            if (first.propertyType == SerializedPropertyType.String)
             {
                 name = first.stringValue;
             }
-            else if (first != null)
+            else
             {
-                var inner = first.FindPropertyRelative("name");
+                using var inner = first.FindPropertyRelative("name");
                 if (inner != null &&
                     inner.propertyType ==
                         SerializedPropertyType.String)
@@ -494,7 +573,7 @@ namespace Alrauna.Amuse.Editor.Host
                 throw new InvalidOperationException(
                     "The material key walk met a saved property " +
                     "element without a readable name at " +
-                    element.propertyPath + ".");
+                    first.propertyPath + ".");
             }
 
             return name;

@@ -1,0 +1,19 @@
+{
+    "name": "Alrauna.Amuse.Poiyomi",
+    "rootNamespace": "Alrauna.Amuse.Editor.Semantics.Poiyomi",
+    "references": [
+        "Alrauna.Amuse.Core",
+        "Alrauna.Amuse.ShaderSupport"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

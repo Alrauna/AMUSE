@@ -1,10 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
-using Alrauna.Amuse.Editor.Build;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEngine;
@@ -22,7 +23,7 @@ namespace Alrauna.Amuse.Editor.Host
     /// The check order per slot is part of the contract. The first
     /// refusal wins: the animation graph, a renderer path that another
     /// renderer of the avatar shares, the renderer kind, the mesh
-    /// presence, the topology, renderer shape animation, an animation
+    /// presence, index range, topology, renderer shape animation, an animation
     /// binding on the renderer that the capture does not recognize, a
     /// particle system that emits from the renderer, a slot that shares
     /// the last submesh, the slot material, and then the shader row. The
@@ -92,20 +93,6 @@ namespace Alrauna.Amuse.Editor.Host
             "_HDR",
         };
 
-        /// <summary>Whether the name is a uniform Unity derives from a texture, such as its tiling vector.</summary>
-        private static bool IsTextureUniform(string name)
-        {
-            foreach (var suffix in TextureUniformSuffixes)
-            {
-                if (name.EndsWith(suffix, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
         private static readonly ISet<string> NoSkippedTextures =
             new HashSet<string>();
 
@@ -117,7 +104,7 @@ namespace Alrauna.Amuse.Editor.Host
         internal static IReadOnlyList<MergeUseOutcome> Capture(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
-            IPlatformAnimatorBindings bindings)
+            IPlatformAnimatorBindings bindings, Dictionary<int, string> nativeOnly = null)
         {
             if (avatarRoot == null)
             {
@@ -158,16 +145,21 @@ namespace Alrauna.Amuse.Editor.Host
                 var renderer = renderers[rendererIndex];
                 var slots = renderer.sharedMaterials;
                 var path = paths[rendererIndex];
-                var facts = graphReady
+                var nestedController = graphReady &&
+                    RendererAnimationFacts.HasNestedController(renderer.transform, avatarRoot.transform);
+                string textureWriter = null;
+                var animation = graphReady && !nestedController
+                    ? RendererAnimationFacts.Of(avatarRoot, renderer, observations) : null;
+                var facts = graphReady && !nestedController
                     ? new RendererFacts(
                         renderer,
                         rendererIndex,
                         path,
                         slots,
                         UnityRendererGeometryExtractor.SharedMeshOf(renderer),
-                        RendererAnimationFacts.Of(
-                            avatarRoot, renderer, observations),
-                        UnrecognizedBindingOf(renderer, path, observations),
+                        animation,
+                        UnrecognizedBindingOf(path, observations, nativeOnly == null ? null : animation,
+                            slots, out textureWriter),
                         particleTargets.TryGetValue(
                             renderer, out var particleSystem)
                             ? particleSystem
@@ -179,7 +171,7 @@ namespace Alrauna.Amuse.Editor.Host
                     CapturedMergeUse use = null;
                     MergeUseRefusal refusal;
                     string detail;
-                    if (facts == null)
+                    if (!graphReady)
                     {
                         refusal = MergeUseRefusal.AnimationGraphUnavailable;
                         detail = string.Empty;
@@ -193,6 +185,12 @@ namespace Alrauna.Amuse.Editor.Host
                         detail = "Another renderer of the avatar has the" +
                                  " path '" + path + "'.";
                     }
+                    else if (nestedController)
+                    {
+                        refusal = MergeUseRefusal.UnrecognizedRendererBinding;
+                        detail = "A nested Animator can write to '" + path +
+                                 "' using controller-relative paths.";
+                    }
                     else
                     {
                         refusal = CaptureSlot(
@@ -204,6 +202,7 @@ namespace Alrauna.Amuse.Editor.Host
                             out detail);
                     }
 
+                    if (textureWriter != null && use != null) nativeOnly.Add(captureOrder, textureWriter);
                     outcomes.Add(new MergeUseOutcome(
                         renderer,
                         slotIndex,
@@ -223,7 +222,7 @@ namespace Alrauna.Amuse.Editor.Host
         {
             var clips = new List<AnimationClip>();
             var seen = new HashSet<AnimationClip>();
-            foreach (var layer in graph.Layers)
+            foreach (var layer in graph.AvatarLayers)
             {
                 foreach (var clip in layer.Clips)
                 {
@@ -237,62 +236,81 @@ namespace Alrauna.Amuse.Editor.Host
             return clips;
         }
 
-        /// <summary>
-        /// The instance-free text of every <c>material.&lt;property&gt;[.c]</c>
-        /// float curve on <paramref name="path"/>, clip by clip: the clip
-        /// position, then per curve the component, the renderer type,
-        /// the wrap modes and the bits of every key field, sorted.
-        /// </summary>
-        private static string CurveSignatureOf(
-            List<AnimationClip> clips, string path, string property)
+        private readonly struct Row
         {
-            var text = new StringBuilder();
-            for (var position = 0; position < clips.Count; position++)
+            internal readonly string Name;
+            internal readonly IReadOnlyCollection<string> RenderState;
+            internal readonly bool Strict;
+            internal readonly bool DrawsOneColorPass;
+
+            internal Row(string name, IReadOnlyCollection<string> renderState,
+                bool strict, bool drawsOneColorPass)
             {
-                var clip = clips[position];
-                var curves = new List<string>();
-                foreach (var binding in AnimationUtility.GetCurveBindings(clip))
-                {
-                    if (!string.Equals(binding.path, path, StringComparison.Ordinal) ||
-                        !RendererAnimationFacts.TryStripMaterialProperty(
-                            binding.propertyName, out var stripped) ||
-                        !string.Equals(stripped, property, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    var curve = AnimationUtility.GetEditorCurve(clip, binding);
-                    var line = new StringBuilder();
-                    line.Append(binding.propertyName.Substring("material.".Length + property.Length))
-                        .Append('|').Append(binding.type == null ? "?" : binding.type.FullName)
-                        .Append('|').Append((int)curve.preWrapMode)
-                        .Append('|').Append((int)curve.postWrapMode);
-                    foreach (var key in curve.keys)
-                    {
-                        line.Append('|')
-                            .Append(Bits(key.time)).Append(',')
-                            .Append(Bits(key.value)).Append(',')
-                            .Append(Bits(key.inTangent)).Append(',')
-                            .Append(Bits(key.outTangent)).Append(',')
-                            .Append(Bits(key.inWeight)).Append(',')
-                            .Append(Bits(key.outWeight)).Append(',')
-                            .Append((int)key.weightedMode);
-                    }
-
-                    curves.Add(line.ToString());
-                }
-
-                if (curves.Count == 0)
-                {
-                    continue;
-                }
-
-                curves.Sort(StringComparer.Ordinal);
-                text.Append('c').Append(position.ToString(CultureInfo.InvariantCulture))
-                    .Append(':').Append(string.Join(";", curves)).Append('\n');
+                Name = name;
+                RenderState = renderState;
+                Strict = strict;
+                DrawsOneColorPass = drawsOneColorPass;
             }
 
-            return text.ToString();
+            internal string LiveKeyOf(Material material, Renderer renderer, int slot,
+                IReadOnlyList<string> animated, string scalar = null, float value = 0, NativeResponse response = default,
+                string clearedTexture = null)
+            {
+                if (Strict) return new MaterialKeyWalker(NoSkippedTextures, NoDeadProperties, null,
+                    false, true, scalar, value, response, clearedTexture).Walk(material);
+
+                // Only attested lilToon rows without a Toon Standard fallback
+                // may disregard values that no pass or fallback can read.
+                var model = LilToonAtlasTables.ReviewedMainColor.LiveValues;
+                var dynamicSwitch = AtlasUseCapture.SwitchIsDynamicOf(renderer, slot, animated);
+                var dead = model.DeadProperties(material, Name, dynamicSwitch);
+                // These two reviewed families are disabled by a single
+                // zero-valued switch. Project its dead inputs too, without
+                // cloning or editing the artist's material during preview.
+                if (value == 0 && (scalar == "_UseMain2ndTex" || scalar == "_UseBacklight") && !dynamicSwitch(scalar))
+                {
+                    var family = model.Families.Single(f => f.Switches.Count == 1 && f.Switches[0] == scalar);
+                    dead.UnionWith(family.Properties);
+                    dead.ExceptWith(MaterialKeyWalker.FallbackPropertyNames);
+                }
+                return new MaterialKeyWalker(NoSkippedTextures, dead, model,
+                    skipStaleSavedNames: true, keepInvalidKeywords: false, scalar, value, response, clearedTexture).Walk(material);
+            }
+        }
+
+        internal static string ProjectedKey(MergeUseOutcome slot, string scalar, float value, NativeResponse response,
+            string clearedTexture = null)
+        {
+            if (scalar == null && response.Property == null) return slot.Use.LiveValueKey;
+            var animated = slot.Use.AnimatedPropertyNames;
+            var row = RowOf(slot.Material, animated, slot.Use.PropertyBlockNames);
+            return row.LiveKeyOf(slot.Material, slot.Renderer, slot.SlotIndex, animated, scalar, value, response, clearedTexture);
+        }
+
+        // Material-only gate. Renderer uses must also pass animation and block checks.
+        internal static bool IsStockMaterial(Material material) =>
+            RowOf(material, Array.Empty<string>(), Array.Empty<string>()).Name != null;
+
+        private static Row RowOf(Material material, IReadOnlyList<string> animated,
+            IReadOnlyList<string> blockNames)
+        {
+            if (material == null || material.shader == null) return default;
+            if (LilToonMergeModel.AdmitsRow(material,
+                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate, out var name))
+            {
+                return new Row(name, LilToonMergeModel.RenderStateProperties(name),
+                    AtlasUseCapture.IsToonStandardFallback(material),
+                    LilToonMergeModel.DrawsOneColorPass(name));
+            }
+
+            if (PoiyomiSourceAttestation.TryClassifyShaderName(material.shader.name, out _) &&
+                PoiyomiStockMerge.Admits(material, animated, blockNames))
+            {
+                return new Row(material.shader.name, PoiyomiStockMerge.RenderState,
+                    strict: true, drawsOneColorPass: false);
+            }
+
+            return default;
         }
 
         /// <summary>The per-renderer facts every slot of the renderer reads.</summary>
@@ -323,62 +341,6 @@ namespace Alrauna.Amuse.Editor.Host
             /// <summary>The distinct clips of the committed graph, in walk order.</summary>
             internal List<AnimationClip> Clips { get; }
 
-            private Dictionary<string, string> curveSignatures;
-            private Dictionary<string, IReadOnlyList<int>> slotsReading;
-
-            /// <summary>See <see cref="CapturedMergeUse.AnimatedCurveSignatures"/>.</summary>
-            internal Dictionary<string, string> CurveSignatures
-            {
-                get
-                {
-                    ReadAnimatedCurves();
-                    return curveSignatures;
-                }
-            }
-
-            /// <summary>See <see cref="CapturedMergeUse.SlotsReadingAnimated"/>.</summary>
-            internal Dictionary<string, IReadOnlyList<int>> SlotsReading
-            {
-                get
-                {
-                    ReadAnimatedCurves();
-                    return slotsReading;
-                }
-            }
-
-            /// <summary>
-            /// Reads, once, the curve signature of every animated
-            /// property on the renderer's path and the slots whose
-            /// material declares it.
-            /// </summary>
-            private void ReadAnimatedCurves()
-            {
-                if (curveSignatures != null)
-                {
-                    return;
-                }
-
-                curveSignatures = new Dictionary<string, string>(StringComparer.Ordinal);
-                slotsReading = new Dictionary<string, IReadOnlyList<int>>(StringComparer.Ordinal);
-                foreach (var name in Animation.AnimatedMaterialPropertyNames)
-                {
-                    curveSignatures[name] = CurveSignatureOf(Clips, Path, name);
-                    var reading = new List<int>();
-                    for (var slot = 0; slot < Slots.Length; slot++)
-                    {
-                        var material = Slots[slot];
-                        if (material != null &&
-                            (IsTextureUniform(name) ||
-                             material.shader.FindPropertyIndex(name) >= 0))
-                        {
-                            reading.Add(slot);
-                        }
-                    }
-
-                    slotsReading[name] = reading;
-                }
-            }
-
             internal Renderer Renderer { get; }
             internal int RendererIndex { get; }
             internal string Path { get; }
@@ -392,141 +354,12 @@ namespace Alrauna.Amuse.Editor.Host
             /// <summary>A particle system that emits from the renderer, or null.</summary>
             internal ParticleSystem ParticleSystem { get; }
 
-            private string[] rowNames;
-            private List<int> unadmittedSlots;
-
-            /// <summary>
-            /// The admitted row of the slot material, or null when the
-            /// merge model does not admit it or the slot is empty.
-            /// </summary>
-            internal string RowNameOf(int slotIndex)
-            {
-                AdmitSlots();
-                return rowNames[slotIndex];
-            }
-
-            /// <summary>
-            /// The slots whose material the merge model does not admit,
-            /// ascending. An empty slot counts.
-            /// </summary>
-            internal List<int> UnadmittedSlots
-            {
-                get
-                {
-                    AdmitSlots();
-                    return unadmittedSlots;
-                }
-            }
-
-            private Dictionary<string, MergeValue> slotZeroValues;
-            private List<string> slotZeroLacks;
-
-            /// <summary>
-            /// The value of the slot 0 material of each animated
-            /// property it declares as a number. See
-            /// <see cref="CapturedMergeUse.SlotZeroValues"/>.
-            /// </summary>
-            internal Dictionary<string, MergeValue> SlotZeroValues
-            {
-                get
-                {
-                    ReadSlotZero();
-                    return slotZeroValues;
-                }
-            }
-
-            /// <summary>
-            /// The animated properties the slot 0 material does not
-            /// declare. See <see cref="CapturedMergeUse.SlotZeroLacks"/>.
-            /// </summary>
-            internal List<string> SlotZeroLacks
-            {
-                get
-                {
-                    ReadSlotZero();
-                    return slotZeroLacks;
-                }
-            }
-
-            /// <summary>
-            /// Reads the default the animator gives each animated
-            /// property of the renderer, once. The default is the value
-            /// of the slot 0 material, or zero when that material does
-            /// not declare the property. An empty slot 0, a texture and
-            /// a texture uniform such as a tiling vector give no known
-            /// default, because no test measured them. Spec section 6.7.
-            /// </summary>
-            private void ReadSlotZero()
-            {
-                if (slotZeroValues != null)
-                {
-                    return;
-                }
-
-                slotZeroValues = new Dictionary<string, MergeValue>(StringComparer.Ordinal);
-                slotZeroLacks = new List<string>();
-                var material = Slots.Length > 0 ? Slots[0] : null;
-                if (material == null)
-                {
-                    return;
-                }
-
-                var shader = material.shader;
-                foreach (var name in Animation.AnimatedMaterialPropertyNames)
-                {
-                    if (IsTextureUniform(name))
-                    {
-                        continue;
-                    }
-
-                    var index = shader.FindPropertyIndex(name);
-                    if (index < 0)
-                    {
-                        slotZeroLacks.Add(name);
-                    }
-                    else if (shader.GetPropertyType(index) != ShaderPropertyType.Texture)
-                    {
-                        slotZeroValues[name] = ValueOf(material, shader, index);
-                    }
-                }
-            }
-
-            /// <summary>
-            /// Admits every slot once, on the first use the capture
-            /// reaches, so a renderer that refuses earlier pays nothing.
-            /// A slot that an animation swaps to a material the merge
-            /// model does not admit, or to no material, counts as
-            /// unadmitted too, because that material may read UV0.zw.
-            /// </summary>
-            private void AdmitSlots()
-            {
-                if (rowNames != null)
-                {
-                    return;
-                }
-
-                rowNames = new string[Slots.Length];
-                unadmittedSlots = new List<int>();
-                ReadSwaps();
-                for (var slot = 0; slot < Slots.Length; slot++)
-                {
-                    if (Slots[slot] != null &&
-                        LilToonMergeModel.AdmitsRow(Slots[slot], out var row))
-                    {
-                        rowNames[slot] = row;
-                        if (!unadmittedSwapSlots.Contains(slot))
-                        {
-                            continue;
-                        }
-                    }
-
-                    unadmittedSlots.Add(slot);
-                }
-            }
+            private List<int> propertyBlockSlots;
+            internal List<int> PropertyBlockSlots =>
+                propertyBlockSlots ??= PropertyBlockSlotsOf(Renderer, Slots.Length);
 
             private Dictionary<int, List<(string ClipName, float Time, int MaterialInstanceId)>> swapKeys;
-            private Dictionary<int, Dictionary<int, (Material Material, string Row)>> swapTargets;
-            private HashSet<int> unadmittedSwapSlots;
+            private Dictionary<int, Dictionary<int, Material>> swapTargets;
 
             /// <summary>
             /// The swap keys of the slot, see <see cref="CapturedMergeUse.SwapKeys"/>.
@@ -534,22 +367,10 @@ namespace Alrauna.Amuse.Editor.Host
             internal List<(string ClipName, float Time, int MaterialInstanceId)> SwapKeysOf(int slot)
             {
                 ReadSwaps();
-                return swapKeys.TryGetValue(slot, out var keys)
-                    ? keys
-                    : new List<(string, float, int)>();
+                return swapKeys.TryGetValue(slot, out var keys) ? keys : null;
             }
 
-            /// <summary>
-            /// Each material the slot swaps to that the merge model
-            /// admits, with its row, by instance id.
-            /// </summary>
-            internal Dictionary<int, (Material Material, string Row)> SwapTargetsOf(int slot)
-            {
-                ReadSwaps();
-                return swapTargets.TryGetValue(slot, out var targets)
-                    ? targets
-                    : new Dictionary<int, (Material, string)>();
-            }
+            internal Dictionary<int, Material> SwapTargetsOf(int slot) => swapTargets[slot];
 
             /// <summary>
             /// Reads, once, every key of every material slot curve on
@@ -566,8 +387,7 @@ namespace Alrauna.Amuse.Editor.Host
                 }
 
                 swapKeys = new Dictionary<int, List<(string, float, int)>>();
-                swapTargets = new Dictionary<int, Dictionary<int, (Material, string)>>();
-                unadmittedSwapSlots = new HashSet<int>();
+                swapTargets = new Dictionary<int, Dictionary<int, Material>>();
                 var curves = new List<(int Position, int Slot, ObjectReferenceKeyframe[] Keys)>();
                 var nameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
                 for (var position = 0; position < Clips.Count; position++)
@@ -611,7 +431,7 @@ namespace Alrauna.Amuse.Editor.Host
                     {
                         slotKeys = new List<(string, float, int)>();
                         swapKeys.Add(slot, slotKeys);
-                        swapTargets.Add(slot, new Dictionary<int, (Material, string)>());
+                        swapTargets.Add(slot, new Dictionary<int, Material>());
                     }
 
                     foreach (var key in keys)
@@ -619,19 +439,19 @@ namespace Alrauna.Amuse.Editor.Host
                         var value = key.value;
                         var id = value == null ? 0 : value.GetInstanceID();
                         slotKeys.Add((name, key.time, id));
-                        if (value is Material material &&
-                            LilToonMergeModel.AdmitsRow(material, out var row))
+                        if (value is Material material && material != null)
                         {
-                            swapTargets[slot][id] = (material, row);
-                        }
-                        else
-                        {
-                            unadmittedSwapSlots.Add(slot);
+                            swapTargets[slot][id] = material;
                         }
                     }
                 }
             }
         }
+
+        // Joining submeshes flattens base vertices into absolute indices.
+        // A UInt16 mesh must not need the reserved index 0xffff or above.
+        private static bool UnsupportedIndexRange(Mesh mesh) =>
+            mesh.indexFormat == IndexFormat.UInt16 && mesh.vertexCount > ushort.MaxValue;
 
         private static MergeUseRefusal CaptureSlot(
             RendererFacts facts,
@@ -656,6 +476,13 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 detail = AtlasRefusalDetail.MissingMesh(mesh);
                 return MergeUseRefusal.MissingMesh;
+            }
+
+            if (UnsupportedIndexRange(mesh))
+            {
+                detail = "The mesh '" + mesh.name + "' has more than 65535 vertices. " +
+                         "Joining its submeshes could overflow 16-bit indices.";
+                return MergeUseRefusal.IndexRangeUnsupported;
             }
 
             // A slot past the last submesh draws the last submesh again,
@@ -707,21 +534,19 @@ namespace Alrauna.Amuse.Editor.Host
                 return MergeUseRefusal.MissingMaterial;
             }
 
-            var rowName = facts.RowNameOf(slotIndex);
-            if (rowName == null)
+            use = CaptureUse(facts, material, slotIndex, submeshIndex, captureOrder);
+            if (use == null)
             {
                 detail = AtlasRefusalDetail.Shader(material.shader);
                 return RowRefusalOf(material);
             }
 
-            use = CaptureUse(
-                facts, material, rowName, slotIndex, submeshIndex, captureOrder);
             return MergeUseRefusal.None;
         }
 
         /// <summary>
         /// The refusal of a material the merge model does not admit. A
-        /// row that an attestation knows, such as a Poiyomi row, lilToon
+        /// row that an attestation knows, such as a Two Pass Poiyomi row, lilToon
         /// Multi or an older lilToon row, has no merge model. Every
         /// other shader is unattested. An attested row is an asset, so
         /// an in-memory shader is unattested without a gather.
@@ -744,111 +569,31 @@ namespace Alrauna.Amuse.Editor.Host
         private static CapturedMergeUse CaptureUse(
             RendererFacts facts,
             Material material,
-            string rowName,
             int slotIndex,
             int submeshIndex,
             int captureOrder,
-            bool withSwaps = true,
-            List<int> submeshVertices = null)
+            bool withSwaps = true)
         {
             var renderer = facts.Renderer;
-            var animation = facts.Animation;
-            var shader = material.shader;
-            var renderState = LilToonMergeModel.RenderStateProperties(rowName);
+            var animated = facts.Animation.AnimatedMaterialPropertyNames;
+            var blocks = PropertyBlockNamesOf(renderer, slotIndex, material.shader);
+            var row = RowOf(material, animated, blocks);
+            if (row.Name == null) return null;
 
-            var tableValues = new Dictionary<string, MergeValue>(
-                StringComparer.Ordinal);
-            var textures = new Dictionary<string, CapturedTextureBinding>(
-                StringComparer.Ordinal);
-            var propertyCount = shader.GetPropertyCount();
-            for (var index = 0; index < propertyCount; index++)
-            {
-                var name = shader.GetPropertyName(index);
-                switch (LilToonMergeModel.Classify(rowName, name))
-                {
-                    case MergePropertyClass.Table:
-                        tableValues[name] = ValueOf(material, shader, index);
-                        break;
-                    case MergePropertyClass.Texture:
-                        textures[name] = BindingOf(material, name);
-                        break;
-                }
-            }
-
-            // The dead set and the key follow the atlas row gate of the
-            // reviewed lilToon 2.4.1 model exactly. A toon standard
-            // fallback tag swaps the shader at runtime, so every value
-            // and every keyword counts there.
-            var liveValues = AtlasRouteTable.LilToonReviewedMainColor.LiveValues;
-            var toonStandardFallback =
-                AtlasUseCapture.IsToonStandardFallback(material);
-            var deadProperties = toonStandardFallback
-                ? NoDeadProperties
-                : liveValues.DeadProperties(
-                    material,
-                    rowName,
-                    AtlasUseCapture.SwitchIsDynamicOf(
-                        renderer, slotIndex, animation));
-            var liveValueKey = new MaterialKeyWalker(
-                    NoSkippedTextures,
-                    deadProperties,
-                    liveValues,
-                    !toonStandardFallback,
-                    toonStandardFallback)
-                .Walk(material);
-
-            // The remainder keys leave out every table property and
-            // every texture of the row with its tiling and offset,
-            // because the planner decides each of those itself.
-            // Everything else a generated group copies from its ID 0
-            // use stays in.
-            var withoutTable = new HashSet<string>(
-                deadProperties, StringComparer.Ordinal);
-            withoutTable.UnionWith(tableValues.Keys);
-            withoutTable.UnionWith(textures.Keys);
-            var withoutTableAndFallback = new HashSet<string>(
-                withoutTable, StringComparer.Ordinal);
-            withoutTableAndFallback.UnionWith(VRChatFallbackProperties.Names);
-            var remainderKey = new MaterialKeyWalker(
-                    NoSkippedTextures,
-                    withoutTable,
-                    liveValues,
-                    !toonStandardFallback,
-                    toonStandardFallback)
-                .Walk(material);
-            var nonFallbackRemainderKey = new MaterialKeyWalker(
-                    NoSkippedTextures,
-                    withoutTableAndFallback,
-                    liveValues,
-                    !toonStandardFallback,
-                    toonStandardFallback)
-                .Walk(material);
-
-            var mesh = facts.Mesh;
-            var swappedSlots = new List<int>(animation.SwappedSlots);
-            swappedSlots.Sort();
-            var hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
-            submeshVertices ??= SubmeshVerticesOf(mesh, submeshIndex);
-
-            // A swap target is captured as if it sat in the slot, with
-            // the same renderer facts, so the planner reads each tuple
-            // with the rules of every other use.
-            var swapTargets = new Dictionary<int, CapturedMergeUse>();
-            if (withSwaps)
+            // Retain every key, including null and unadmitted references. Only
+            // admitted materials supply evidence for a canonical swap tuple.
+            var swapped = facts.Animation.SwappedSlots.Contains(slotIndex);
+            var keys = withSwaps && swapped ? facts.SwapKeysOf(slotIndex) : null;
+            Dictionary<int, CapturedMergeUse> targets = null;
+            if (keys != null)
             {
                 foreach (var pair in facts.SwapTargetsOf(slotIndex))
                 {
-                    swapTargets.Add(
-                        pair.Key,
-                        CaptureUse(
-                            facts,
-                            pair.Value.Material,
-                            pair.Value.Row,
-                            slotIndex,
-                            submeshIndex,
-                            captureOrder,
-                            false,
-                            submeshVertices));
+                    var target = CaptureUse(facts, pair.Value, slotIndex,
+                        submeshIndex, captureOrder, false);
+                    if (target == null) continue;
+                    targets ??= new Dictionary<int, CapturedMergeUse>();
+                    targets.Add(pair.Key, target);
                 }
             }
 
@@ -857,45 +602,82 @@ namespace Alrauna.Amuse.Editor.Host
                 slotIndex,
                 submeshIndex,
                 facts.Path,
-                rowName,
-                liveValueKey,
-                HeaderKeyOf(
-                    material, rowName, renderState, toonStandardFallback),
-                remainderKey,
-                nonFallbackRemainderKey,
-                tableValues,
-                textures,
-                animation.AnimatedMaterialPropertyNames,
-                animation.SwappedSlots.Contains(slotIndex),
-                PropertyBlockNamesOf(renderer, slotIndex, shader),
-                PropertyBlockSlotsOf(renderer),
+                row.Name,
+                row.LiveKeyOf(material, renderer, slotIndex, animated),
+                HeaderKeyOf(material, row.Name, row.RenderState, row.Strict),
+                animated,
+                swapped,
+                blocks,
+                facts.PropertyBlockSlots,
                 material.renderQueue,
-                IsBlended(material, renderState),
-                WritesDepth(material, renderState),
-                LilToonMergeModel.DrawsOneColorPass(rowName),
-                mesh.GetInstanceID(),
-                hasUv0
-                    ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0)
-                    : 0,
-                hasUv0 ? Uv0BytesOf(mesh) : 0,
-                mesh.vertexCount,
-                VertexBytesOf(mesh),
-                IndexCountOf(mesh),
-                mesh.indexFormat == IndexFormat.UInt16 ? 2 : 4,
-                mesh.subMeshCount,
-                BoneWeightBytesOf(mesh),
-                BlendShapeBytesOf(mesh),
-                submeshVertices,
-                facts.UnadmittedSlots,
-                swappedSlots,
-                facts.SlotZeroValues,
-                facts.SlotZeroLacks,
-                facts.CurveSignatures,
-                facts.SlotsReading,
+                IsBlended(material, row.RenderState),
+                WritesDepth(material, row.RenderState),
+                row.DrawsOneColorPass,
+                facts.Mesh.GetInstanceID(),
+                facts.Mesh.subMeshCount,
                 captureOrder,
                 material.GetInstanceID(),
-                withSwaps ? facts.SwapKeysOf(slotIndex) : null,
-                swapTargets);
+                keys,
+                targets);
+        }
+
+        // No dead-value or stale-name exclusions on an equality-only row.
+        // Keep invalid keywords too: a fallback shader can declare them.
+        internal static string StockKey(Material material)
+        {
+            return new MaterialKeyWalker(NoSkippedTextures, NoDeadProperties, null,
+                skipStaleSavedNames: false, keepInvalidKeywords: true).Walk(material);
+        }
+
+        // Refresh once before revalidating the selected uses, not once per slot.
+        internal static void RefreshAttestation()
+        {
+            LilToonSourceAttestation.ClearGatherMemo();
+            PoiyomiSourceAttestation.ClearSourceHashMemo();
+        }
+
+        internal static void RevalidateStockUse(MergeUseOutcome outcome)
+        {
+            var use = outcome.Use;
+            var renderer = outcome.Renderer;
+            if (renderer == null)
+                throw new InvalidOperationException("The stock merge renderer no longer exists.");
+            var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+            if (mesh == null || mesh.GetInstanceID() != use.MeshInstanceId ||
+                mesh.subMeshCount != use.SubmeshCount || UnsupportedIndexRange(mesh) ||
+                mesh.GetTopology(use.SubmeshIndex) != MeshTopology.Triangles)
+                throw new InvalidOperationException("The stock merge mesh changed after capture.");
+            var slots = renderer.sharedMaterials;
+            if (use.SlotIndex >= slots.Length || slots[use.SlotIndex] != outcome.Material)
+                throw new InvalidOperationException("The stock merge slot changed after capture.");
+            if ((renderer.HasPropertyBlock() || use.PropertyBlockSlots.Count != 0) &&
+                !PropertyBlockSlotsOf(renderer, slots.Length).SequenceEqual(use.PropertyBlockSlots))
+            {
+                throw new InvalidOperationException("The stock merge slot property blocks changed.");
+            }
+
+            Check(outcome.Material, use);
+            foreach (var target in use.SwapTargets)
+            {
+                Check(EditorUtility.InstanceIDToObject(target.Key) as Material, target.Value);
+            }
+
+            void Check(Material material, CapturedMergeUse captured)
+            {
+                if (material == null || material.GetInstanceID() != captured.MaterialInstanceId)
+                    throw new InvalidOperationException("The stock merge material no longer exists.");
+
+                var blocks = PropertyBlockNamesOf(renderer, captured.SlotIndex, material.shader);
+                var animated = captured.AnimatedPropertyNames;
+                var row = RowOf(material, animated, blocks);
+                if (row.Name != captured.ShaderRowName ||
+                    !blocks.SequenceEqual(captured.PropertyBlockNames) ||
+                    HeaderKeyOf(material, row.Name, row.RenderState, row.Strict) != captured.HeaderKey ||
+                    row.LiveKeyOf(material, renderer, captured.SlotIndex, animated) != captured.LiveValueKey)
+                {
+                    throw new InvalidOperationException("A stock merge material changed after capture.");
+                }
+            }
         }
 
         // --- mesh facts ----------------------------------------------------
@@ -925,75 +707,6 @@ namespace Alrauna.Amuse.Editor.Host
                 default:
                     return 4;
             }
-        }
-
-        private static int VertexBytesOf(Mesh mesh)
-        {
-            var bytes = 0;
-            for (var stream = 0; stream < mesh.vertexBufferCount; stream++)
-            {
-                bytes += mesh.GetVertexBufferStride(stream);
-            }
-
-            return bytes;
-        }
-
-        private static long IndexCountOf(Mesh mesh)
-        {
-            long count = 0;
-            for (var submesh = 0; submesh < mesh.subMeshCount; submesh++)
-            {
-                count += mesh.GetIndexCount(submesh);
-            }
-
-            return count;
-        }
-
-        /// <summary>
-        /// An upper bound of the bone weight bytes one vertex copy adds:
-        /// the four-weight record (32 bytes), plus a count byte and 8
-        /// bytes per weight for the most bones any vertex has. A mesh
-        /// without bone weights adds none. A probe on 6000.0.67f1 saw
-        /// 32 bytes per vertex for one bone per vertex.
-        /// </summary>
-        private static int BoneWeightBytesOf(Mesh mesh)
-        {
-            var bonesPerVertex = mesh.GetBonesPerVertex();
-            if (bonesPerVertex.Length == 0)
-            {
-                return 0;
-            }
-
-            var most = 0;
-            foreach (var count in bonesPerVertex)
-            {
-                most = Math.Max(most, count);
-            }
-
-            return 32 + 1 + 8 * most;
-        }
-
-        /// <summary>
-        /// An upper bound of the blend shape bytes one vertex copy adds:
-        /// 40 bytes per frame of every shape, as if every frame moved
-        /// the vertex. A probe on 6000.0.67f1 saw 40 bytes per moved
-        /// vertex and frame.
-        /// </summary>
-        private static int BlendShapeBytesOf(Mesh mesh)
-        {
-            var frames = 0;
-            for (var shape = 0; shape < mesh.blendShapeCount; shape++)
-            {
-                frames += mesh.GetBlendShapeFrameCount(shape);
-            }
-
-            return 40 * frames;
-        }
-
-        private static List<int> SubmeshVerticesOf(Mesh mesh, int submeshIndex)
-        {
-            var vertices = new SortedSet<int>(mesh.GetIndices(submeshIndex));
-            return new List<int>(vertices);
         }
 
         // --- renderer-wide facts -------------------------------------------
@@ -1046,10 +759,10 @@ namespace Alrauna.Amuse.Editor.Host
         /// shape bindings that refused before this check.
         /// </summary>
         private static string UnrecognizedBindingOf(
-            Renderer renderer,
-            string path,
-            List<LiveClipObservation> observations)
+            string path, List<LiveClipObservation> observations, RendererAnimationFacts native,
+            Material[] slots, out string textureWriter)
         {
+            textureWriter = null;
             var typeNames = RendererTypeNames();
             foreach (var observation in observations)
             {
@@ -1076,6 +789,18 @@ namespace Alrauna.Amuse.Editor.Host
                         !LiveAnimationObservation.TryParseMaterialSlotBinding(
                             referenced.PropertyName, out _))
                     {
+                        // Only native defaults may use this evidence, never
+                        // stock slot rewrites. Preserve the original refusal.
+                        if (native != null && RendererAnimationFacts.TryStripMaterialProperty(
+                                referenced.PropertyName, out var name) &&
+                            referenced.PropertyName == MaterialPrefix + name &&
+                            referenced.Values.All(value => value == null || value is Texture) &&
+                            slots.All(material => material != null && material.HasTexture(name)))
+                        {
+                            textureWriter = referenced.PropertyName;
+                            native.AddAnimatedProperty(name);
+                            continue;
+                        }
                         return referenced.PropertyName;
                     }
                 }
@@ -1123,67 +848,6 @@ namespace Alrauna.Amuse.Editor.Host
 
         // --- material facts ------------------------------------------------
 
-        private static MergeValue ValueOf(
-            Material material,
-            Shader shader,
-            int propertyIndex)
-        {
-            var nameId = shader.GetPropertyNameId(propertyIndex);
-            switch (shader.GetPropertyType(propertyIndex))
-            {
-                case ShaderPropertyType.Float:
-                case ShaderPropertyType.Range:
-                    return MergeValue.Float(material.GetFloat(nameId));
-                case ShaderPropertyType.Int:
-                    return MergeValue.Int(material.GetInteger(nameId));
-                case ShaderPropertyType.Color:
-                case ShaderPropertyType.Vector:
-                    return MergeValue.Vector(material.GetVector(nameId));
-                default:
-                    throw new InvalidOperationException(
-                        "The property '" + shader.GetPropertyName(propertyIndex) +
-                        "' holds no number.");
-            }
-        }
-
-        private static CapturedTextureBinding BindingOf(
-            Material material,
-            string name)
-        {
-            var scale = material.GetTextureScale(name);
-            var offset = material.GetTextureOffset(name);
-            var scaleOffset = MergeValue.Vector(
-                new Vector4(scale.x, scale.y, offset.x, offset.y));
-            var texture = material.GetTexture(name);
-            if (texture == null)
-            {
-                return new CapturedTextureBinding(
-                    0,
-                    0,
-                    0,
-                    0,
-                    UnityEngine.Experimental.Rendering.GraphicsFormat.None,
-                    TextureDimension.None,
-                    default,
-                    scaleOffset);
-            }
-
-            return new CapturedTextureBinding(
-                texture.GetInstanceID(),
-                texture.width,
-                texture.height,
-                texture.mipmapCount,
-                texture.graphicsFormat,
-                texture.dimension,
-                new AtlasSamplerFacts(
-                    texture.filterMode,
-                    texture.wrapModeU,
-                    texture.wrapModeV,
-                    texture.anisoLevel,
-                    texture.mipMapBias),
-                scaleOffset);
-        }
-
         /// <summary>
         /// The header of one use: every fact a group must share. Each
         /// line names its fact, so two facts never run together.
@@ -1192,13 +856,13 @@ namespace Alrauna.Amuse.Editor.Host
             Material material,
             string rowName,
             IReadOnlyCollection<string> renderState,
-            bool toonStandardFallback)
+            bool keepInvalidKeywords)
         {
             var builder = new StringBuilder(1024);
             builder.Append("row=").Append(rowName).Append('\n');
 
             builder.Append("keywords=");
-            foreach (var keyword in KeywordsOf(material, toonStandardFallback))
+            foreach (var keyword in KeywordsOf(material, keepInvalidKeywords))
             {
                 builder.Append(keyword).Append(' ');
             }
@@ -1244,12 +908,27 @@ namespace Alrauna.Amuse.Editor.Host
                         property + "'.");
                 }
 
-                var value = ValueOf(material, shader, index);
-                builder.Append(property).Append(':')
-                    .Append(Bits(value.X)).Append(',')
-                    .Append(Bits(value.Y)).Append(',')
-                    .Append(Bits(value.Z)).Append(',')
-                    .Append(Bits(value.W)).Append(' ');
+                builder.Append(property).Append(':');
+                var id = shader.GetPropertyNameId(index);
+                switch (shader.GetPropertyType(index))
+                {
+                    case ShaderPropertyType.Float:
+                    case ShaderPropertyType.Range:
+                        builder.Append(Bits(material.GetFloat(id)));
+                        break;
+                    case ShaderPropertyType.Int:
+                        builder.Append(material.GetInteger(id).ToString("x8", CultureInfo.InvariantCulture));
+                        break;
+                    case ShaderPropertyType.Vector:
+                    case ShaderPropertyType.Color:
+                        var value = material.GetVector(id);
+                        builder.Append(Bits(value.x)).Append(',').Append(Bits(value.y))
+                            .Append(',').Append(Bits(value.z)).Append(',').Append(Bits(value.w));
+                        break;
+                    default:
+                        throw new InvalidOperationException("Non-numeric render state: " + property);
+                }
+                builder.Append(' ');
             }
 
             builder.Append('\n');
@@ -1257,14 +936,12 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         /// <summary>
-        /// The enabled keywords the shader declares, sorted ordinal. A
-        /// toon standard fallback tag makes VRChat copy same-named
-        /// keywords to the fallback shader, so the undeclared keywords
-        /// count there too, as in the live value key.
+        /// Enabled keywords, sorted ordinal. Strict rows also preserve
+        /// undeclared keywords that the fallback could read.
         /// </summary>
         private static List<string> KeywordsOf(
             Material material,
-            bool toonStandardFallback)
+            bool keepInvalidKeywords)
         {
             var keywords = new List<string>();
             foreach (var keyword in material.enabledKeywords)
@@ -1272,7 +949,7 @@ namespace Alrauna.Amuse.Editor.Host
                 keywords.Add(keyword.name);
             }
 
-            if (toonStandardFallback)
+            if (keepInvalidKeywords)
             {
                 using var serialized = new SerializedObject(material);
                 var invalid = serialized.FindProperty(InvalidKeywordsPath);
@@ -1356,11 +1033,10 @@ namespace Alrauna.Amuse.Editor.Host
         /// capture reads every index, because a renderer-wide check
         /// would not prove that no index has a block.
         /// </summary>
-        private static List<int> PropertyBlockSlotsOf(Renderer renderer)
+        private static List<int> PropertyBlockSlotsOf(Renderer renderer, int slotCount)
         {
             var slots = new List<int>();
             var block = new MaterialPropertyBlock();
-            var slotCount = renderer.sharedMaterials.Length;
             for (var slot = 0; slot < slotCount; slot++)
             {
                 renderer.GetPropertyBlock(block, slot);
@@ -1379,11 +1055,12 @@ namespace Alrauna.Amuse.Editor.Host
         /// listed, so the capture asks for every declared property and
         /// for the uniforms Unity derives from each texture property.
         /// </summary>
-        private static List<string> PropertyBlockNamesOf(
+        private static IReadOnlyList<string> PropertyBlockNamesOf(
             Renderer renderer,
             int slotIndex,
             Shader shader)
         {
+            if (shader == null || !renderer.HasPropertyBlock()) return Array.Empty<string>();
             var names = new SortedSet<string>(StringComparer.Ordinal);
             var block = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(block);

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {

@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {
@@ -138,42 +138,18 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             return alpha;
         }
 
-        /// <summary>
-        /// Verified-material seam mirroring
-        /// <see cref="LilToonMaterialSemantics.InterpretVerifiedMaterial"/>
-        /// so deterministic tests can exercise the transparent alpha on a
-        /// material without vendor attestation. The transparent slice is an
-        /// alpha-only frontend: every output other than Alpha stays
-        /// <c>Unknown</c>.
-        /// <para>
-        /// <paramref name="activeColorSpace"/> and
-        /// <paramref name="compiledFeatures"/> are accepted for seam parity
-        /// only. The transparent verdict is a function of the captured
-        /// runtime gates and never of color-space conversion or the compiled
-        /// define set, so the invariance tests vary both and must observe an
-        /// identical alpha output; no equation here reads either fact.
-        /// </para>
-        /// </summary>
         internal static LilToonSemanticResult InterpretVerifiedTransparentMaterial(
-            Material material,
+            CapturedMaterialEvidence captured,
             ColorSpace activeColorSpace,
             IReadOnlyCollection<string> compiledFeatures)
         {
-            RequireAnalyzableMaterial(material);
+            // Alpha depends on the captured runtime gates, not the working
+            // color space or the set of compiled features.
+            _ = activeColorSpace;
             if (compiledFeatures == null)
             {
                 throw new ArgumentNullException(nameof(compiledFeatures));
             }
-
-            _ = activeColorSpace;
-
-            // Deliberately unread; see the doc comment above.
-            _ = compiledFeatures;
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(material, AlphaEvidenceRequest),
-            })[0];
 
             var diagnostics = new List<LilToonSemanticDiagnostic>();
             var alpha = InterpretTransparentAlpha(captured, diagnostics);

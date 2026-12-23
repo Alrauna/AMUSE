@@ -31,9 +31,10 @@ namespace Alrauna.Amuse.Editor.Host
             AnimatorLayerBlendingMode blendingMode,
             IList<AnimationClip> clips,
             IList<StateMachineBehaviour> behaviours,
-            bool hasUnnormalizedDirectBlendTree)
+            bool hasUnnormalizedDirectBlendTree, Animator nestedRoot = null)
         {
             ControllerName = controllerName;
+            NestedRoot = nestedRoot;
             LayerIndex = layerIndex;
             BlendingMode = blendingMode;
             Clips = new ReadOnlyCollection<AnimationClip>(
@@ -44,6 +45,7 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         internal string ControllerName { get; }
+        internal Animator NestedRoot { get; }
         internal int LayerIndex { get; }
         internal AnimatorLayerBlendingMode BlendingMode { get; }
         internal IReadOnlyList<AnimationClip> Clips { get; }
@@ -61,12 +63,26 @@ namespace Alrauna.Amuse.Editor.Host
             IList<CommittedLayer> layers)
         {
             Refusal = refusal;
-            Layers = new ReadOnlyCollection<CommittedLayer>(
-                new List<CommittedLayer>(layers));
+            var snapshot = new List<CommittedLayer>(layers);
+            Layers = snapshot.AsReadOnly();
+            AvatarLayers = Layers;
+            foreach (var layer in layers)
+            {
+                if (layer.NestedRoot == null) continue;
+                nestedClips ??= new HashSet<AnimationClip>();
+                nestedClips.UnionWith(layer.Clips);
+            }
+            if (nestedClips != null)
+                AvatarLayers = snapshot.FindAll(layer => layer.NestedRoot == null).AsReadOnly();
         }
 
         internal AvatarAnimationRefusal Refusal { get; }
         internal IReadOnlyList<CommittedLayer> Layers { get; }
+        // Resource liveness needs every layer. Avatar-relative observations and
+        // rewrites must never interpret a nested Animator's paths as root paths.
+        internal IReadOnlyList<CommittedLayer> AvatarLayers { get; }
+        private readonly HashSet<AnimationClip> nestedClips;
+        internal bool HasNestedUse(AnimationClip clip) => nestedClips != null && nestedClips.Contains(clip);
     }
 
     internal static class CommittedControllerGraph
@@ -101,10 +117,11 @@ namespace Alrauna.Amuse.Editor.Host
             if (avatarRoot == null) throw new ArgumentNullException(nameof(avatarRoot));
             if (bindings == null) throw new ArgumentNullException(nameof(bindings));
 
-            var controllers = new List<AnimatorController>();
+            var controllers = new List<(AnimatorController Controller, Animator NestedRoot)>();
             foreach (var entry in bindings.GetInnateControllers(avatarRoot))
             {
-                if (!TryAddController(entry.Item2, controllers))
+                var nested = entry.Item1 is Animator animator && animator.gameObject != avatarRoot ? animator : null;
+                if (!TryAddController(entry.Item2, controllers, nested))
                     return UnsupportedController;
             }
 
@@ -122,7 +139,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             var result = new List<CommittedLayer>();
-            foreach (var controller in controllers)
+            foreach (var (controller, nestedRoot) in controllers)
             {
                 var layers = controller.layers;
                 for (var layerIndex = 0; layerIndex < layers.Length; layerIndex++)
@@ -130,7 +147,7 @@ namespace Alrauna.Amuse.Editor.Host
                     var layer = layers[layerIndex];
                     if (layer.syncedLayerIndex >= 0) return UnsupportedSyncedLayer;
                     var committedLayer =
-                        EnumerateLayer(controller.name, layerIndex, layer);
+                        EnumerateLayer(controller.name, layerIndex, layer, nestedRoot);
                     if (committedLayer == null) return MalformedLayer;
                     foreach (var behaviour in committedLayer.Behaviours)
                     {
@@ -222,18 +239,18 @@ namespace Alrauna.Amuse.Editor.Host
 
         private static bool TryAddController(
             RuntimeAnimatorController source,
-            ICollection<AnimatorController> controllers)
+            ICollection<(AnimatorController, Animator)> controllers, Animator nestedRoot = null)
         {
             if (source == null) return true;
             if (!(source is AnimatorController controller)) return false;
-            controllers.Add(controller);
+            controllers.Add((controller, nestedRoot));
             return true;
         }
 
         private static CommittedLayer EnumerateLayer(
             string controllerName,
             int layerIndex,
-            AnimatorControllerLayer layer)
+            AnimatorControllerLayer layer, Animator nestedRoot)
         {
             // A tool on the avatar can write a controller whose layer has
             // no state machine. Reading that layer crashes, so AMUSE
@@ -265,7 +282,7 @@ namespace Alrauna.Amuse.Editor.Host
                 layer.blendingMode,
                 clips,
                 behaviours,
-                hasUnnormalizedDirectBlendTree);
+                hasUnnormalizedDirectBlendTree, nestedRoot);
         }
 
         // Returns true when the walk met a machine slot that holds no

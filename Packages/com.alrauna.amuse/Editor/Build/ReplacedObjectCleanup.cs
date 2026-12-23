@@ -116,6 +116,7 @@ namespace Alrauna.Amuse.Editor.Build
                 }
             }
 
+            MeshStorage heldMeshes = null;
             foreach (var candidate in replaced)
             {
                 if (candidate == null || keepAlive.Contains(candidate) ||
@@ -126,6 +127,11 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
+                if (candidate is Mesh mesh)
+                {
+                    heldMeshes ??= new MeshStorage(avatarRoot, null);
+                    if (heldMeshes.IsHeld(mesh)) continue;
+                }
                 Object.DestroyImmediate(candidate);
             }
         }

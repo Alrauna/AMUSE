@@ -1,63 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using Alrauna.Amuse.Editor.Semantics.LilToon;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
 {
-    /// <summary>
-    /// Substitutes only one family's shader-opaque-conversion step for one
-    /// admitted material — attestation, eligibility and clone preparation —
-    /// taking the depth-test policy the avatar chose and returning either a
-    /// mapped opaque <see cref="Material"/> or a conversion refusal, plus
-    /// whether eligibility admitted the source through that policy. They
-    /// exist so public-package fixtures whose stand-in shaders deliberately
-    /// fail source attestation can still drive the feature: the internal
-    /// barrier overload takes them as optional final parameters, and
-    /// production passes nothing and runs the real
-    /// <see cref="PoiyomiOpaqueConversion"/> and
-    /// <see cref="LilToonOpaqueTarget"/> paths.
-    /// <para>
-    /// The policy input and the divergence and normalization outputs make
-    /// the seam boundary carry the same facts the real route reads off its
-    /// eligibility result, so the per-slot disclosures see one contract on
-    /// both routes.
-    /// </para>
-    /// <para>
-    /// Delegates on an existing overload, not an interface, registry,
-    /// adapter hierarchy, result framework, or a test fixture framework.
-    /// </para>
-    /// </summary>
-    internal delegate bool VerifiedPoiyomiConversion(
-        Material live,
-        CapturedMaterialEvidence derived,
-        bool allowDepthTestChange,
-        Material preparedOpaque,
-        out Material opaque,
-        out PoiyomiOpaqueConversionRefusal refusal,
-        out bool depthTestDivergence,
-        out bool premultiplyNormalization);
-
-    /// <summary>
-    /// The verified-fixture seam for the lilToon conversion families
-    /// (cutout and transparent) — the exact shape of
-    /// <see cref="VerifiedPoiyomiConversion"/> with the
-    /// lilToon refusal vocabulary.
-    /// </summary>
-    internal delegate bool VerifiedLilToonConversion(
-        Material live,
-        CapturedMaterialEvidence derived,
-        bool allowDepthTestChange,
-        Material preparedOpaque,
-        out Material opaque,
-        out LilToonOpaqueConversionRefusal refusal,
-        out bool depthTestDivergence);
-
     /// <summary>
     /// Barrier-side alpha-separation preparation: conversion-relevance
     /// resolution, per-slot conversion admission, the shader-family branch,

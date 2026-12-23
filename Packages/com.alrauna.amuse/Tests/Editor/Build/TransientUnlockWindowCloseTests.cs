@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Tests.Editor.Host;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using Alrauna.Amuse.Editor.Host;
@@ -1261,14 +1262,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 [locked] = opaqueClone,
             };
-            var plan = new Alrauna.Amuse.Editor.Analysis.MeshSeparationPlan(
+            var plan = new Alrauna.Amuse.Editor.Core.Analysis.MeshSeparationPlan(
                 null,
                 new[]
                 {
-                    new Alrauna.Amuse.Editor.Analysis.SubmeshSeparationPlan(
+                    new Alrauna.Amuse.Editor.Core.Analysis.SubmeshSeparationPlan(
                         0, 0,
                         new[] { 0, 1 }, new int[0],
-                        Alrauna.Amuse.Editor.Analysis
+                        Alrauna.Amuse.Editor.Core.Analysis
                             .SubmeshSeparationDisposition
                             .WhollyOpaqueCandidate),
                 },

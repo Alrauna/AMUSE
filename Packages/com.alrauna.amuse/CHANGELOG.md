@@ -4,7 +4,16 @@ All notable changes to AMUSE are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- 2026-12-23. AMUSE supports NDMF 1.15.4 without a version prompt. Native material changes now support Poiyomi Toon 10.0.32 Main. Alpha separation reads committed animation curves once per build instead of once per renderer.
+- 2026-12-21. Material merging now uses stock shaders only. AMUSE no longer creates texture arrays, shader tables or material IDs. Only Atlasing can create atlas pages.
+- 2026-12-21. Presets use schema 7. Native material sharing, backlight and shadow mask baking, and bounded monochrome lighting changes are separate experimental options. Each starts off. Presets set the quality level but not your permissions or lighting limit.
+
 ### Added
+- 2026-12-21. Show Material Transformations now compares before and after views of individual slots. The preview and build report distinguish direct and conditional savings, show accepted differences, generated maps and removed effects, and explain refusals.
+- 2026-12-21. Added experimental native approximation limits, texture processing, channel packing, shadow parameter maps, static layer folding and effect simplification. These permissions start off. Presets never authorize streaming loss.
+- 2026-12-21. Added material and branch protection, selection objectives, search effort and a parameter map allowance inside Extra Memory. Atlasing can pack separated UV islands where lower mip levels are also exact.
+- 2026-12-21. Experimental material merging can combine identical unlocked Poiyomi Toon Main materials in opaque or cutout mode. It can reuse a shared atlas material without generating a shader.
 - 2026-12-19. AMUSE checks the exact Poiyomi Toon 10.0.29 and 10.0.32 shader sources. Main and Two Pass support alpha analysis, temporary reconstruction of Thry 2.74.4 locks for alpha separation, and experimental atlasing of unlocked materials. Only Main can convert to opaque. The manual upload check is pending.
 - 2026-12-19. Poiyomi Toon 10.0 keeps its premultiplication setting on opaque copies. AMUSE checks the alpha boost for extra lights when it can change the result. Both the build and the preview check every material in a swap for overrides or animation that a split can change. Two Pass can stay unchanged while another material in the same slot converts. Atlasing skips materials if locking can change a shader keyword or a renderer supplies a texture that AMUSE cannot move.
 - 2026-12-19. The slot report can now say “AMUSE cannot separate alpha for this version yet.” This applies to a known Poiyomi Toon 10.0 source that lacks an alpha review. All four sources above have that review.

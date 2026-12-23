@@ -1,4 +1,4 @@
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEngine;

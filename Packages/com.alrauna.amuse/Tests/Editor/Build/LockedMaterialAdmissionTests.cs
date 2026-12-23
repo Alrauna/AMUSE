@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using NUnit.Framework;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 
 namespace Alrauna.Amuse.Tests.Editor.Build

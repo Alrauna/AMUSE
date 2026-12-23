@@ -1,8 +1,9 @@
 using System;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using NUnit.Framework;
 using UnityEngine;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics
 {

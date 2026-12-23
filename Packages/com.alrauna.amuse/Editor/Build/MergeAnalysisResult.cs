@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
+using nadena.dev.ndmf.animator;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -30,9 +32,16 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<MergeUseRefusalRecord> refusals,
             MergePlanSettings settings,
             MergeD4rkSharing d4rk,
-            IReadOnlyList<Renderer> renderers)
+            IReadOnlyList<Renderer> renderers,
+            MaterialPolicies policies,
+            ArtistPolicyCapture artist,
+            StockSelection selection,
+            IPlatformAnimatorBindings bindings = null)
         {
             Graph = graph;
+            Policies = policies;
+            Artist = artist;
+            Selection = selection;
             Outcomes = ReadOnly(outcomes);
             AdmittedOutcomes = ReadOnly(admittedOutcomes);
             Uses = ReadOnly(uses);
@@ -41,10 +50,36 @@ namespace Alrauna.Amuse.Editor.Build
             Settings = settings;
             D4rk = d4rk ?? throw new ArgumentNullException(nameof(d4rk));
             Renderers = ReadOnly(renderers);
+            Bindings = bindings;
+            if (bindings == null || plan.Groups.Count == 0) return;
+
+            // Even a renderer with no admitted use can share a mesh or
+            // occupy a draw position in a d4rk group.
+            var meshes = new Mesh[renderers.Count];
+            for (var i = 0; i < meshes.Length; i++)
+                meshes[i] = UnityRendererGeometryExtractor.SharedMeshOf(renderers[i]);
+            Meshes = meshes;
+            var refused = new Dictionary<int, (int Queue, Shader Shader)>();
+            for (var i = 0; i < outcomes.Count; i++)
+            {
+                var outcome = outcomes[i];
+                if (outcome.Use == null && outcome.Material != null)
+                    refused.Add(i, (outcome.Material.renderQueue, outcome.Material.shader));
+            }
+            RefusedSlots = refused;
         }
+
+        internal StockSelection Selection { get; }
 
         /// <summary>The committed animation graph the capture read, or null without one.</summary>
         internal CommittedControllerGraphResult Graph { get; }
+        internal MaterialPolicies Policies { get; }
+        internal ArtistPolicyCapture Artist { get; }
+
+        /// <summary>Absent for projected preview inputs, which never authorize writes.</summary>
+        internal IPlatformAnimatorBindings Bindings { get; }
+        internal IReadOnlyList<Mesh> Meshes { get; }
+        internal IReadOnlyDictionary<int, (int Queue, Shader Shader)> RefusedSlots { get; }
 
         /// <summary>One outcome per renderer slot, in capture order.</summary>
         internal IReadOnlyList<MergeUseOutcome> Outcomes { get; }

@@ -1,3 +1,6 @@
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using System;
 using System.Collections;
@@ -9,7 +12,7 @@ using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
@@ -3256,7 +3259,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     captured.UnattestedOrdinals, Is.EqualTo(new[] { 0 }));
 
                 var analyzedMaterial =
-                    UnityMaterialSemantics.CaptureAlphaMaterials(
+                    (CapturedLilToonMaterial)UnityMaterialSemantics.CaptureAlphaMaterials(
                         new[] { material })[0];
                 Assert.That(
                     analyzedMaterial.Family,
@@ -3264,11 +3267,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "a refused material keeps the Multi family at the " +
                     "one resolution point");
                 Assert.That(
-                    analyzedMaterial.MultiResolution, Is.Not.Null);
+                    analyzedMaterial.Identity.MultiResolution, Is.Not.Null);
                 Assert.That(
-                    analyzedMaterial.MultiResolution.IsResolved, Is.False);
+                    analyzedMaterial.Identity.MultiResolution.IsResolved, Is.False);
                 Assert.That(
-                    analyzedMaterial.MultiResolution.Refusal,
+                    analyzedMaterial.Identity.MultiResolution.Refusal,
                     Is.EqualTo(LilToonMultiResolutionRefusal
                         .AttestationFailed),
                     "the closed refusal value must be the empty row " +
@@ -3355,17 +3358,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     captured.UnattestedOrdinals, Is.EqualTo(new[] { 0 }));
 
                 var analyzedMaterial =
-                    UnityMaterialSemantics.CaptureAlphaMaterials(
+                    (CapturedLilToonMaterial)UnityMaterialSemantics.CaptureAlphaMaterials(
                         new[] { material })[0];
                 Assert.That(
                     analyzedMaterial.Family,
                     Is.EqualTo(CapturedAlphaMaterialFamily.LilToonMulti));
                 Assert.That(
-                    analyzedMaterial.MultiResolution, Is.Not.Null);
+                    analyzedMaterial.Identity.MultiResolution, Is.Not.Null);
                 Assert.That(
-                    analyzedMaterial.MultiResolution.IsResolved, Is.False);
+                    analyzedMaterial.Identity.MultiResolution.IsResolved, Is.False);
                 Assert.That(
-                    analyzedMaterial.MultiResolution.Refusal,
+                    analyzedMaterial.Identity.MultiResolution.Refusal,
                     Is.EqualTo(LilToonMultiResolutionRefusal
                         .AttestationFailed));
 
@@ -3814,15 +3817,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         .AttestationFailed),
                     "fixture precondition: the refusal is the identity " +
                     "failure, not a state refusal");
-                result[index] = new CapturedAlphaMaterial(
+                result[index] = new CapturedLilToonMaterial(
                     CapturedAlphaMaterialFamily.LilToonMulti,
                     evidence[index],
-                    default(PoiyomiSourceEvidence),
                     null,
-                    shaderName: materials[index] != null &&
-                        materials[index].shader != null
+                    names: new CapturedMaterialNames(
+                        shaderName: materials[index] != null && materials[index].shader != null
                             ? materials[index].shader.name
-                            : null,
+                            : null),
                     multiResolution: LilToonMultiResolutionRecord.Refused(
                         refusal,
                         capturedHasPackage: true,
@@ -4015,9 +4017,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     out var captured);
                 Assert.That(captured.Captured.Count, Is.EqualTo(1));
                 Assert.That(
-                    captured.Captured[0].MultiResolution, Is.Not.Null);
+                    ((CapturedLilToonMaterial)captured.Captured[0]).Identity.MultiResolution, Is.Not.Null);
                 Assert.That(
-                    captured.Captured[0].MultiResolution.IsResolved, Is.True,
+                    ((CapturedLilToonMaterial)captured.Captured[0]).Identity.MultiResolution.IsResolved, Is.True,
                     "the derivation-consistent mode-2 state must resolve " +
                     "at the gate");
 
@@ -6448,7 +6450,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         Assert.Throws<InvalidOperationException>(
                             () => LilToonOpaqueTarget
                                 .PrepareCanonicalOpaqueClone(
-                                    source, missingTarget),
+                                    source, missingTarget,
+                                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate),
                             "a target that cannot declare the recipe is a " +
                             "compatibility failure, which must throw rather " +
                             "than refuse or half-convert");
@@ -13149,18 +13152,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             };
             var evidence = UnityMaterialEvidenceCapture.Capture(
                 inputs, AlphaPolicyBounds.Inert);
-            return new CapturedAlphaMaterial(
+            return new CapturedPoiyomiMaterial(
                 CapturedAlphaMaterialFamily.Poiyomi,
                 evidence[0],
                 default,
-                null,
-                materialPath: material != null
-                    ? AssetDatabase.GetAssetPath(material)
-                    : null,
-                materialName: material != null ? material.name : null,
-                shaderName: material != null && material.shader != null
-                    ? material.shader.name
-                    : null);
+                new CapturedMaterialNames(
+                    material != null ? AssetDatabase.GetAssetPath(material) : null,
+                    material != null ? material.name : null,
+                    material != null && material.shader != null ? material.shader.name : null));
         }
 
         private static AlphaSeparationSlotRefusal ConvertAdmittedMaterialDirect(

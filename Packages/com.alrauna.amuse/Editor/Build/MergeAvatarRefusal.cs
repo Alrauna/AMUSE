@@ -11,6 +11,7 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>Extra Memory left the range 0 to 500 MB.</summary>
         ExtraMemoryOutOfRange,
+        SelectionOutOfRange,
 
         /// <summary>The build target is not the Windows desktop target.</summary>
         UnsupportedBuildTarget,

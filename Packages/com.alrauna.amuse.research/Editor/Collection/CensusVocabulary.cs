@@ -1,5 +1,5 @@
 using System;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using UnityEngine;
 using Census = Alrauna.Amuse.Research.Census;

@@ -1,8 +1,7 @@
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEngine;
 using Census = Alrauna.Amuse.Research.Census;
 
@@ -62,8 +61,7 @@ namespace Alrauna.Amuse.Research.Collection
                     family = Census.ShaderFamilyAttestation.Poiyomi;
                 }
             }
-            else if (LilToonMaterialSemantics
-                     .AnalyzeBaseMaterial(material).IsSupportedMaterial)
+            else if (UnityAlphaMaterialCapture.AnalyzeLilToon(material).IsSupportedMaterial)
             {
                 family = Census.ShaderFamilyAttestation.LilToon;
             }
@@ -74,17 +72,17 @@ namespace Alrauna.Amuse.Research.Collection
 
         private static bool AttestsPoiyomi(Material material)
         {
-            // The GUID chooses the request only. The 10.0 frontend has
-            // no AnalyzeBaseMaterial; use its production alpha capture
-            // and identity gate, including the measured source hash.
-            if (Poiyomi100MaterialSemantics.UsesTenZeroRequests(material.shader))
+            // The GUID chooses the request only. For 10.0, use the
+            // production alpha capture and identity gate, including the
+            // measured source hash.
+            if (UnityAlphaMaterialCapture.UsesTenZeroRequests(material.shader))
             {
                 var captured = UnityMaterialSemantics.CaptureAlphaMaterials(
                     new[] { material })[0];
                 return UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
             }
 
-            return PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material)
+            return UnityAlphaMaterialCapture.AnalyzePoiyomi(material)
                 .IsSupportedMaterial;
         }
     }

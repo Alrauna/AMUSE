@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
+using static Alrauna.Amuse.Editor.Core.Semantics.EvidenceGates;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -256,23 +256,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                         TextureEvidenceKinds.AlphaChannel),
                 },
                 captureKeywords: true);
-        }
-
-        internal static MaterialEvidenceRequest AlphaPredicateRequestFor(
-            Material material,
-            bool secondAlphaFamily)
-        {
-            var cutout = PoiyomiMaterialSemantics.DeclaresCutoutPreset(material);
-            if (secondAlphaFamily)
-            {
-                return cutout
-                    ? TwoPassAlphaEvidenceRequest
-                    : PlainTwoPassAlphaEvidenceRequest;
-            }
-
-            return cutout
-                ? AlphaEvidenceRequest
-                : PlainAlphaEvidenceRequest;
         }
 
         internal static SemanticOutput<ScalarSemanticValue> InterpretVerifiedAlpha(

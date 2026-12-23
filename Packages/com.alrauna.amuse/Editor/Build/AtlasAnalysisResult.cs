@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.Host;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -19,18 +20,26 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<CapturedAtlasUse> uses,
             IReadOnlyList<AtlasGroupPlan> plans,
             IReadOnlyList<AtlasBudgetVerdict> verdicts,
-            IReadOnlyList<AtlasUseRefusalRecord> refusals)
+            IReadOnlyList<AtlasUseRefusalRecord> refusals,
+            MaterialPolicies policies, long addedBytes = 0, long editorPeak = 0)
         {
             Outcomes = ReadOnly(outcomes);
+            Policies = policies;
             AdmittedOutcomes = ReadOnly(admittedOutcomes);
             Uses = ReadOnly(uses);
             Plans = ReadOnly(plans);
             Verdicts = ReadOnly(verdicts);
             Refusals = ReadOnly(refusals);
+            AddedBytes = addedBytes;
+            EditorPeak = editorPeak;
         }
+
+        internal long AddedBytes { get; }
+        internal long EditorPeak { get; }
 
         /// <summary>One outcome per renderer slot, in capture order.</summary>
         internal IReadOnlyList<AtlasUseOutcome> Outcomes { get; }
+        internal MaterialPolicies Policies { get; }
 
         /// <summary>
         /// The admitted outcomes. Index i matches <see cref="Uses"/>[i]

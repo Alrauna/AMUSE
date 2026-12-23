@@ -1,11 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -393,7 +396,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 inputs[index] = new MaterialEvidenceCaptureInput(
                     materials[index],
                     Relevance,
-                    PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                    UnityAlphaMaterialCapture.PoiyomiPredicate(
                         materials[index], false));
             }
 
@@ -401,11 +404,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var captured = new CapturedAlphaMaterial[materials.Length];
             for (var index = 0; index < materials.Length; index++)
             {
-                captured[index] = new CapturedAlphaMaterial(
-                    CapturedAlphaMaterialFamily.Unsupported,
-                    evidence[index],
-                    default(PoiyomiSourceEvidence),
-                    null);
+                captured[index] = new UnsupportedAlphaMaterial(
+                    evidence[index]);
             }
 
             return captured;
@@ -1231,11 +1231,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             SyntheticSampledMaterial(
                 TextureSourceId source, AlphaMipChain chain)
         {
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
-                EvidenceNamingAlphaSource(source, chain),
-                default(PoiyomiSourceEvidence),
-                null);
+            return new UnsupportedAlphaMaterial(
+                EvidenceNamingAlphaSource(source, chain));
         }
 
         private static CapturedAlphaSemantics

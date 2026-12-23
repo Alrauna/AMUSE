@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Alrauna.Amuse.Editor.Core.Merge;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -329,6 +330,23 @@ namespace Alrauna.Amuse.Editor.Host
 #pragma warning disable 0649
             public string version;
 #pragma warning restore 0649
+        }
+
+        // Invalidate conditional savings without running d4rk or repeating
+        // the full prediction. Only the upload path feeds scene previews.
+        internal static void AppendPreviewInputs(GameObject root, StringBuilder key)
+        {
+            key.Append('|').Append(EditorPrefs.GetBool(DoOptimizeWithDefaultSettingsWhenNoComponentKey, false))
+                .Append(':').Append(EditorPrefs.GetInt(SharedMeshVertexCountExclusionThresholdKey, 1024));
+            foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(false))
+            {
+                if (!IsD4rkComponent(component)) continue;
+                using var serialized = new SerializedObject(component);
+                key.Append('|').Append(component.GetInstanceID())
+                    .Append(':').Append(serialized.FindProperty("settings")?.contentHash)
+                    .Append(':').Append(serialized.FindProperty("ExcludeTransforms")?.contentHash)
+                    .Append(':').Append(serialized.FindProperty("ExcludeTransformChildren")?.contentHash);
+            }
         }
 
         private static bool IsD4rkComponent(MonoBehaviour component)

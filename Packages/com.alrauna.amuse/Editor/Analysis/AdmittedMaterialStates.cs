@@ -1,6 +1,9 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine;
@@ -19,7 +22,7 @@ namespace Alrauna.Amuse.Editor.Analysis
     /// refusing one are not authorization for anything and are discarded.
     /// </para>
     /// </summary>
-    internal sealed class SlotResolutionResult
+    internal sealed class SlotResolutionResult : IAlphaSlotSampling
     {
         private SlotResolutionResult(
             RendererAnalysisRefusal refusal,
@@ -57,7 +60,7 @@ namespace Alrauna.Amuse.Editor.Analysis
         /// texture anisotropically. A refused slot holds no resolutions and
         /// answers false.
         /// </summary>
-        internal bool HasAnisotropicSampling
+        public bool HasAnisotropicSampling
         {
             get
             {
@@ -332,17 +335,7 @@ namespace Alrauna.Amuse.Editor.Analysis
 
                 var admitted = ReferenceEquals(evidence, material.Evidence)
                     ? material
-                    : new CapturedAlphaMaterial(
-                        material.Family,
-                        evidence,
-                        material.PoiyomiEvidence,
-                        material.LilToonEvidence,
-                        material.LockedIdentityRefusal,
-                        material.MaterialPath,
-                        material.MaterialName,
-                        material.ShaderName,
-                        material.MultiResolution,
-                        material.PredicatesDeclareCutoff);
+                    : material.WithEvidence(evidence);
                 var capturedSemantics = resolveSemantics(admitted)
                     ?? CapturedAlphaSemantics.AllUnknown();
                 // Field lookups are scoped to this admitted material's own

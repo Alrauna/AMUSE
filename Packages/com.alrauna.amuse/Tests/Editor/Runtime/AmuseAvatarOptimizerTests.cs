@@ -147,7 +147,8 @@ namespace Alrauna.Amuse.Tests.Editor
                 var component = root.AddComponent<AmuseAvatarOptimizer>();
                 Assert.That(component.MaterialMergingEnabled, Is.False);
                 Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
-                Assert.That(component.AllowAddedShaderWork, Is.False);
+                Assert.That(component.LightingToleranceSteps, Is.Zero);
+                Assert.That(component.NormalizationQuality, Is.Zero);
                 Assert.That(component.AllowDrawOrderChange, Is.True);
             }
             finally
@@ -163,7 +164,7 @@ namespace Alrauna.Amuse.Tests.Editor
             try
             {
                 // A payload saved before merging existed carries none of
-                // the four merge fields. Its atlas switch is on, so the
+                // the merge fields. Its atlas switch is on, so the
                 // load is observable.
                 var component = root.AddComponent<AmuseAvatarOptimizer>();
                 var legacyJson =
@@ -173,8 +174,35 @@ namespace Alrauna.Amuse.Tests.Editor
                     "the legacy payload must load");
                 Assert.That(component.MaterialMergingEnabled, Is.False);
                 Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
-                Assert.That(component.AllowAddedShaderWork, Is.False);
                 Assert.That(component.AllowDrawOrderChange, Is.True);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void LegacyMergeAndShaderWorkDoNotAuthorizeNativeTransformations()
+        {
+            var root = new GameObject("Root");
+            try
+            {
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                EditorJsonUtility.FromJsonOverwrite(
+                    "{\"MonoBehaviour\":{\"_materialMergingEnabled\":true," +
+                    "\"_allowAddedShaderWork\":true}}", component);
+                Assert.That(component.MaterialMergingEnabled, Is.True);
+                Assert.That(component.NormalizeExact, Is.False);
+                Assert.That(component.BakeNativeTextures, Is.False);
+                Assert.That(component.ApproximateLighting, Is.False);
+                Assert.That(component.LightingToleranceSteps, Is.Zero);
+                Assert.That(component.NormalizationQuality, Is.Zero);
+                JsonUtility.FromJsonOverwrite("{\"_generateParameterMaps\":true,\"_normalizationQuality\":2," +
+                    "\"_parameterMemoryMegabytes\":1}", component);
+                using var settings = new SerializedObject(component);
+                Assert.That(settings.FindProperty("_allowNativeShaderWork").boolValue, Is.False,
+                    "A former preset must not authorize a new native sample.");
             }
             finally
             {
@@ -209,6 +237,18 @@ namespace Alrauna.Amuse.Tests.Editor
                 "_atlasingEnabled", false, true,
                 new Func<AmuseAvatarOptimizer, bool>(o =>
                     o.AtlasingEnabled));
+            yield return new TestCaseData(
+                "_normalizeExact", false, true,
+                new Func<AmuseAvatarOptimizer, bool>(o =>
+                    o.NormalizeExact));
+            yield return new TestCaseData(
+                "_bakeNativeTextures", false, true,
+                new Func<AmuseAvatarOptimizer, bool>(o =>
+                    o.BakeNativeTextures));
+            yield return new TestCaseData(
+                "_approximateLighting", false, true,
+                new Func<AmuseAvatarOptimizer, bool>(o =>
+                    o.ApproximateLighting));
         }
 
         [TestCaseSource(nameof(SwitchFieldRows))]
@@ -312,7 +352,7 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         [Test]
-        public void ResetRestoresTheNormalExtraMemoryBudget()
+        public void ResetRestoresTheNormalBudgetAndRevokesNativeTransformations()
         {
             var root = new GameObject("Root");
             try
@@ -321,8 +361,28 @@ namespace Alrauna.Amuse.Tests.Editor
                 var serializedObject = new SerializedObject(component);
                 serializedObject.FindProperty("_extraMemoryMegabytes")
                     .intValue = 100;
+                serializedObject.FindProperty("_normalizeExact").boolValue = true;
+                serializedObject.FindProperty("_bakeNativeTextures").boolValue = true;
+                var flags = new[] { "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss",
+                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                    "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval" };
+                foreach (string field in flags)
+                {
+                    Assert.That(serializedObject.FindProperty(field).boolValue, Is.False, field);
+                    serializedObject.FindProperty(field).boolValue = true;
+                }
+                serializedObject.FindProperty("_approximateLighting").boolValue = true;
+                serializedObject.FindProperty("_lightingToleranceSteps").intValue = 255;
+                serializedObject.FindProperty("_normalizationQuality").intValue = 2;
                 serializedObject.ApplyModifiedProperties();
                 Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(100));
+                Assert.That(component.NormalizeExact, Is.True);
+                Assert.That(component.BakeNativeTextures, Is.True);
+                serializedObject.Update();
+                foreach (string field in flags) Assert.That(serializedObject.FindProperty(field).boolValue, Is.True, field);
+                Assert.That(component.ApproximateLighting, Is.True);
+                Assert.That(component.LightingToleranceSteps, Is.EqualTo(255));
+                Assert.That(component.NormalizationQuality, Is.EqualTo(2));
 
                 // Unity's context-menu Reset is a private magic method. The
                 // test calls it through reflection like the inspector does.
@@ -333,6 +393,13 @@ namespace Alrauna.Amuse.Tests.Editor
                 reset.Invoke(component, null);
 
                 Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(8));
+                Assert.That(component.NormalizeExact, Is.False);
+                Assert.That(component.BakeNativeTextures, Is.False);
+                serializedObject.Update();
+                foreach (string field in flags) Assert.That(serializedObject.FindProperty(field).boolValue, Is.False, field);
+                Assert.That(component.ApproximateLighting, Is.False);
+                Assert.That(component.LightingToleranceSteps, Is.Zero);
+                Assert.That(component.NormalizationQuality, Is.Zero);
             }
             finally
             {

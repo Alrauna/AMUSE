@@ -1,9 +1,10 @@
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEditor;
 using UnityEngine;
 
@@ -114,19 +115,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             for (var index = 0; index < result.Length; index++)
             {
                 var source = materials[index];
-                result[index] = new CapturedAlphaMaterial(
-                    families[index],
-                    evidence[index],
-                    default(PoiyomiSourceEvidence),
-                    null,
-                    predicatesDeclareCutoff: declaresCutoff[index],
-                    materialPath: source != null
-                        ? AssetDatabase.GetAssetPath(source)
-                        : null,
-                    materialName: source != null ? source.name : null,
-                    shaderName: source != null && source.shader != null
-                        ? source.shader.name
-                        : null);
+                var names = new CapturedMaterialNames(
+                    source != null ? AssetDatabase.GetAssetPath(source) : null,
+                    source != null ? source.name : null,
+                    source != null && source.shader != null ? source.shader.name : null);
+                result[index] = new CapturedPoiyomiMaterial(
+                    families[index], evidence[index], default, names, declaresCutoff[index]);
             }
 
             captured = new ClosedAlphaCaptureOutcome(

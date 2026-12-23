@@ -10,9 +10,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
     /// The within-renderer mesh write: one cloned mesh whose submeshes
-    /// concatenate the index ranges of each group, and, for stage 2,
-    /// the material ID in UV0.zw with a split of every vertex that two
-    /// IDs share. Spec section 6.8.
+    /// concatenate the index ranges without modifying any vertex data.
     /// </summary>
     public sealed class MergeMeshBuilderTests
     {
@@ -69,7 +67,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Catches a builder that concatenates in group list order
         /// instead of submesh order, one that drops the base vertex of
-        /// a submesh, one that writes UV0.zw without IDs, and one that
+        /// a submesh, one that widens UV0, and one that
         /// changes the source mesh.
         /// </summary>
         [Test]
@@ -78,7 +76,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var source = Track(NewThreeSubmeshMesh());
 
             var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 2, 0 }, new[] { 1 }), null));
+                source, Groups(new[] { 2, 0 }, new[] { 1 })));
 
             Assert.That(built, Is.Not.SameAs(source));
             Assert.That(built.subMeshCount, Is.EqualTo(2));
@@ -91,7 +89,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(
                 built.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
                 Is.EqualTo(2),
-                "without IDs the builder must write no UV0.zw");
+                "the builder must not widen UV0");
             Assert.That(built.vertexCount, Is.EqualTo(source.vertexCount));
 
             Assert.That(source.subMeshCount, Is.EqualTo(3));
@@ -134,7 +132,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             source.AddBlendShapeFrame("Smile", 100f, deltas, null, null);
 
             var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0, 1 }, new[] { 2 }), null));
+                source, Groups(new[] { 0, 1 }, new[] { 2 })));
 
             Assert.That(built.bindposes, Is.EqualTo(source.bindposes));
             Assert.That(built.boneWeights, Is.EqualTo(source.boneWeights));
@@ -157,7 +155,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var source = Track(NewThreeSubmeshMesh());
 
             var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0, 2 }, new[] { 1 }), null));
+                source, Groups(new[] { 0, 2 }, new[] { 1 })));
 
             var bounds = built.GetSubMesh(0).bounds;
             Assert.That(bounds.min.x, Is.EqualTo(0f).Within(1e-5f));
@@ -173,11 +171,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(
                 () => MergeMeshBuilder.Build(
-                    source, Groups(new[] { 0, 1 }), null),
+                    source, Groups(new[] { 0, 1 })),
                 Throws.ArgumentException);
             Assert.That(
                 () => MergeMeshBuilder.Build(
-                    source, Groups(new[] { 0, 1 }, new[] { 1, 2 }), null),
+                    source, Groups(new[] { 0, 1 }, new[] { 1, 2 })),
                 Throws.ArgumentException);
         }
 
@@ -200,7 +198,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var source = Track(NewMeshWithALinesSubmesh());
 
             var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0, 1 }, new[] { 2 }), null));
+                source, Groups(new[] { 0, 1 }, new[] { 2 })));
 
             Assert.That(built.subMeshCount, Is.EqualTo(2));
             Assert.That(
@@ -225,11 +223,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
             Assert.That(
                 () => MergeMeshBuilder.Build(
-                    source, Groups(new[] { 0 }, new[] { 1, 2 }), null),
+                    source, Groups(new[] { 0 }, new[] { 1, 2 })),
                 Throws.ArgumentException);
         }
-
-        // --- the ID write ----------------------------------------------------
 
         private static List<Vector4> Uv0Of(Mesh mesh)
         {
@@ -283,180 +279,32 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return mesh;
         }
 
-        // --- Falsifier 3: an ID write on the source mesh. The source mesh keeps two UV0 components. ---
         [Test]
-        public void TheIdIsWrittenOnlyOnTheClone()
-        {
-            var source = Track(NewThreeSubmeshMesh());
-            var sourceUv = source.uv;
-
-            var built = Track(MergeMeshBuilder.Build(
-                source,
-                Groups(new[] { 0, 1 }, new[] { 2 }),
-                new[] { 0, 1, -1 }));
-
-            Assert.That(
-                built.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
-                Is.EqualTo(4));
-            var uvs = Uv0Of(built);
-            Assert.That(
-                uvs.Select(uv => uv.z),
-                Is.EqualTo(new[] { 0f, 0f, 0f, 0f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, 0f }),
-                "each vertex holds the ID of its submesh, and a vertex of a" +
-                " submesh without an ID holds 0");
-            Assert.That(uvs.Select(uv => uv.w), Has.All.EqualTo(0f));
-            Assert.That(
-                uvs.Select(uv => new Vector2(uv.x, uv.y)),
-                Is.EqualTo(sourceUv),
-                "UV0.xy stays as it was");
-            Assert.That(built.vertexCount, Is.EqualTo(source.vertexCount),
-                "no vertex is shared, so none is split");
-
-            Assert.That(
-                source.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
-                Is.EqualTo(2),
-                "the source mesh keeps two UV0 components");
-            Assert.That(source.uv, Is.EqualTo(sourceUv));
-        }
-
-        // --- Falsifier 4: a vertex shared by two IDs keeps one ID. A shared vertex is split, and each copy keeps the vertex's data. ---
-        [Test]
-        public void AVertexSharedByTwoSubmeshesIsSplitAndCounted()
+        public void JoiningSubmeshesPreservesSharedVerticesAndAuthoredUvComponents()
         {
             var source = Track(NewSharedDiagonalQuad());
-            var sourceVertices = source.vertices;
+            var authored = new List<Vector4>
+            {
+                new Vector4(0f, 0f, 0.2f, -1f),
+                new Vector4(1f, 0f, 0.3f, -2f),
+                new Vector4(0f, 1f, 0.4f, -3f),
+                new Vector4(1f, 1f, 0.5f, -4f),
+            };
+            source.SetUVs(0, authored);
 
-            var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0, 1 }), new[] { 0, 1 }));
-
-            Assert.That(built.vertexCount, Is.EqualTo(6),
-                "vertices 1 and 2 split, one copy each");
-            Assert.That(built.subMeshCount, Is.EqualTo(1));
-            var indices = built.GetIndices(0);
-            Assert.That(indices.Take(3), Is.EqualTo(new[] { 0, 2, 1 }),
-                "submesh 0 keeps the original vertices");
-            Assert.That(indices.Skip(3), Is.EqualTo(new[] { 4, 3, 5 }),
-                "submesh 1 draws the copies of vertices 2 and 1");
-
-            var uvs = Uv0Of(built);
-            Assert.That(
-                uvs.Select(uv => uv.z),
-                Is.EqualTo(new[] { 0f, 0f, 0f, 1f, 1f, 1f }));
-            Assert.That(
-                built.vertices,
-                Is.EqualTo(sourceVertices.Concat(new[]
-                {
-                    sourceVertices[2], sourceVertices[1],
-                })));
-            Assert.That(
-                new Vector2(uvs[4].x, uvs[4].y), Is.EqualTo(new Vector2(0f, 1f)));
-            Assert.That(
-                built.boneWeights.Select(weight => weight.boneIndex0),
-                Is.EqualTo(new[] { 0, 1, 2, 3, 2, 1 }),
-                "each copy keeps the bone weight of its vertex");
-            Assert.That(built.bindposes, Is.EqualTo(source.bindposes));
-            var deltas = new Vector3[built.vertexCount];
-            built.GetBlendShapeFrameVertices(0, 0, deltas, null, null);
-            Assert.That(
-                deltas.Select(delta => delta.z),
-                Is.EqualTo(new[] { 1f, 2f, 3f, 4f, 3f, 2f }),
-                "each copy keeps the blend shape delta of its vertex");
-
-            Assert.That(source.vertexCount, Is.EqualTo(4));
-            Assert.That(source.GetIndices(1), Is.EqualTo(new[] { 2, 3, 1 }));
-        }
-
-        /// <summary>
-        /// Catches a builder that splits a vertex two submeshes of one
-        /// ID share, which wastes memory and breaks the planner's count.
-        /// </summary>
-        [Test]
-        public void AVertexThatSubmeshesOfOneIdShareIsNotSplit()
-        {
-            var source = Track(NewSharedDiagonalQuad());
-
-            var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0 }, new[] { 1 }), new[] { 3, 3 }));
+            var built = Track(MergeMeshBuilder.Build(source, Groups(new[] { 0, 1 })));
 
             Assert.That(built.vertexCount, Is.EqualTo(4));
-            Assert.That(Uv0Of(built).Select(uv => uv.z), Has.All.EqualTo(3f));
+            Assert.That(built.GetIndices(0), Is.EqualTo(new[] { 0, 2, 1, 2, 3, 1 }));
             Assert.That(built.indexFormat, Is.EqualTo(IndexFormat.UInt16));
-        }
-
-        // --- Falsifier 6: a split that pushes a 16-bit index mesh past 65535 vertices and keeps 16-bit indices, so the copy's index cannot be stored. ---
-        [Test]
-        public void ASplitPastTheSixteenBitLimitSwitchesTheCloneToThirtyTwoBitIndices()
-        {
-            const int vertexCount = 65535;
-            var source = Track(new Mesh());
-            source.SetVertices(Enumerable.Range(0, vertexCount)
-                .Select(vertex => new Vector3(vertex % 7, vertex / 7 % 7, 0f))
-                .ToList());
-            source.SetUVs(0, Enumerable.Range(0, vertexCount)
-                .Select(vertex => new Vector2(0.5f, 0.5f))
-                .ToList());
-            source.subMeshCount = 2;
-            source.SetTriangles(new[] { 0, 1, 2 }, 0);
-            source.SetTriangles(new[] { 2, 3, 4 }, 1);
-            Assert.That(
-                source.indexFormat, Is.EqualTo(IndexFormat.UInt16),
-                "fixture precondition: the source has 16-bit indices");
-
-            var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0, 1 }), new[] { 0, 1 }));
-
-            Assert.That(built.vertexCount, Is.EqualTo(vertexCount + 1));
-            Assert.That(built.indexFormat, Is.EqualTo(IndexFormat.UInt32));
-            Assert.That(
-                built.GetIndices(0),
-                Is.EqualTo(new[] { 0, 1, 2, vertexCount, 3, 4 }),
-                "submesh 1 draws the copy of vertex 2 at index 65535");
-            Assert.That(source.indexFormat, Is.EqualTo(IndexFormat.UInt16));
-            Assert.That(source.vertexCount, Is.EqualTo(vertexCount));
-        }
-
-        // --- Falsifier 5: a builder that overwrites data the mesh already holds in UV0.zw. ---
-        [Test]
-        public void AnIdWriteOnAFourComponentUv0Throws()
-        {
-            var source = Track(NewThreeSubmeshMesh());
-            source.SetUVs(0, Enumerable.Range(0, source.vertexCount)
-                .Select(vertex => new Vector4(0f, 0f, 0.5f, 0.5f))
-                .ToList());
-
-            Assert.That(
-                () => MergeMeshBuilder.Build(
-                    source,
-                    Groups(new[] { 0, 1 }, new[] { 2 }),
-                    new[] { 0, 1, -1 }),
-                Throws.ArgumentException);
-        }
-
-        // --- Falsifier 7: a padding that writes zw = (0, 0), or that changes UV0.xy, the submeshes or the source. A missing component reads as (0, 1), so only that padding keeps the look of a material that reads UV0.zw. ---
-        [Test]
-        public void PaddingWritesZeroAndOneInUv0ZwOnTheCloneOnly()
-        {
-            var source = Track(NewThreeSubmeshMesh());
-            var sourceUv = source.uv;
-            var sourceIndices = Enumerable.Range(0, 3).Select(s => source.GetIndices(s)).ToArray();
-
-            var built = Track(MergeMeshBuilder.Build(
-                source, Groups(new[] { 0 }, new[] { 1 }, new[] { 2 }), null, padUv0: true));
-
-            Assert.That(
-                built.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(4));
-            var uvs = Uv0Of(built);
-            Assert.That(uvs.Select(uv => new Vector2(uv.z, uv.w)), Has.All.EqualTo(new Vector2(0f, 1f)));
-            Assert.That(uvs.Select(uv => new Vector2(uv.x, uv.y)), Is.EqualTo(sourceUv));
-            Assert.That(
-                Enumerable.Range(0, 3).Select(s => built.GetIndices(s)), Is.EqualTo(sourceIndices));
-            Assert.That(
-                source.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(2));
-            Assert.That(
-                () => MergeMeshBuilder.Build(
-                    source, Groups(new[] { 0, 1 }, new[] { 2 }), new[] { 0, 1, -1 }, padUv0: true),
-                Throws.ArgumentException,
-                "a clone carries IDs or padding, never both");
+            Assert.That(Uv0Of(built), Is.EqualTo(authored));
+            Assert.That(Uv0Of(source), Is.EqualTo(authored));
+            Assert.That(source.GetIndices(1), Is.EqualTo(new[] { 2, 3, 1 }));
+            Assert.That(built.boneWeights.Select(weight => weight.boneIndex0),
+                Is.EqualTo(new[] { 0, 1, 2, 3 }));
+            var deltas = new Vector3[built.vertexCount];
+            built.GetBlendShapeFrameVertices(0, 0, deltas, null, null);
+            Assert.That(deltas.Select(delta => delta.z), Is.EqualTo(new[] { 1f, 2f, 3f, 4f }));
         }
     }
 }

@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Host;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using static Alrauna.Amuse.Editor.Core.Semantics.EvidenceGates;
 using static Alrauna.Amuse.Editor.Semantics.LilToon.LilToonUnknownRecord;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {

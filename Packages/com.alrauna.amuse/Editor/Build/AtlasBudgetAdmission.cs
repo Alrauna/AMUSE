@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.Host;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -23,7 +23,8 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<AtlasGroupPlan> plans,
             IReadOnlyList<CapturedAtlasUse> uses,
             int protectedMipLevelCount,
-            AtlasBudgetLimits limits)
+            AtlasBudgetLimits limits,
+            Dictionary<AtlasGroupPlan, (long Bytes, long Peak)> storage = null)
         {
             checked
             {
@@ -31,8 +32,8 @@ namespace Alrauna.Amuse.Editor.Build
                 long avatarRetainedSum = 0;
                 foreach (AtlasGroupPlan plan in plans)
                 {
-                    long retainedBytes = AtlasBudget.GroupRetainedBytes(plan);
-                    long sourceBytes = AtlasBudget.SourceBytes(plan, uses);
+                    long retainedBytes = AtlasBudget.GroupRetainedBytes(UnityTextureFormats.Instance, plan);
+                    long sourceBytes = AtlasBudget.SourceBytes(UnityTextureFormats.Instance, plan, uses);
                     if (retainedBytes * limits.FactorDenominator
                         > sourceBytes * limits.FactorNumerator)
                     {
@@ -45,6 +46,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
 
                     long peakBytes = AtlasBudget.PredictPeakBytes(
+                        UnityTextureFormats.Instance,
                         plan,
                         uses,
                         protectedMipLevelCount);
@@ -57,8 +59,10 @@ namespace Alrauna.Amuse.Editor.Build
                         continue;
                     }
 
-                    if (avatarRetainedSum + retainedBytes
-                        > limits.AvatarRetainedBytes)
+                    // When collecting candidate costs the joint selector owns
+                    // the cumulative ceiling. A rejected early page must not
+                    // reserve bytes against a later, better group.
+                    if (storage == null && avatarRetainedSum + retainedBytes > limits.AvatarRetainedBytes)
                     {
                         results.Add(new AtlasBudgetVerdict(
                             AtlasUseRefusal.AvatarBudget,
@@ -68,6 +72,7 @@ namespace Alrauna.Amuse.Editor.Build
                     }
 
                     avatarRetainedSum += retainedBytes;
+                    storage?.Add(plan, (retainedBytes, peakBytes));
                     results.Add(AtlasBudgetVerdict.Admitted);
                 }
 

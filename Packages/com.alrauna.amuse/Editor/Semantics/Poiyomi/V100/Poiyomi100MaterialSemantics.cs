@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Host;
-using UnityEditor;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
@@ -46,12 +45,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         /// request only: the source hash still decides admission at
         /// capture, and a 9.3 GUID keeps the 9.3 requests unchanged.
         /// </summary>
-        internal static bool UsesTenZeroRequests(Shader shader)
+        internal static bool UsesTenZeroRequests(string guid)
         {
-            if (shader == null ||
-                !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
-                    shader, out var guid, out long _) ||
-                guid == null)
+            if (guid == null)
             {
                 return false;
             }
@@ -97,38 +93,28 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
             return true;
         }
 
+        /// <summary>
+        /// Whether the material runs the cutout preset on either family:
+        /// <c>_Mode</c> for the first pass (:38792) and <c>_ModeTwoPass</c>
+        /// for the second (Two Pass :84468). A missing or non-finite
+        /// selector answers false, which keeps the plain-clip rules.
+        /// </summary>
+        internal static bool IsCutoutPreset(float? mode) => mode == 1f;
+
         internal static MaterialEvidenceRequest AlphaPredicateRequestFor(
-            Material material,
-            bool secondAlphaFamily) =>
-            Poiyomi100AlphaInterpreter.AlphaPredicateRequestFor(
-                material, secondAlphaFamily);
-
-        internal static bool DeclaresCutoutPreset(Material material) =>
-            Poiyomi100AlphaInterpreter.DeclaresCutoutPreset(material);
-
-        /// <summary>
-        /// Narrow friend-test seam for the main shader. The caller must
-        /// already have established the source identity.
-        /// </summary>
-        internal static PoiyomiSemanticResult InterpretVerifiedMaterial(
-            Material material,
-            ColorSpace activeColorSpace)
+            bool cutout,
+            bool secondAlphaFamily)
         {
-            RequireAnalyzableMaterial(material);
-            return Interpret(material, false);
-        }
+            if (secondAlphaFamily)
+            {
+                return cutout
+                    ? TwoPassAlphaEvidenceRequest
+                    : PlainTwoPassAlphaEvidenceRequest;
+            }
 
-        /// <summary>
-        /// Narrow friend-test seam for the Two Pass shader: the capture
-        /// gathers the second-family facts, and the alpha output reads
-        /// both passes.
-        /// </summary>
-        internal static PoiyomiSemanticResult InterpretVerifiedTwoPassMaterial(
-            Material material,
-            ColorSpace activeColorSpace)
-        {
-            RequireAnalyzableMaterial(material);
-            return Interpret(material, true);
+            return cutout
+                ? AlphaEvidenceRequest
+                : PlainAlphaEvidenceRequest;
         }
 
         internal static SemanticOutput<ScalarSemanticValue> InterpretVerifiedAlpha(
@@ -146,19 +132,12 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
         internal static string FeatureLabelFor(string property) =>
             Poiyomi100AlphaInterpreter.FeatureLabelFor(property);
 
-        private static PoiyomiSemanticResult Interpret(
-            Material material,
+        internal static PoiyomiSemanticResult InterpretVerifiedMaterial(
+            CapturedMaterialEvidence captured,
+            ColorSpace activeColorSpace,
             bool secondAlphaFamily)
         {
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material,
-                    secondAlphaFamily
-                        ? TwoPassAlphaEvidenceRequest
-                        : AlphaEvidenceRequest,
-                    AlphaPredicateRequestFor(material, secondAlphaFamily)),
-            })[0];
+            _ = activeColorSpace;
             var diagnostics = new List<PoiyomiSemanticDiagnostic>();
             var alpha = Poiyomi100AlphaInterpreter.InterpretAlpha(
                 captured, secondAlphaFamily, diagnostics);

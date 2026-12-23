@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -12,6 +12,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 {
     public sealed class AtlasPlacementPlannerTests
     {
+        private static readonly ITextureFormatQueries Formats = UnityTextureFormats.Instance;
+
         private static readonly AtlasSamplerFacts RepeatAnisoSampler =
             new AtlasSamplerFacts(
                 FilterMode.Bilinear,
@@ -95,7 +97,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(102, GraphicsFormat.R8G8B8A8_SRGB, 1024, 1),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             Assert.That(plans[0].Pages.Count, Is.EqualTo(1));
@@ -115,7 +117,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(202, GraphicsFormat.RGBA_DXT1_SRGB, 2048, 1),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             Assert.That(plans[0].Pages.Count, Is.EqualTo(1));
@@ -143,7 +145,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(302, GraphicsFormat.RGBA_DXT1_SRGB, 1024, 1),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 2);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 2);
 
             var placements = plans[0].Pages
                 .SelectMany(page => page.Placements)
@@ -175,7 +177,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(401, GraphicsFormat.R8G8B8A8_SRGB, 4096, 0),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 4096, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 4096, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             Assert.That(plans[0].Pages, Is.Empty);
@@ -199,7 +201,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(505, GraphicsFormat.RGBA_DXT1_SRGB, 2048, 4),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 4160, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 4160, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             CollectionAssert.AreEqual(
@@ -255,7 +257,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     sampler: RepeatNoAnisoSampler),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             Assert.That(plans[0].Pages.Count, Is.EqualTo(1));
@@ -276,7 +278,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(702, GraphicsFormat.RGBA_DXT1_SRGB, 1024, 1),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(2));
             CollectionAssert.AreEqual(new[] { 0 }, plans[0].AdmittedUseIndices);
@@ -308,7 +310,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     materialKey: "material-b"),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(2));
             CollectionAssert.AreEqual(new[] { 0 }, plans[0].AdmittedUseIndices);
@@ -328,7 +330,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     sampler: ClampAnisoSampler),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             Assert.That(plans[0].Pages, Is.Empty);
@@ -357,7 +359,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     sampler: ClampAnisoSampler),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans[0].Pages.Count, Is.EqualTo(1));
             var placement = plans[0].Pages[0].Placements.Single();
@@ -384,7 +386,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     0),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             Assert.That(plans[0].Pages.Count, Is.EqualTo(1));
             var placement = plans[0].Pages[0].Placements.Single();
@@ -429,9 +431,9 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 ordered[1],
             };
 
-            var first = AtlasPlacementPlanner.Plan(ordered, 8192, 1);
-            var second = AtlasPlacementPlanner.Plan(ordered, 8192, 1);
-            var third = AtlasPlacementPlanner.Plan(shuffled, 8192, 1);
+            var first = AtlasPlacementPlanner.Plan(Formats, ordered, 8192, 1);
+            var second = AtlasPlacementPlanner.Plan(Formats, ordered, 8192, 1);
+            var third = AtlasPlacementPlanner.Plan(Formats, shuffled, 8192, 1);
 
             AssertPlansEqual(first, second);
             AssertPlansEqual(first, third);
@@ -449,7 +451,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(1201, GraphicsFormat.R8G8B8A8_SRGB, 1024, 4),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 4096, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 4096, 1);
 
             Assert.That(plans.Count, Is.EqualTo(1));
             CollectionAssert.AreEqual(
@@ -478,7 +480,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     0),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 2);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 2);
 
             var placement = plans[0].Pages[0].Placements.Single();
             Assert.That(placement.SourceX, Is.EqualTo(-24));
@@ -515,7 +517,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     2),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 4160, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 4160, 1);
 
             var pages = plans[0].Pages;
             Assert.That(pages.Count, Is.EqualTo(2));
@@ -553,7 +555,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 WholeSource(1506, GraphicsFormat.R8G8B8A8_SRGB, 512, 5),
             };
 
-            var plans = AtlasPlacementPlanner.Plan(uses, 8192, 1);
+            var plans = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1);
 
             var page = plans[0].Pages.Single();
             Assert.That(page.Width, Is.EqualTo(6336));
@@ -654,7 +656,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     RepeatNoAnisoSampler, 1),
             };
 
-            var plan = AtlasPlacementPlanner.Plan(uses, 8192, 1).Single();
+            var plan = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1).Single();
 
             Assert.That(plan.Pages, Has.Count.EqualTo(1));
             Assert.That(plan.CompanionPages, Has.Count.EqualTo(1));
@@ -709,7 +711,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     RepeatNoAnisoSampler, 1),
             };
 
-            var plan = AtlasPlacementPlanner.Plan(uses, 8192, 1).Single();
+            var plan = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1).Single();
 
             Assert.That(
                 plan.Pages.Sum(page => page.Placements.Count),
@@ -732,7 +734,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     901, 911, GraphicsFormat.RGBA_BC7_UNorm, 32, 1, clamp, 0),
             };
 
-            var plan = AtlasPlacementPlanner.Plan(uses, 8192, 1).Single();
+            var plan = AtlasPlacementPlanner.Plan(Formats, uses, 8192, 1).Single();
 
             Assert.That(plan.RefusedUses, Has.Count.EqualTo(1));
             Assert.That(

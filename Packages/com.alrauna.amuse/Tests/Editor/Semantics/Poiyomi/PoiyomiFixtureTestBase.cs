@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
@@ -70,8 +71,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             Material material,
             ColorSpace colorSpace = ColorSpace.Linear)
         {
+            var captured = UnityAlphaMaterialCapture.Capture(
+                material, PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                UnityAlphaMaterialCapture.PoiyomiPredicate(material, false));
             return PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                material, colorSpace);
+                captured, colorSpace, interpretSecondAlphaFamily: false);
         }
 
         /// <summary>
@@ -82,8 +86,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             Material material,
             ColorSpace colorSpace = ColorSpace.Linear)
         {
-            return PoiyomiMaterialSemantics.InterpretVerifiedTwoPassMaterial(
-                material, colorSpace);
+            var captured = UnityAlphaMaterialCapture.Capture(
+                material, PoiyomiMaterialSemantics.TwoPassAlphaEvidenceRequest,
+                UnityAlphaMaterialCapture.PoiyomiPredicate(material, true));
+            return PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
+                captured, colorSpace, interpretSecondAlphaFamily: true);
         }
 
         internal static Material CreateVerifiedMaterial()

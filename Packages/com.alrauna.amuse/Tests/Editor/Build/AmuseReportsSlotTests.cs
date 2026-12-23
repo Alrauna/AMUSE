@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
@@ -446,8 +447,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private static CapturedAlphaMaterial OffenderMaterial(string name)
         {
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
+            return new UnsupportedAlphaMaterial(
                 new CapturedMaterialEvidence(
                     false, null, false, default(ColorSpace),
                     new CapturedMaterialEvidence.PresenceEntry[0],
@@ -456,10 +456,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     new CapturedMaterialEvidence.VectorEntry[0],
                     new CapturedMaterialEvidence.TextureEntry[0],
                     new CapturedTextureEvidence[0]),
-                default(Alrauna.Amuse.Editor.Semantics.Poiyomi
-                    .PoiyomiSourceEvidence),
-                null,
-                materialName: name);
+                new CapturedMaterialNames(materialName: name));
         }
 
         [Test]

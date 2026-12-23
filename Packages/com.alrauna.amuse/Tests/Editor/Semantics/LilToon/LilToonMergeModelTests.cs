@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
@@ -21,8 +21,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
     {
         private const string PackageShaderFolder =
             "Packages/jp.lilxyzw.liltoon/Shader/";
-
-        private const string Opaque = LilToonSourceAttestation.SupportedShaderName;
 
         /// <summary>The admitted rows with the GUID of each row shader.</summary>
         private static readonly (string Row, string Guid)[] AdmittedRowGuids =
@@ -216,11 +214,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             return names;
         }
 
-        private static string ReadInclude(string fileName)
-        {
-            return ReadAsset(PackageShaderFolder + "Includes/" + fileName);
-        }
-
         private Material NewMaterialOf(string shaderFile)
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(
@@ -258,21 +251,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             }
         }
 
-        // --- the ID channel -----------------------------------------------
-
-        /// <summary>
-        /// Catches a model that claims UV0.zw is free when the attested
-        /// include tree reads four UV0 components.
-        /// </summary>
-        [Test]
-        public void TheAttestedAppdataDeclaresUv0AsTwoComponents()
-        {
-            StringAssert.Contains(
-                "float2 uv0          : TEXCOORD0;",
-                ReadInclude("lil_common_appdata.hlsl"));
-            Assert.That(LilToonMergeModel.ReadsUv0Zw, Is.False);
-        }
-
         // --- row admission ------------------------------------------------
 
         /// <summary>
@@ -285,7 +263,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewMaterialOfGuid(guid);
 
             Assert.That(
-                LilToonMergeModel.AdmitsRow(material, out var row), Is.True);
+                LilToonMergeModel.AdmitsRow(
+                    material,
+                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate,
+                    out var row), Is.True);
             Assert.That(row, Is.EqualTo(material.shader.name));
         }
 
@@ -299,7 +280,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewMaterialOf("ltsmulti.shader");
 
             Assert.That(
-                LilToonMergeModel.AdmitsRow(material, out var row), Is.False);
+                LilToonMergeModel.AdmitsRow(
+                    material,
+                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate,
+                    out var row), Is.False);
             Assert.That(row, Is.Null);
         }
 
@@ -313,7 +297,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewMaterialOf("lts_fur.shader");
 
             Assert.That(
-                LilToonMergeModel.AdmitsRow(material, out var row), Is.False);
+                LilToonMergeModel.AdmitsRow(
+                    material,
+                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate,
+                    out var row), Is.False);
             Assert.That(row, Is.Null);
         }
 
@@ -330,46 +317,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = _scope.Track(new Material(shader));
 
             Assert.That(
-                LilToonMergeModel.AdmitsRow(material, out _), Is.False);
-        }
-
-        // --- classification -----------------------------------------------
-
-        // --- Falsifier 1: a classifier that treats _Cull as a table value. _Cull classifies RenderState. ---
-        [Test]
-        public void CullClassifiesAsRenderState()
-        {
-            Assert.That(
-                LilToonMergeModel.Classify(Opaque, "_Cull"),
-                Is.EqualTo(MergePropertyClass.RenderState));
-        }
-
-        // --- Falsifier 3: a classifier that reads the render state of another row. The outline cull is render state on the outline row only. ---
-        [Test]
-        public void TheOutlineCullIsRenderStateOnTheOutlineRowOnly()
-        {
-            Assert.That(
-                LilToonMergeModel.Classify(
-                    LilToonSourceAttestation.OutlineShaderName, "_OutlineCull"),
-                Is.EqualTo(MergePropertyClass.RenderState));
-            Assert.That(
-                LilToonMergeModel.Classify(Opaque, "_OutlineCull"),
-                Is.EqualTo(MergePropertyClass.Table));
-        }
-
-        // --- Falsifier 4: a classifier that puts every declared property into the table. Textures classify as textures, and undeclared names are ignored. ---
-        [Test]
-        public void ColorsAreTableValuesTexturesAreTexturesAndUndeclaredNamesAreIgnored()
-        {
-            Assert.That(
-                LilToonMergeModel.Classify(Opaque, "_Color"),
-                Is.EqualTo(MergePropertyClass.Table));
-            Assert.That(
-                LilToonMergeModel.Classify(Opaque, "_MainTex"),
-                Is.EqualTo(MergePropertyClass.Texture));
-            Assert.That(
-                LilToonMergeModel.Classify(Opaque, "_NotALilToonProperty"),
-                Is.EqualTo(MergePropertyClass.Ignored));
+                LilToonMergeModel.AdmitsRow(
+                    material,
+                    UnityMaterialEvidenceCapture.CaptureWithoutPredicate,
+                    out _), Is.False);
         }
 
         /// <summary>
@@ -382,7 +333,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             Assert.Throws<ArgumentException>(
                 () => LilToonMergeModel.RenderStateProperties("_lil/lilToonMulti"));
             Assert.Throws<ArgumentException>(
-                () => LilToonMergeModel.Classify("_lil/lilToonMulti", "_Cull"));
+                () => LilToonMergeModel.DrawsOneColorPass("_lil/lilToonMulti"));
         }
     }
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf.animator;
@@ -284,7 +285,7 @@ namespace Alrauna.Amuse.Editor.Host
             string rendererPath,
             IReadOnlyList<Material> currentSlots,
             CommittedControllerGraphResult graph,
-            IPlatformAnimatorBindings bindings,
+            List<LiveClipObservation> observations,
             AnimationIndex animationIndex,
             AlphaPolicyBounds bounds,
             out IReadOnlyList<Material> admittedLiveMaterials,
@@ -303,7 +304,7 @@ namespace Alrauna.Amuse.Editor.Host
             if (currentSlots == null)
                 throw new ArgumentNullException(nameof(currentSlots));
             if (graph == null) throw new ArgumentNullException(nameof(graph));
-            if (bindings == null) throw new ArgumentNullException(nameof(bindings));
+            if (observations == null) throw new ArgumentNullException(nameof(observations));
             if (animationIndex == null)
                 throw new ArgumentNullException(nameof(animationIndex));
             if (graph.Refusal != AvatarAnimationRefusal.None)
@@ -312,6 +313,49 @@ namespace Alrauna.Amuse.Editor.Host
                     "Animation evidence capture requires a successful committed graph.");
             }
 
+            var committedCount = observations.Count;
+            try
+            {
+                // Only this path sees its virtual clips. The committed layers own provenance.
+                foreach (var virtualClipObj in animationIndex
+                             .GetClipsForObjectPath(rendererPath))
+                {
+                    var virtualClip =
+                        (nadena.dev.ndmf.animator.VirtualClip)virtualClipObj;
+                    observations.Add(LiveAnimationObservation.ObserveVirtualClip(
+                        virtualClip, virtualClip.IsMarkerClip, false));
+                }
+
+                ClosedAlphaMaterialCapturer effectiveCapturer = capturer ??
+                    DefaultCapturer(resolveRegisteredSource);
+
+                return CaptureObserved(
+                    rendererPath,
+                    observations,
+                    currentSlots,
+                    graph,
+                    bounds,
+                    selectRequest ?? UnityMaterialSemantics.TrySelectAlphaMaterialRequests,
+                    effectiveCapturer,
+                    out admittedLiveMaterials,
+                    ignoreOutOfRangeSlots,
+                    rendererTypeName,
+                    lockedRefusalCheck,
+                    observedMaterialMapper,
+                    resolveRegisteredSource,
+                    cutoutRawMipCap,
+                    exactRawMipCap);
+            }
+            finally
+            {
+                observations.RemoveRange(committedCount, observations.Count - committedCount);
+            }
+        }
+        // The barrier reads the committed curves once, after material swap-in.
+        // Preserve every layer occurrence, including additive and special motion provenance.
+        internal static List<LiveClipObservation> ObserveGraph(
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings)
+        {
             var observations = new List<LiveClipObservation>();
             foreach (var layer in graph.Layers)
             {
@@ -324,37 +368,9 @@ namespace Alrauna.Amuse.Editor.Host
                         AnimatorLayerBlendingMode.Additive));
                 }
             }
-
-            // ponytail: index occurrences marked false; the committed walk is the provenance authority; build real virtual provenance if a capture route stops deriving from the committed controllers
-            foreach (var virtualClipObj in animationIndex
-                         .GetClipsForObjectPath(rendererPath))
-            {
-                var virtualClip =
-                    (nadena.dev.ndmf.animator.VirtualClip)virtualClipObj;
-                observations.Add(LiveAnimationObservation.ObserveVirtualClip(
-                    virtualClip, virtualClip.IsMarkerClip, false));
-            }
-
-            ClosedAlphaMaterialCapturer effectiveCapturer = capturer ??
-                DefaultCapturer(resolveRegisteredSource);
-
-            return CaptureObserved(
-                rendererPath,
-                observations,
-                currentSlots,
-                graph,
-                bounds,
-                selectRequest ?? UnityMaterialSemantics.TrySelectAlphaMaterialRequests,
-                effectiveCapturer,
-                out admittedLiveMaterials,
-                ignoreOutOfRangeSlots,
-                rendererTypeName,
-                lockedRefusalCheck,
-                observedMaterialMapper,
-                resolveRegisteredSource,
-                cutoutRawMipCap,
-                exactRawMipCap);
+            return observations;
         }
+
         private static CapturedAnimationEvidence CaptureGraph(
             string rendererPath,
             IReadOnlyList<Material> currentSlots,
@@ -384,22 +400,9 @@ namespace Alrauna.Amuse.Editor.Host
                     "Animation evidence capture requires a successful committed graph.");
             }
 
-            var observations = new List<LiveClipObservation>();
-            foreach (var layer in graph.Layers)
-            {
-                foreach (var clip in layer.Clips)
-                {
-                    observations.Add(LiveAnimationObservation.ObserveClip(
-                        clip,
-                        bindings.IsSpecialMotion(clip),
-                        layer.BlendingMode ==
-                        AnimatorLayerBlendingMode.Additive));
-                }
-            }
-
             return CaptureObserved(
                 rendererPath,
-                observations,
+                ObserveGraph(graph, bindings),
                 currentSlots,
                 graph,
                 bounds,

@@ -23,7 +23,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     {
         private static HostLifecycleFacts SupportedFacts(
             string unityVersion = "2022.3.22f1",
-            string ndmfVersion = "1.15.1",
+            string ndmfVersion = "1.15.4",
             string vrchatSdkBaseVersion = "3.10.5",
             string vrchatSdkAvatarsVersion = "3.10.5")
         {
@@ -69,18 +69,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void NdmfAboveAttestedMaxRequiresConsent()
         {
             var result = HostLifecycleCapability.Evaluate(
-                SupportedFacts(ndmfVersion: "1.15.2"));
+                SupportedFacts(ndmfVersion: "1.15.5"));
 
             Assert.That(result.ConsentRequired, Is.True);
             Assert.That(result.ConsentSubjects.Count, Is.EqualTo(1));
-            Assert.That(result.ConsentSubjects[0], Does.Contain("1.15.2"));
+            Assert.That(result.ConsentSubjects[0], Does.Contain("1.15.5").And.Contain("1.15.4"));
         }
 
         [Test]
         public void NdmfAtAttestedMaxIsSilent()
         {
             var result = HostLifecycleCapability.Evaluate(
-                SupportedFacts(ndmfVersion: "1.15.1"));
+                SupportedFacts(ndmfVersion: "1.15.4"));
 
             Assert.That(result.ConsentRequired, Is.False);
         }
@@ -220,7 +220,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             var asked = false;
             var result = VersionConsentDialog.ShouldProceed(
-                new[] { "NDMF 1.15.2 is newer than the last verified 1.15.1." },
+                new[] { "NDMF 1.15.5 is newer than the last verified 1.15.4." },
                 true,
                 subjects =>
                 {

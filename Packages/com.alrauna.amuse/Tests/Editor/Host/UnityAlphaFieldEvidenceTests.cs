@@ -1,3 +1,4 @@
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using System;
 using System.Collections.Generic;
@@ -2122,16 +2123,17 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         /// forced the producer into its own namespace, and a boundary nobody can
         /// verify is a boundary that erodes.
         /// </summary>
-        [Test]
-        public void AnalysisNamespace_HasNoDependencyOnTheUnityEditorNamespace()
+        [TestCase("Analysis")]
+        [TestCase("Core/Analysis")]
+        public void AnalysisNamespace_HasNoDependencyOnTheUnityEditorNamespace(string folder)
         {
-            var directory = PackageDirectory(Path.Combine("Editor", "Analysis"));
+            var directory = PackageDirectory(Path.Combine("Editor", folder));
             Assert.That(Directory.Exists(directory), Is.True, directory);
 
             var hits = CountFilesDependingOnUnityEditor(directory, out var fileCount);
 
             Assert.That(fileCount, Is.GreaterThan(0), "The guard must not pass vacuously.");
-            Assert.That(hits, Is.Zero, "Editor/Analysis must not depend on UnityEditor.");
+            Assert.That(hits, Is.Zero, folder + " must not depend on UnityEditor.");
         }
 
         /// <summary>

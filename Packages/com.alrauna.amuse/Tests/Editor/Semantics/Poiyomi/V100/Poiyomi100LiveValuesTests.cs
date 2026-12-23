@@ -4,10 +4,9 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
-using Alrauna.Amuse.Tests.Editor.Build;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -825,8 +824,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Scan(StripComments(text));
         }
 
-        // Independent pins from the 2026-12-17 row measurement.
-        // The gate selects a pair, never a choice of two valid hashes.
+        // Both measured releases are attested, but the development
+        // installation must match the 10.0.32 pair.
         internal const string Main29 =
             "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
         internal const string TwoPass29 =
@@ -838,11 +837,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         internal static string ExpectedHash(bool twoPass)
         {
-            if (VendorOptInGate.QualifyPoiyomi10032)
-            {
-                return twoPass ? TwoPass32 : Main32;
-            }
-            return twoPass ? TwoPass29 : Main29;
+            return twoPass ? TwoPass32 : Main32;
         }
 
         internal static TenZeroSource Load(bool twoPass)
@@ -863,7 +858,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 PoiyomiSourceAttestation.ComputeNormalizedSourceHash(raw),
                 Is.EqualTo(ExpectedHash(twoPass)),
-                path + " must match the release selected by " + VendorOptInGate.Poiyomi10032);
+                path + " must match Poiyomi Toon 10.0.32");
             return raw.Replace("\r\n", "\n").Replace('\r', '\n');
         }
 

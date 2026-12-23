@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Presets;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
@@ -26,13 +26,9 @@ using UnityEngine.TestTools;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The end to end merge path, stages 1 and 2. Every test drives
-    /// one build through <see cref="AvatarProcessor.ProcessAvatar"/> on
-    /// a dedicated platform whose plugin runs the production pass
-    /// sequence in the production order. Alpha separation and
-    /// atlasing are off, so the merge pass is the only moving part.
-    /// Every fixture material is a real installed lilToon 2.4.1
-    /// material. Spec sections 6.3 to 6.5, 6.8 and 6.11.
+    /// Drives the production pass order on a dedicated platform. Merging
+    /// must use stock materials; only an explicitly enabled atlas pass can
+    /// consolidate textures before the merge.
     /// </summary>
     public sealed class MergeEndToEndTests
     {
@@ -46,10 +42,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private Dictionary<string, bool?> _savedD4rkPrefs;
 
         /// <summary>
-        /// Pins the Windows target, and clears the global d4rk
-        /// EditorPrefs. With "optimize with default settings when no
-        /// component" on, every avatar here would capture d4rk with
-        /// settings AMUSE cannot read, and stage 2 would refuse.
+        /// Pins Windows and clears global d4rk overrides for deterministic capture.
         /// </summary>
         [SetUp]
         public void SetUp()
@@ -181,8 +174,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// An opted in avatar root with merging on. Alpha separation is
         /// off unless the test asks for it. Atlasing is off by default.
-        /// Extra Memory is 0 MB, the Safe value, unless the test needs a
-        /// merge that adds bytes.
+        /// Extra Memory defaults to zero. A budget alone grants no extra permissions.
         /// </summary>
         private GameObject NewMergeOnlyRoot(
             string name,
@@ -209,6 +201,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(mergeSwitch, Is.Not.Null,
                 "AmuseAvatarOptimizer._materialMergingEnabled field pin");
             mergeSwitch.boolValue = true;
+            serialized.FindProperty("_atlasingEnabled").boolValue = false;
             var extraMemory = serialized.FindProperty("_extraMemoryMegabytes");
             Assert.That(extraMemory, Is.Not.Null,
                 "AmuseAvatarOptimizer._extraMemoryMegabytes field pin");
@@ -265,11 +258,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return material;
         }
 
-        /// <summary>
-        /// A lilToon material whose VRChat fallback is hidden, so no
-        /// value is fallback-visible and its color may differ inside a
-        /// generated group.
-        /// </summary>
         private Material NewHiddenFallbackLilToon(
             string name, Color color, string shaderGuid = null)
         {
@@ -382,6 +370,105 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        private Material NewStockPoiyomi(string guid, Texture2D main)
+        {
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(guid));
+            Assert.That(shader, Is.Not.Null);
+            var material = Track(new Material(shader));
+            material.SetTexture("_MainTex", main);
+            return material;
+        }
+
+        // --- Falsifier 1A: a shared page material still leaves two draws or changes shaders. ---
+        [TestCase(PoiyomiSourceAttestation.CanonicalShaderGuid, false)]
+        [TestCase(PoiyomiSourceAttestation.TenZeroMainShaderGuid, false)]
+        [TestCase(PoiyomiSourceAttestation.TenZeroMainShaderGuid, true)]
+        public void IdenticalPoiyomiSlotsUseOneStockMaterialAndKeepBothTriangles(string guid, bool atlas)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            // Atlas pages and private mesh copies count against Extra Memory; stock-only joins remain free.
+            var root = NewMergeOnlyRoot("AMUSE stock merge", extraMemoryMegabytes: atlas ? 1 : 0);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                if (atlas) FixtureProofScope.EnableAtlasing(root);
+                var red = ImportTexture("red", Color.red, Color.red);
+                var other = atlas ? ImportTexture("blue", Color.blue, Color.blue) : red;
+                var first = NewStockPoiyomi(guid, red);
+                var second = NewStockPoiyomi(guid, other);
+                var mesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", mesh, first, second);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                Assert.That(before.Any(pixel => pixel.r > 20), Is.True, "the fixture must draw");
+                if (atlas) Assert.That(before.Any(pixel => pixel.b > pixel.r + 20), Is.True);
+                var sources = new[] { MaterialDigest(first), MaterialDigest(second), MeshDigest(mesh),
+                    TextureDigest(red), TextureDigest(other) };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(atlas ? 2 : 0),
+                    string.Join("; ", state.AtlasUseRefusals.Select(r => r.Cause + ": " + r.Detail)));
+                Assert.That(renderer.sharedMaterials, Has.Length.EqualTo(1));
+                Assert.That(renderer.sharedMaterial.shader, Is.SameAs(first.shader));
+                Assert.That(state.AmuseOwnedObjects.OfType<Shader>(), Is.Empty);
+                Assert.That(state.AmuseOwnedObjects.OfType<Texture2DArray>(), Is.Empty);
+                if (atlas)
+                {
+                    var page = renderer.sharedMaterial.GetTexture("_MainTex");
+                    Assert.That(page, Is.TypeOf<Texture2D>());
+                    Assert.That(page, Is.Not.SameAs(red).And.Not.SameAs(other));
+                    Assert.That(state.AmuseOwnedObjects, Does.Contain(page));
+                }
+                else
+                {
+                    Assert.That(renderer.sharedMaterial, Is.SameAs(first));
+                    Assert.That(state.AmuseOwnedObjects.OfType<Texture>(), Is.Empty);
+                }
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(built.subMeshCount, Is.EqualTo(1));
+                Assert.That(built.GetIndexCount(0), Is.EqualTo(6));
+                Assert.That(Uv0DimensionOf(built), Is.EqualTo(2));
+                Assert.That(AtlasEndToEndTests.LargestChannelDifference(
+                    before, AtlasEndToEndTests.RenderQuad(renderer)), Is.LessThanOrEqualTo(1));
+                Assert.That(new[] { MaterialDigest(first), MaterialDigest(second), MeshDigest(mesh),
+                    TextureDigest(red), TextureDigest(other) }, Is.EqualTo(sources));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void UnequalPoiyomiSlotsNeverGenerateButTheirEqualNeighborsStillMerge()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE stock subset", extraMemoryMegabytes: 500);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var first = NewStockPoiyomi(PoiyomiSourceAttestation.TenZeroMainShaderGuid, null);
+                var other = Track(new Material(first));
+                other.SetColor("_Color", Color.green);
+                var renderer = NewMeshRenderer(root, "body", Track(NewSplitQuadMesh(3)), first, first, other);
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, other }));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
+                Assert.That(state.AmuseOwnedObjects.OfType<Material>(), Is.Empty);
+                Assert.That(state.MergeUseRefusals.Single().Refusal, Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         // --- the tests -----------------------------------------------------
 
         /// <summary>
@@ -440,6 +527,101 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(first.GetFloat("_Main2ndTexAngle"), Is.EqualTo(0f));
                 Assert.That(second.GetFloat("_Main2ndTexAngle"), Is.EqualTo(1f));
                 Assert.That(second.GetColor("_Color"), Is.EqualTo(secondColor));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase("queue")]
+        [TestCase("switch")]
+        [TestCase("swap times")]
+        [TestCase("swap target")]
+        [TestCase("replace clip")]
+        [TestCase("add mesh owner")]
+        [TestCase("retain mesh outside renderer")]
+        [TestCase("selection settings")]
+        public void ChangedMergeEvidenceStopsAllWrites(string change)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE stale merge");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var first = NewHiddenFallbackLilToon("first", Color.red);
+                var second = NewHiddenFallbackLilToon("second", Color.red);
+                second.SetFloat("_Main2ndTexAngle", 1f);
+                var between = NewHiddenFallbackLilToon("between", Color.blue);
+                first.renderQueue = second.renderQueue = 2000;
+                between.renderQueue = 2001;
+                var mesh = Track(NewSplitQuadMesh(3));
+                var slots = new[] { first, between, second };
+                var renderer = NewMeshRenderer(root, "ordered", mesh, slots);
+
+                var target = NewHiddenFallbackLilToon("target", Color.green);
+                var twin = NewHiddenFallbackLilToon("twin", Color.green);
+                var swapMesh = Track(NewSplitQuadMesh());
+                var swapped = NewMeshRenderer(root, "body", swapMesh, first, first);
+                var clip = Track(NewTupleClip("tuple", (0f, target, twin)));
+                var controller = Track(AlphaSeparationTestLifecycle.NewController(root, "stale graph", clip));
+                var context = new BuildContext(root, null);
+                state = context.GetState<AmusePlatformFinishState>();
+                var bindings = state.AnimatorBindings = GenericPlatformAnimatorBindings.Instance;
+                var graph = CommittedControllerGraph.Enumerate(root, bindings);
+                var analysis = MergeAnalysis.Analyze(root, graph, bindings,
+                    MergePass.SettingsOf(root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>()),
+                    MergePass.CaptureD4rk(root, bindings, AmuseBuildPath.NonPlayNdmfBuild));
+                Assert.That(analysis.Plan.Groups.Count, Is.EqualTo(2), "both groups must start out provable");
+                Assert.That(analysis.Plan.Groups.Count(group => group.Tuples != null), Is.EqualTo(1));
+
+                switch (change)
+                {
+                    case "queue":
+                        between.renderQueue = 2000;
+                        break;
+                    case "switch":
+                        AnimationUtility.SetEditorCurve(clip,
+                            EditorCurveBinding.FloatCurve("ordered", typeof(MeshRenderer), "material._UseMain2ndTex"),
+                            AnimationCurve.Constant(0, 1, 1));
+                        break;
+                    case "swap times":
+                        foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
+                        {
+                            var keys = AnimationUtility.GetObjectReferenceCurve(clip, binding);
+                            keys[0].time = 1f;
+                            AnimationUtility.SetObjectReferenceCurve(clip, binding, keys);
+                        }
+                        break;
+                    case "swap target":
+                        twin.SetColor("_Color", Color.blue);
+                        break;
+                    case "replace clip":
+                        controller.layers[0].stateMachine.states[0].state.motion =
+                            Track(NewTupleClip(clip.name, (0f, target, twin)));
+                        break;
+                    case "add mesh owner":
+                        NewMeshRenderer(root, "new owner", mesh, between);
+                        break;
+                    case "retain mesh outside renderer":
+                        root.AddComponent<MeshCollider>().sharedMesh = mesh;
+                        break;
+                    case "selection settings":
+                        JsonUtility.FromJsonOverwrite("{\"_rankAware\":true}",
+                            root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                        break;
+                }
+
+                var before = SwapClipDigest(clip);
+                Assert.Throws<InvalidOperationException>(() => MergeWrite.Apply(state, analysis, context));
+                Assert.That(SwapClipDigest(clip), Is.EqualTo(before));
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(slots));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+                Assert.That(swapped.sharedMaterials, Is.EqualTo(new[] { first, first }));
+                Assert.That(swapped.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(swapMesh));
+                Assert.That(state.AmuseOwnedObjects, Is.Empty);
+                Assert.That(state.MergeGroups, Is.Empty);
             }
             finally
             {
@@ -672,14 +854,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(summaryText, Does.Not.Contain("{"));
 
                 var refused = EntriesWithKey(reports, "amuse.merge.UseRefused");
-                Assert.That(refused, Has.Count.EqualTo(1),
-                    "slot 1 could join a generated group but differs in a" +
-                    " fallback-visible color");
+                Assert.That(refused, Has.Count.EqualTo(1), "slot 1 differs in its live color");
                 Assert.That(
                     refused[0].TheError.ToMessage(),
                     Does.Contain(AmuseReportStrings.Get(
                         AmuseReportStrings.MergeUseKey(
-                            MergeUseRefusal.FallbackValueDiffers) + ":short")));
+                            MergeUseRefusal.MaterialValuesDiffer) + ":short")));
             }
             finally
             {
@@ -922,18 +1102,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        // --- stage 2 ---------------------------------------------------------
+        private static void AssertDistinctSlots(
+            AmusePlatformFinishState state, Renderer renderer, Material first, Material second)
+        {
+            Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, second }));
+            Assert.That(state.MergeGroups, Is.Empty);
+            Assert.That(state.MergeUseRefusals.Select(record => record.Refusal), Is.EqualTo(new[]
+            {
+                MergeUseRefusal.MaterialValuesDiffer, MergeUseRefusal.MaterialValuesDiffer,
+            }));
+            Assert.That(state.AtlasPageCount, Is.Zero);
+            Assert.That(state.MergeAddedBytes, Is.Zero);
+            Assert.That(state.AmuseOwnedObjects.OfType<Shader>(), Is.Empty);
+            Assert.That(state.AmuseOwnedObjects.OfType<Texture>(), Is.Empty);
+            Assert.That(state.AmuseOwnedObjects.OfType<Material>(), Is.Empty);
+        }
 
-        /// <summary>
-        /// Catches a write that keeps both slots, one that draws both
-        /// halves with the first color, one that loses the hidden
-        /// fallback tag, one that counts other bytes than it adds, and
-        /// one that edits a source mesh or material. The two submeshes
-        /// share the diagonal's vertices, so a shared vertex that keeps
-        /// one ID would color the other half's edge wrong.
-        /// </summary>
         [Test]
-        public void TwoLilToonSlotsWithDifferentColorsOnOneRendererBecomeOneSlotAndRenderAsBefore()
+        public void DifferentLiveColorsKeepBothSlotsEvenWithHiddenFallback()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge colors", extraMemoryMegabytes: 1);
@@ -957,39 +1143,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
-                var merged = renderer.sharedMaterials[0];
-                Assert.That(merged, Is.Not.SameAs(red));
-                Assert.That(merged, Is.Not.SameAs(blue));
-                StringAssert.StartsWith(
-                    MergeShaderSource.ShaderNamePrefix, merged.shader.name);
-                Assert.That(
-                    merged.GetTag("VRCFallback", false, string.Empty),
-                    Is.EqualTo("Hidden"),
-                    "the generated material keeps the override tags");
-                Assert.That(state.AmuseOwnedObjects, Does.Contain(merged));
-                Assert.That(
-                    state.AmuseOwnedObjects,
-                    Does.Contain(merged.GetTexture(
-                        LilToonMergeShaderGenerator.TableProperty)));
-                var group = state.MergeGroups.Single();
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
-                Assert.That(state.MergedUseCount, Is.EqualTo(2));
-
-                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
-                Assert.That(built.subMeshCount, Is.EqualTo(1));
-                Assert.That(built.vertexCount, Is.EqualTo(6),
-                    "the two diagonal vertices split");
-                var table = (Texture2D)merged.GetTexture(
-                    LilToonMergeShaderGenerator.TableProperty);
-                Assert.That(table.isReadable, Is.False);
-                Assert.That(
-                    state.MergeAddedBytes,
-                    Is.EqualTo(VertexBufferBytes(built) - VertexBufferBytes(sourceMesh) +
-                               table.width * table.height * 16L),
-                    "the counted bytes are the bytes the clone and the table added");
-                Assert.That(group.AddedBytes, Is.EqualTo(state.MergeAddedBytes));
+                AssertDistinctSlots(state, renderer, red, blue);
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
 
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
@@ -1026,12 +1181,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// Catches a generated shader whose lit forward path or lighting
-        /// statics differ from lilToon's: <c>_AsUnlit</c> is 0, and a
-        /// directional light shades both halves.
+        /// A stock atlas merge must preserve lit output under a real directional light.
         /// </summary>
         [Test]
-        public void TwoLitSlotsWithDifferentColorsRenderAsBeforeUnderADirectionalLight()
+        public void TwoLitSlotsWithDifferentTexturesRenderAsBeforeUnderADirectionalLight()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge lit", extraMemoryMegabytes: 1);
@@ -1070,10 +1223,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 lightObject.transform.rotation = Quaternion.Euler(30f, -30f, 0f);
-                var red = NewHiddenFallbackLilToon(
-                    "merge lit red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon(
-                    "merge lit blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                FixtureProofScope.EnableAtlasing(root);
+                var red = NewPatternLilToon("merge lit red", ImportTexture("lit red", Color.red, Color.red));
+                var blue = NewPatternLilToon("merge lit blue", ImportTexture("lit blue", Color.blue, Color.blue));
                 red.SetFloat("_AsUnlit", 0f);
                 blue.SetFloat("_AsUnlit", 0f);
                 var sourceMesh = Track(NewLitSplitQuadMesh());
@@ -1098,9 +1250,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(
-                    state.MergeGroups.Single().Stage,
-                    Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(2));
+                Assert.That(renderer.sharedMaterials.Single().shader, Is.SameAs(red.shader));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
@@ -1127,14 +1279,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 5: table values stored where Unity does not
-        /// serialize them. The generated material and its table render
-        /// the same after NDMF saved them and they are loaded again
-        /// from disk. ---
-        /// </summary>
         [Test]
-        public void TheGeneratedMaterialRendersTheSameAfterTheBuildIsSavedAndReloaded()
+        public void TheStockAtlasMaterialRendersTheSameAfterTheBuildIsSavedAndReloaded()
         {
             using var assets = new OverrideTemporaryDirectoryScope(
                 TempFolder + "/Saved");
@@ -1142,10 +1288,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishState state = null;
             try
             {
-                var red = NewHiddenFallbackLilToon(
-                    "merge saved red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon(
-                    "merge saved blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                FixtureProofScope.EnableAtlasing(root);
+                var red = NewPatternLilToon("merge saved red", ImportTexture("disk red", Color.red, Color.red));
+                var blue = NewPatternLilToon("merge saved blue", ImportTexture("disk blue", Color.blue, Color.blue));
                 var sourceMesh = Track(NewSplitQuadMesh());
                 var renderer = NewMeshRenderer(
                     root, "body", sourceMesh, red, blue);
@@ -1160,19 +1305,21 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 var merged = renderer.sharedMaterials.Single();
-                var table = merged.GetTexture(
-                    LilToonMergeShaderGenerator.TableProperty);
+                var page = merged.GetTexture("_MainTex");
+                Assert.That(state.AmuseOwnedObjects, Does.Contain(page));
                 Assert.That(EditorUtility.IsPersistent(merged), Is.True,
                     "fixture precondition: NDMF saved the material");
-                Assert.That(EditorUtility.IsPersistent(table), Is.True,
-                    "fixture precondition: NDMF saved the table");
+                Assert.That(EditorUtility.IsPersistent(page), Is.True,
+                    "fixture precondition: NDMF saved the page");
 
                 // The positive control: a value Unity does not serialize.
                 merged.SetVectorArray(
                     "_AmuseUnserializedProbe", new[] { Vector4.one });
                 Resources.UnloadAsset(merged);
-                Resources.UnloadAsset(table);
+                Resources.UnloadAsset(page);
                 var reloaded = renderer.sharedMaterials.Single();
+                Assert.That(reloaded.shader, Is.SameAs(red.shader));
+                Assert.That(reloaded.GetTexture("_MainTex"), Is.TypeOf<Texture2D>());
                 Assert.That(
                     reloaded.GetVectorArray("_AmuseUnserializedProbe"),
                     Is.Null,
@@ -1218,19 +1365,19 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 var red = NewHiddenFallbackLilToon(
                     "merge shared red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon(
-                    "merge shared blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var copy = Track(new Material(red) { name = "merge shared copy" });
+                copy.SetFloat("_Main2ndTexAngle", 1f);
                 var mergingMesh = Track(NewSplitQuadMesh());
                 var keepingMesh = Track(NewQuadMesh());
                 var merging = NewMeshRenderer(
-                    root, "merging", mergingMesh, red, blue);
+                    root, "merging", mergingMesh, red, copy);
                 var keeping = NewMeshRenderer(
                     root, "keeping", keepingMesh, red);
                 merging.enabled = false;
                 var keepingBefore = AtlasEndToEndTests.RenderQuad(keeping);
                 merging.enabled = true;
                 var redBefore = MaterialDigest(red);
-                var blueBefore = MaterialDigest(blue);
+                var copyBefore = MaterialDigest(copy);
                 var mergingMeshBefore = MeshDigest(mergingMesh);
                 var keepingMeshBefore = MeshDigest(keepingMesh);
 
@@ -1243,7 +1390,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "fixture precondition: the pair merges");
                 Assert.That(keeping.sharedMaterials.Single(), Is.SameAs(red));
                 Assert.That(MaterialDigest(red), Is.EqualTo(redBefore));
-                Assert.That(MaterialDigest(blue), Is.EqualTo(blueBefore));
+                Assert.That(MaterialDigest(copy), Is.EqualTo(copyBefore));
                 Assert.That(MeshDigest(mergingMesh), Is.EqualTo(mergingMeshBefore));
                 Assert.That(MeshDigest(keepingMesh), Is.EqualTo(keepingMeshBefore));
                 Assert.That(
@@ -1263,12 +1410,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// Catches a write that overwrites data the mesh already holds
-        /// in UV0.zw, and a planner that drops the canonical merge of
-        /// the live-equal slots when stage 2 refuses.
+        /// UV0.zw belongs to the mesh even when a proper subset of slots collapses.
         /// </summary>
         [Test]
-        public void AMeshWithFourComponentUv0RefusesStageTwoButStillCollapsesLiveEqualSlots()
+        public void AMeshWithFourComponentUv0CollapsesOnlyLiveEqualSlots()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge wide uv");
@@ -1305,12 +1450,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "fixture precondition: the build must complete");
                 Assert.That(
                     renderer.sharedMaterials, Is.EqualTo(new[] { redA, blue }));
-                Assert.That(
-                    state.MergeGroups.Single().Stage,
-                    Is.EqualTo(MergeStage.Canonical));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 Assert.That(
                     state.MergeUseRefusals.Single().Refusal,
-                    Is.EqualTo(MergeUseRefusal.IdChannelInUse));
+                    Is.EqualTo(MergeUseRefusal.MaterialValuesDiffer));
                 Assert.That(state.MergeUseRefusals.Single().SlotIndex, Is.EqualTo(2));
                 var built = renderer.GetComponent<MeshFilter>().sharedMesh;
                 var builtUv = new List<Vector4>();
@@ -1354,14 +1497,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 6: a generated group that copies a fallback
-        /// value the table does not hold from its ID 0 use. The two
-        /// materials keep different stale <c>_Glossiness</c> values,
-        /// which the VRChat fallback reads, and differ in
-        /// <c>_ShadowStrength</c>, which the table could hold. ---
+        /// Stale Standard properties still matter to the VRChat fallback, even when
+        /// the active lilToon shader and its live shadow values match.
         /// </summary>
         [Test]
-        public void AStaleFallbackValueOutsideTheTableKeepsTheSlotsApart()
+        public void AStaleFallbackValueKeepsTheSlotsApart()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge stale fallback");
@@ -1369,7 +1509,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 var low = NewConvertedLilToon("stale low", 0.2f, 0.3f);
-                var high = NewConvertedLilToon("stale high", 0.9f, 0.8f);
+                var high = NewConvertedLilToon("stale high", 0.9f, 0.3f);
                 var sourceMesh = Track(NewSplitQuadMesh());
                 var renderer = NewMeshRenderer(
                     root, "body", sourceMesh, low, high);
@@ -1382,18 +1522,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(
-                    renderer.sharedMaterials, Is.EqualTo(new[] { low, high }));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.FallbackValueDiffers,
-                        MergeUseRefusal.FallbackValueDiffers,
-                    }));
-                Assert.That(
-                    state.MergeUseRefusals[0].Detail, Does.Contain("_Glossiness"));
+                AssertDistinctSlots(state, renderer, low, high);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_Glossiness"));
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(sourceBefore));
                 Assert.That(MaterialDigest(low), Is.EqualTo(lowBefore));
                 Assert.That(MaterialDigest(high), Is.EqualTo(highBefore));
@@ -1405,7 +1535,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        // --- texture routes and Extra Memory (spec 6.6, 6.10) -------------
+        // --- texture identity and explicit atlasing --------------------------
 
         /// <summary>
         /// Every fact of a source texture: its contents, its serialized
@@ -1466,6 +1596,56 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return material;
         }
 
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        public void MergeAlonePreservesDistinctMainTexturesWithoutCreatingAssets(bool poiyomi, bool hiddenFallback)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("AMUSE merge only", extraMemoryMegabytes: 500);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                Material Create(string name, Texture2D texture)
+                {
+                    var material = poiyomi
+                        ? NewStockPoiyomi(PoiyomiSourceAttestation.TenZeroMainShaderGuid, texture)
+                        : NewPatternLilToon(name, texture);
+                    if (hiddenFallback) material.SetOverrideTag("VRCFallback", "Hidden");
+                    return material;
+                }
+
+                var red = ImportTexture("red", Color.red, Color.red);
+                var blue = ImportTexture("blue", Color.blue, Color.blue);
+                var first = Create("red", red);
+                var second = Create("blue", blue);
+                var mesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "body", mesh, first, second);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
+                Assert.That(before.Any(p => p.r > p.b + 20), Is.True);
+                Assert.That(before.Any(p => p.b > p.r + 20), Is.True);
+                var sources = new[] { MeshDigest(mesh), MaterialDigest(first), MaterialDigest(second),
+                    TextureDigest(red), TextureDigest(blue) };
+
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.AtlasAdmittedUseCount, Is.Zero);
+                AssertDistinctSlots(state, renderer, first, second);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_MainTex"));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+                Assert.That(AtlasEndToEndTests.LargestChannelDifference(
+                    before, AtlasEndToEndTests.RenderQuad(renderer)), Is.LessThanOrEqualTo(1));
+                Assert.That(new[] { MeshDigest(mesh), MaterialDigest(first), MaterialDigest(second),
+                    TextureDigest(red), TextureDigest(blue) }, Is.EqualTo(sources));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         /// <summary>
         /// A lilToon material with a dark base and the matcap on, so the
         /// matcap texture decides the color of the slot.
@@ -1479,22 +1659,18 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 7: an atlas route that rewrites UV0 for one
-        /// page while the merged material keeps a source texture, or
-        /// that maps a use onto another use's region. Two lilToon slots
-        /// whose different main textures the atlas capture admits share
-        /// one page on one merged material, with the fallback reading
-        /// the main texture, and each half renders as before. The
-        /// Atlasing switch stays off. ---
+        /// AtlasPass owns the page; the merge consumes two equivalent stock
+        /// materials without adding a second page or changing vertex channels.
         /// </summary>
         [Test]
-        public void DifferentMainTexturesOnTheAtlasRouteShareOnePageAndRenderAsBefore()
+        public void DifferentMainTexturesWithAtlasingEnabledShareOnePageAndRenderAsBefore()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge atlas", extraMemoryMegabytes: 4);
             AmusePlatformFinishState state = null;
             try
             {
+                FixtureProofScope.EnableAtlasing(root);
                 var redTexture = ImportTexture(
                     "merge atlas red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
                 var greenTexture = ImportTexture(
@@ -1504,6 +1680,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var sourceMesh = Track(NewSplitQuadMesh());
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
                 var before = AtlasEndToEndTests.RenderQuad(renderer);
+                Assert.That(before.Any(p => p.r > p.g + 20), Is.True);
+                Assert.That(before.Any(p => p.g > p.r + 20), Is.True);
                 var digests = new[]
                 {
                     MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
@@ -1515,6 +1693,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
+                Assert.That(state.AtlasPageCount, Is.EqualTo(1));
                 Assert.That(state.MergeUseRefusals, Is.Empty);
                 Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
                 var merged = renderer.sharedMaterials[0];
@@ -1522,12 +1701,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(page, Is.Not.SameAs(redTexture));
                 Assert.That(page, Is.Not.SameAs(greenTexture));
                 Assert.That(state.AmuseOwnedObjects, Does.Contain(page));
-                var group = state.MergeGroups.Single();
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
-                Assert.That(group.TextureRoutes,
-                    Does.Contain(("_MainTex", MergeTextureRoute.AtlasPage)));
-                Assert.That(group.AddedBytes, Is.GreaterThan(0));
-                Assert.That(state.MergeAddedBytes, Is.EqualTo(group.AddedBytes));
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(2));
+                Assert.That(page, Is.TypeOf<Texture2D>());
+                Assert.That(state.AmuseOwnedObjects.OfType<Texture>(), Is.EquivalentTo(new[] { page }));
+                Assert.That(state.AmuseOwnedObjects.OfType<Shader>(), Is.Empty);
+                Assert.That(merged.shader, Is.SameAs(red.shader));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
+                Assert.That(state.MergeAddedBytes, Is.Zero);
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(built.subMeshCount, Is.EqualTo(1));
+                Assert.That(built.GetIndexCount(0), Is.EqualTo(6));
+                Assert.That(Uv0DimensionOf(built), Is.EqualTo(2));
 
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
@@ -1549,15 +1733,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 8: an array route that orders its layers by
-        /// another rule than the ID, or that keeps one source texture
-        /// for every ID. Two lilToon slots whose matcaps differ, with
-        /// one shape, become array layers on one merged material, and
-        /// each half renders its own matcap as before. ---
-        /// </summary>
         [Test]
-        public void DifferentMatcapTexturesOfEqualShapeBecomeArrayLayersAndRenderAsBefore()
+        public void DifferentMatcapTexturesOfEqualShapeStaySeparateAndRenderAsBefore()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge matcap", extraMemoryMegabytes: 1);
@@ -1591,27 +1768,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
-                var merged = renderer.sharedMaterials[0];
-                var array = merged.GetTexture("_MatCapTex") as Texture2DArray;
-                Assert.That(array, Is.Not.Null);
-                Assert.That(array.depth, Is.EqualTo(2));
-                Assert.That(state.AmuseOwnedObjects, Does.Contain(array));
-                var group = state.MergeGroups.Single();
-                Assert.That(group.TextureRoutes,
-                    Is.EqualTo(new[] { ("_MatCapTex", MergeTextureRoute.ArrayLayer) }));
-
-                // --- Falsifier 13 (I9.2, R12): a budget that subtracts
-                // the sources it thinks the merge frees. Both matcaps are
-                // used by these two slots only, and the array still
-                // counts in full, because nothing proves that no other
-                // object references them. ---
-                var arrayBytes = 2 * AtlasBudget.TextureBytes(
-                    redMatcap.width, redMatcap.height,
-                    redMatcap.graphicsFormat, redMatcap.mipmapCount);
-                Assert.That(group.AddedBytes, Is.GreaterThanOrEqualTo(arrayBytes));
-                Assert.That(state.MergeAddedBytes, Is.EqualTo(group.AddedBytes));
+                AssertDistinctSlots(state, renderer, red, green);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_MatCapTex"));
 
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
@@ -1633,13 +1791,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// Catches an array route that stretches one matcap to the size
-        /// of the other. Matcaps of different sizes keep their slots and
-        /// refuse with TextureNotMergeable.
-        /// </summary>
         [Test]
-        public void MatcapTexturesOfDifferentSizesRefuseWithTextureNotMergeable()
+        public void MatcapTexturesOfDifferentSizesKeepTheirOwnSlots()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge matcap sizes", extraMemoryMegabytes: 1);
@@ -1665,16 +1818,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.TextureNotMergeable,
-                        MergeUseRefusal.TextureNotMergeable,
-                    }));
-                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("'_MatCapTex'"));
+                AssertDistinctSlots(state, renderer, red, green);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_MatCapTex"));
                 Assert.That(
                     new[]
                     {
@@ -1690,15 +1835,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        // --- Falsifier 1: a fallback-visible texture routed to an array. _MainTex outside the atlas route refuses, never an array. ---
-        /// <summary>
-        /// Both main textures carry a tiling of 2, which the atlas
-        /// capture refuses, so the textures stay outside the atlas
-        /// route. lilToon could sample <c>_MainTex</c> from an array,
-        /// but the VRChat fallback could not.
-        /// </summary>
         [Test]
-        public void AFallbackVisibleTextureNeverBecomesAnArrayLayer()
+        public void TiledFallbackVisibleTexturesStaySeparate()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge fallback texture", extraMemoryMegabytes: 4);
@@ -1726,20 +1864,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(
-                    state.AmuseOwnedObjects.OfType<Texture2DArray>(), Is.Empty,
-                    "no array was built");
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.TextureNotMergeable,
-                        MergeUseRefusal.TextureNotMergeable,
-                    }));
-                Assert.That(state.MergeUseRefusals[0].Detail,
-                    Does.Contain("'_MainTex'").And.Contain("atlas"));
+                AssertDistinctSlots(state, renderer, red, green);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_MainTex"));
                 Assert.That(
                     new[]
                     {
@@ -1796,7 +1922,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// stretched by <paramref name="stretch"/>. An unlit 64 texel
         /// texture holds one color per level, with bilinear filtering,
         /// which samples one level, and an anisotropic level of 1, as
-        /// the fixture textures of Falsifier 27 have. Every drawn pixel
+        /// the fixture textures of the far view have. Every drawn pixel
         /// must name one level.
         /// </summary>
         private static int FarViewMipLevel(Mesh mesh, float stretch = 1f)
@@ -1850,24 +1976,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 27 (O3): today's order, which moves different
-        /// main textures that the VRChat fallback cannot see onto an
-        /// atlas page. At the default Protected Mip Levels of 1 only
-        /// mip 0 of a page is an exact copy. The far view samples mip 3
-        /// (8 texels per rendered pixel), and the probe confirms that
-        /// level on the same mesh, view and filtering before the build.
-        /// Arrays are exact at every level, so the near, the far and
-        /// the stretched far view render as before with anisotropic
-        /// filtering off and with Forced On, the project setting. The
-        /// sources have an anisotropic level of 1, so Forced On raises
-        /// it. The stretched probe proves that the sampler really
-        /// differs: mip 3 with filtering off, a finer level with Forced
-        /// On. The animator clip only gives the source clip check a
-        /// clip. ---
+        /// Verify the authored mip chain at near, far and stretched distances,
+        /// including the sampler changes caused by forced anisotropic filtering.
         /// </summary>
         [TestCase(AnisotropicFiltering.Disable)]
         [TestCase(AnisotropicFiltering.ForceEnable)]
-        public void HiddenFallbackMainTexturesBecomeArrayLayersAndRenderAsBeforeInAFarView(
+        public void HiddenFallbackMainTexturesStaySeparateAndRenderAsBeforeInAFarView(
             AnisotropicFiltering filtering)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
@@ -1877,9 +1991,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AnimatorController controller = null;
             try
             {
-                // Alpha below 255 keeps the import four-channel. An
-                // opaque three-channel source cannot become an array
-                // layer, so it would take the atlas route.
                 var redTexture = ImportTexture(
                     "merge far red", new Color32(220, 40, 40, 250), new Color32(40, 40, 220, 250),
                     anisoLevel: 1);
@@ -1928,8 +2039,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                AssertDistinctSlots(state, renderer, red, green);
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         near, AtlasEndToEndTests.RenderQuad(renderer)),
@@ -1945,15 +2055,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         stretched, RenderFar(renderer, StretchedViewScale)),
                     Is.LessThanOrEqualTo(1),
                     "the stretched far view renders as before");
-                var array = renderer.sharedMaterials[0].GetTexture("_MainTex") as Texture2DArray;
-                Assert.That(array, Is.Not.Null);
-                Assert.That(array.depth, Is.EqualTo(2));
-                Assert.That(array.mipmapCount, Is.EqualTo(redTexture.mipmapCount));
-                Assert.That(array.anisoLevel, Is.EqualTo(1),
-                    "the array keeps the level that Forced On raises");
-                var group = state.MergeGroups.Single();
-                Assert.That(group.TextureRoutes,
-                    Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.ArrayLayer) }));
+                Assert.That(renderer.sharedMaterials[0].GetTexture("_MainTex"), Is.SameAs(redTexture));
+                Assert.That(renderer.sharedMaterials[1].GetTexture("_MainTex"), Is.SameAs(greenTexture));
 
                 Assert.That(
                     new[]
@@ -1976,29 +2079,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 28 (O3): an array route that drops the tiling
-        /// and offset of a texture whose layers differ, so every ID
-        /// reads ID 0's tiling. Under a hidden fallback the atlas route
-        /// refused differing tiling, and arrays now take such textures
-        /// first. Two different main textures, one tiled twice and
-        /// shifted, become array layers with a per-ID tiling, and each
-        /// half renders as before. ---
-        /// </summary>
         [Test]
-        public void ArrayMainTexturesWithDifferentTilingRenderAsBefore()
+        public void DistinctMainTexturesWithDifferentTilingRenderAsBefore()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge array tiling", extraMemoryMegabytes: 4);
+            var root = NewMergeOnlyRoot("AMUSE merge distinct tiling", extraMemoryMegabytes: 4);
             AmusePlatformFinishState state = null;
             try
             {
                 var redTexture = ImportTexture(
-                    "merge array tiling red", new Color32(220, 40, 40, 250), new Color32(40, 40, 220, 250));
+                    "merge distinct tiling red", new Color32(220, 40, 40, 250), new Color32(40, 40, 220, 250));
                 var greenTexture = ImportTexture(
-                    "merge array tiling green", new Color32(40, 200, 60, 250), new Color32(220, 200, 40, 250));
-                var red = NewHiddenFallbackLilToon("merge array tiling red", Color.white);
-                var green = NewHiddenFallbackLilToon("merge array tiling green", Color.white);
+                    "merge distinct tiling green", new Color32(40, 200, 60, 250), new Color32(220, 200, 40, 250));
+                var red = NewHiddenFallbackLilToon("merge distinct tiling red", Color.white);
+                var green = NewHiddenFallbackLilToon("merge distinct tiling green", Color.white);
                 red.SetTexture("_MainTex", redTexture);
                 green.SetTexture("_MainTex", greenTexture);
                 green.SetTextureScale("_MainTex", new Vector2(2f, 1f));
@@ -2027,17 +2121,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                AssertDistinctSlots(state, renderer, red, green);
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
                     Is.LessThanOrEqualTo(1),
                     "each half renders its own texture with its own tiling as before");
-                Assert.That(
-                    renderer.sharedMaterials[0].GetTexture("_MainTex"), Is.InstanceOf<Texture2DArray>());
-                Assert.That(state.MergeGroups.Single().TextureRoutes,
-                    Is.EqualTo(new[] { ("_MainTex", MergeTextureRoute.ArrayLayer) }));
                 Assert.That(
                     new[]
                     {
@@ -2054,12 +2143,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 9: tiling held where the shader cannot read it
-        /// per ID (H7). Two slots share one main texture with different
-        /// tiling. Each ID reads its own tiling from the table, and each
-        /// half renders as before. ---
-        /// </summary>
         [Test]
         public void EqualTexturesWithDifferentTilingRenderAsBefore()
         {
@@ -2089,10 +2172,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
+                AssertDistinctSlots(state, renderer, once, twice);
                 Assert.That(renderer.sharedMaterials[0].GetTexture("_MainTex"), Is.SameAs(texture));
-                Assert.That(state.MergeGroups.Single().TextureRoutes, Is.Empty);
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
@@ -2113,72 +2194,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 10: a budget the pass never applies (P6). At
-        /// 0 MB, a pair that needs a generated group keeps
-        /// both slots, each refuses with ExtraMemoryBudget, and the
-        /// detail states the value and the limit in MB and in bytes. ---
-        /// </summary>
         [Test]
-        public void AGeneratedPairOverExtraMemoryKeepsItsSlotsAndStatesTheLimit()
-        {
-            using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge over budget");
-            AmusePlatformFinishState state = null;
-            try
-            {
-                var red = NewHiddenFallbackLilToon(
-                    "merge budget red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon(
-                    "merge budget blue", new Color(0.1f, 0.2f, 0.9f, 1f));
-                var sourceMesh = Track(NewSplitQuadMesh());
-                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
-                var digests = new[]
-                {
-                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue),
-                };
-
-                var context = Build(root);
-                state = context.GetState<AmusePlatformFinishState>();
-
-                Assert.That(context.Successful, Is.True,
-                    "fixture precondition: the build must complete");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
-                Assert.That(
-                    renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.ExtraMemoryBudget,
-                        MergeUseRefusal.ExtraMemoryBudget,
-                    }));
-                Assert.That(state.MergeUseRefusals[0].Detail,
-                    Does.Contain(" bytes). Extra Memory allows 0.0 MB (0 bytes)."));
-                Assert.That(
-                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
-                    Is.EqualTo(digests));
-            }
-            finally
-            {
-                DestroyGenerated(state);
-                UnityEngine.Object.DestroyImmediate(root);
-            }
-        }
-
-        /// <summary>
-        /// --- Falsifier 26: a budget that drops a generated group and
-        /// lets nothing fall back to stage 1. Under the shipped Safe
-        /// preset, Extra Memory is 0 MB. The renderer holds [A, A, B, B],
-        /// where A and B differ in a table color. The generated group of
-        /// all four slots does not fit, so the canonical groups {A, A}
-        /// and {B, B} form: two slots that render as before, with every
-        /// source mesh and material unchanged. ---
-        /// </summary>
-        [Test]
-        public void UnderSafeADroppedGeneratedGroupStillMergesItsEqualSlots()
+        public void SafeMergesEqualSlotsWithinEachColor()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge safe fallback");
@@ -2214,9 +2231,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(
                     state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail),
                     Is.Empty);
-                Assert.That(
-                    state.MergeGroups.Select(group => group.Mode + " " + group.Stage + " " + group.AddedBytes),
-                    Is.EqualTo(new[] { "WithinRenderer Canonical 0", "WithinRenderer Canonical 0" }));
+                Assert.That(state.MergeGroups.Select(group => group.Mode), Is.EqualTo(new[]
+                {
+                    MergeGroupMode.WithinRenderer, MergeGroupMode.WithinRenderer,
+                }));
+                Assert.That(state.MergeGroups.Select(group => group.AddedBytes), Is.All.EqualTo(0L));
                 Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { a, b }));
                 Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
                 Assert.That(
@@ -2236,15 +2255,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 11: a byte count that misses what a split copies
-        /// besides the vertex streams (H8). On a skinned mesh with blend
-        /// shapes, the bytes the merge states are at least the bytes the
-        /// clone really grew by: the widened UV0, the split vertices,
-        /// their bone weights and their blend shape deltas. ---
-        /// </summary>
         [Test]
-        public void TheStatedBytesCoverTheRealGrowthOfASkinnedCloneWithBlendShapes()
+        public void StockMergeKeepsSkinningAndBlendShapesWithoutSplittingVertices()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge skinned bytes", extraMemoryMegabytes: 1);
@@ -2253,8 +2265,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 var red = NewHiddenFallbackLilToon(
                     "merge skinned red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon(
-                    "merge skinned blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var copy = Track(new Material(red) { name = "merge skinned copy" });
+                copy.SetFloat("_Main2ndTexAngle", 1f);
                 var sourceMesh = Track(NewSplitQuadMesh());
                 sourceMesh.boneWeights = Enumerable.Repeat(
                     new BoneWeight { boneIndex0 = 0, weight0 = 1f }, 4).ToArray();
@@ -2268,11 +2280,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 renderer.sharedMesh = sourceMesh;
                 renderer.bones = new[] { child.transform };
                 renderer.rootBone = child.transform;
-                renderer.sharedMaterials = new[] { red, blue };
-                var sourceBytes = UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(sourceMesh);
+                renderer.sharedMaterials = new[] { red, copy };
                 var digests = new[]
                 {
-                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue),
+                    MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(copy),
                 };
 
                 var context = Build(root);
@@ -2283,18 +2294,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1),
                     "fixture precondition: the pair merges");
                 var clone = renderer.sharedMesh;
-                Assert.That(clone.vertexCount, Is.EqualTo(6),
-                    "fixture precondition: the two diagonal vertices split");
+                Assert.That(clone.vertexCount, Is.EqualTo(4));
+                Assert.That(VertexBufferBytes(clone), Is.EqualTo(VertexBufferBytes(sourceMesh)));
+                Assert.That(clone.boneWeights, Is.EqualTo(sourceMesh.boneWeights));
+                Assert.That(clone.bindposes, Is.EqualTo(sourceMesh.bindposes));
                 Assert.That(clone.blendShapeCount, Is.EqualTo(2));
-                var growth =
-                    UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(clone) - sourceBytes;
+                var deltas = new Vector3[clone.vertexCount];
+                for (var shape = 0; shape < clone.blendShapeCount; shape++)
+                {
+                    clone.GetBlendShapeFrameVertices(shape, 0, deltas, null, null);
+                    Assert.That(deltas, Is.EqualTo(delta));
+                }
+                Assert.That(state.MergeAddedBytes, Is.Zero);
                 Assert.That(
-                    growth,
-                    Is.GreaterThan(VertexBufferBytes(clone) - VertexBufferBytes(sourceMesh)),
-                    "fixture precondition: the copies carry more than the vertex streams");
-                Assert.That(state.MergeAddedBytes, Is.GreaterThanOrEqualTo(growth));
-                Assert.That(
-                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(copy) },
                     Is.EqualTo(digests));
                 Assert.That(sourceMesh.blendShapeCount, Is.EqualTo(2));
                 Assert.That(sourceMesh.boneWeights.Length, Is.EqualTo(4));
@@ -2307,13 +2320,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 14 (C9.1): an emission map the atlas leaves off
-        /// the page rides along. The atlas capture admits both slots
-        /// while their emission maps read UV1, so only the main textures
-        /// go on the page. The emission maps differ, and the VRChat
-        /// fallback reads them, so they may not become an array. A merge
-        /// would show the first slot's emission on both halves. Both
-        /// slots refuse with TextureNotMergeable. ---
+        /// A UV1 emission map stays bound, so the main textures belong to
+        /// different single-source groups even with atlasing enabled.
         /// </summary>
         [Test]
         public void ADifferentEmissionMapReadThroughAnotherUvKeepsTheSlotsApart()
@@ -2323,6 +2331,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishState state = null;
             try
             {
+                FixtureProofScope.EnableAtlasing(root);
                 var redTexture = ImportTexture(
                     "merge emission red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
                 var greenTexture = ImportTexture(
@@ -2346,6 +2355,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 // refuses both slots.
                 sourceMesh.SetUVs(1, new List<Vector2>(sourceMesh.uv));
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, green);
+                var before = AtlasEndToEndTests.RenderQuad(renderer);
                 var digests = new[]
                 {
                     MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(green),
@@ -2358,18 +2368,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
+                Assert.That(state.AtlasUseRefusals.Select(r => r.Cause), Is.EqualTo(new[]
+                {
+                    AtlasUseRefusal.SingleSourceGroup, AtlasUseRefusal.SingleSourceGroup,
+                }));
+                var materials = renderer.sharedMaterials;
+                Assert.That(materials, Is.EqualTo(new[] { red, green }));
+                Assert.That(materials[0].GetTexture("_MainTex"), Is.SameAs(redTexture));
+                Assert.That(materials[1].GetTexture("_MainTex"), Is.SameAs(greenTexture));
+                Assert.That(materials[0].GetTexture("_EmissionMap"), Is.SameAs(redGlow));
+                Assert.That(materials[1].GetTexture("_EmissionMap"), Is.SameAs(greenGlow));
                 Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.TextureNotMergeable,
-                        MergeUseRefusal.TextureNotMergeable,
-                    }));
-                Assert.That(state.MergeUseRefusals[0].Detail,
-                    Does.Contain("'_EmissionMap'").And.Contain("does not place it on a page"),
-                    "the atlas capture admitted both slots, and the emission maps stay off the page");
+                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal), Is.EqualTo(new[]
+                {
+                    MergeUseRefusal.MaterialValuesDiffer, MergeUseRefusal.MaterialValuesDiffer,
+                }));
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_EmissionMap"));
+                Assert.That(AtlasEndToEndTests.LargestChannelDifference(
+                    before, AtlasEndToEndTests.RenderQuad(renderer)), Is.LessThanOrEqualTo(1));
                 Assert.That(
                     new[]
                     {
@@ -2390,11 +2406,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// --- Falsifier 35: an emission map on a missing UV1. Unity feeds
         /// UV0 to a missing mesh channel. Two slots with different main
         /// textures share one emission map on UV mode 1, on a mesh without
-        /// UV1. A merge would put the main textures on a page and rewrite
-        /// UV0, so the bound emission map would follow the page
-        /// coordinates. The atlas capture refuses both slots, so the merge
-        /// refuses them with TextureNotMergeable, and the render stays
-        /// within 1. ---
+        /// UV1. Atlasing must refuse rather than redirecting the emission map,
+        /// and merging must not provide a second route to a page.
         /// </summary>
         [Test]
         public void AnEmissionMapOnAMissingUv1KeepsTheSlotsApart()
@@ -2404,6 +2417,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishState state = null;
             try
             {
+                FixtureProofScope.EnableAtlasing(root);
                 var redTexture = ImportTexture(
                     "merge missing uv1 red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255));
                 var greenTexture = ImportTexture(
@@ -2438,15 +2452,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         before, AtlasEndToEndTests.RenderQuad(renderer)),
                     Is.LessThanOrEqualTo(1),
                     "the built renderer must render as its source did");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, green }));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
-                    {
-                        MergeUseRefusal.TextureNotMergeable,
-                        MergeUseRefusal.TextureNotMergeable,
-                    }));
+                Assert.That(state.AtlasAdmittedUseCount, Is.Zero);
+                Assert.That(state.AtlasUseRefusals, Has.Count.EqualTo(2));
+                AssertDistinctSlots(state, renderer, red, green);
             }
             finally
             {
@@ -2455,18 +2463,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 12: a write that leaves an empty or half-built
-        /// layer, or keeps the merge, when the source read path cannot
-        /// read a source. The pages and arrays are built before any
-        /// change, so both slots keep their materials and the mesh,
-        /// each refuses with SourceAcquisitionFailed, and no texture the
-        /// group built survives in the state. Checked for the array
-        /// route and for the atlas route. ---
-        /// </summary>
         [TestCase(false)]
         [TestCase(true)]
-        public void AnUnreadableSourceWithdrawsTheGroupBeforeAnyChange(bool atlasRoute)
+        public void UnreadableSourcesNeverTriggerAPartialWrite(bool atlasEnabled)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge unreadable", extraMemoryMegabytes: 4);
@@ -2474,18 +2473,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishState state = null;
             try
             {
-                var firstTexture = atlasRoute
-                    ? ImportTexture("merge unreadable red", new Color32(220, 40, 40, 255), new Color32(40, 40, 220, 255))
-                    : ImportTexture("merge unreadable red", new Color32(150, 10, 10, 200), new Color32(150, 10, 10, 200), 32);
-                var secondTexture = atlasRoute
-                    ? ImportTexture("merge unreadable green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255))
-                    : ImportTexture("merge unreadable green", new Color32(10, 130, 20, 200), new Color32(10, 130, 20, 200), 32);
-                var first = atlasRoute
-                    ? NewPatternLilToon("merge unreadable red", firstTexture)
-                    : NewMatcapLilToon("merge unreadable red", firstTexture);
-                var second = atlasRoute
-                    ? NewPatternLilToon("merge unreadable green", secondTexture)
-                    : NewMatcapLilToon("merge unreadable green", secondTexture);
+                if (atlasEnabled) FixtureProofScope.EnableAtlasing(root);
+                var firstTexture = ImportTexture("merge unreadable red", Color.red, Color.red);
+                var secondTexture = ImportTexture("merge unreadable green", Color.green, Color.green);
+                var first = NewPatternLilToon("merge unreadable red", firstTexture);
+                var second = NewPatternLilToon("merge unreadable green", secondTexture);
                 var sourceMesh = Track(NewLitSplitQuadMesh());
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, first, second);
                 var digests = new[]
@@ -2493,9 +2485,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     MeshDigest(sourceMesh), MaterialDigest(first), MaterialDigest(second),
                     TextureDigest(firstTexture), TextureDigest(secondTexture),
                 };
+                var attemptedRead = false;
                 AtlasPass.AcquireSource =
                     (Texture2D source, int count, out AtlasSourceImage image) =>
                     {
+                        attemptedRead = true;
                         if (source == secondTexture)
                         {
                             image = null;
@@ -2510,25 +2504,17 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, second }));
-                Assert.That(
-                    renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
-                Assert.That(state.MergeGroups, Is.Empty);
-                Assert.That(state.MergedUseCount, Is.EqualTo(0));
-                Assert.That(state.MergeAddedBytes, Is.EqualTo(0));
-                Assert.That(
-                    state.MergeUseRefusals.Select(record => record.Refusal),
-                    Is.EqualTo(new[]
+                Assert.That(attemptedRead, Is.EqualTo(atlasEnabled), "only the atlas pass may acquire these sources");
+                if (atlasEnabled)
+                {
+                    Assert.That(state.AtlasUseRefusals.Select(record => record.Cause), Is.EqualTo(new[]
                     {
-                        MergeUseRefusal.SourceAcquisitionFailed,
-                        MergeUseRefusal.SourceAcquisitionFailed,
+                        AtlasUseRefusal.SourceAcquisitionFailed, AtlasUseRefusal.SourceAcquisitionFailed,
                     }));
-                Assert.That(state.MergeUseRefusals[0].Detail,
-                    Does.Contain("'" + secondTexture.name + "'"));
-                Assert.That(
-                    state.AmuseOwnedObjects.Where(owned => owned is Texture),
-                    Is.Empty,
-                    "no page and no array of the withdrawn group survives");
+                }
+                AssertDistinctSlots(state, renderer, first, second);
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
+                Assert.That(state.MergedUseCount, Is.Zero);
                 Assert.That(
                     new[]
                     {
@@ -2552,13 +2538,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static readonly Color SharedColor = new Color(0.8f, 0.25f, 0.2f, 1f);
         private static readonly Color AnimatedColor = new Color(0.25f, 0.3f, 0.85f, 1f);
 
-        /// <summary>
-        /// Catches a planner that refuses an animated color in a
-        /// generated group although every slot shows one value, one
-        /// that turns it into per-ID uniforms with duplicated curves,
-        /// and a write that changes the shared value. The slots share
-        /// the animated color and differ in the tiling of one texture.
-        /// </summary>
         [Test]
         public void AnAnimatedColorThatOnlySharedDefaultsUseStaysOneUniform()
         {
@@ -2576,16 +2555,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 var merged = renderer.sharedMaterials.Single();
-                StringAssert.StartsWith(
-                    MergeShaderSource.ShaderNamePrefix, merged.shader.name);
+                Assert.That(merged, Is.SameAs(fixture.First));
                 Assert.That(merged.shader.FindPropertyIndex("_Color"), Is.GreaterThanOrEqualTo(0));
-                Assert.That(
-                    merged.shader.FindPropertyIndex(
-                        LilToonMergeShaderGenerator.PerIdName("_Color", 0)),
-                    Is.EqualTo(-1),
-                    "a color every slot shows alike gets no per-ID uniform");
                 Assert.That(
                     merged.GetVector("_Color"), Is.EqualTo(fixture.First.GetVector("_Color")),
                     "the merged material keeps the shared value");
@@ -2597,10 +2570,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     .SelectMany(clip => AnimationUtility.GetCurveBindings(clip))
                     .Select(binding => binding.propertyName)
                     .ToList();
-                Assert.That(bindings, Does.Contain("material._Color.r"));
-                Assert.That(
-                    bindings.Where(name => name.Contains("_AmuseId")), Is.Empty,
-                    "a shared uniform needs no duplicated curve");
+                Assert.That(bindings, Is.EquivalentTo(new[]
+                {
+                    "material._Color.r", "material._Color.g", "material._Color.b", "material._Color.a",
+                }));
                 fixture.AssertSourcesUnchanged();
             }
             finally
@@ -2617,10 +2590,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// slots did with the animator off (the authored values a
         /// viewer who blocks the avatar's animations sees), and with it
         /// running: before the first write, while the color state runs
-        /// and after it exits, with write defaults on and off, the
-        /// states Unity was measured in. A table entry would ignore the
-        /// animated value, and a wrong shared value would show before
-        /// the first write. ---
+        /// and after it exits, with write defaults on and off.
         /// </summary>
         [TestCase(true)]
         [TestCase(false)]
@@ -2655,7 +2625,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 var renderer = root.GetComponentInChildren<MeshRenderer>();
                 Assert.That(renderer.sharedMaterials, Has.Length.EqualTo(1));
 
@@ -2687,10 +2657,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// One body of two hidden-fallback lilToon slots with the same
-        /// color and the same checker texture in different tilings, so
-        /// the slots form a generated group, and an animator whose on
-        /// state sets that color on every channel.
+        /// Two live-equal materials and an animator whose on state sets all tint channels.
         /// </summary>
         private sealed class AnimatedColorFixture
         {
@@ -2743,11 +2710,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "merge animated " + name,
                 new Color32(230, 230, 230, 255),
                 new Color32(90, 90, 90, 255));
-            var first = NewHiddenFallbackLilToon("merge animated once", SharedColor);
-            var second = NewHiddenFallbackLilToon("merge animated twice", SharedColor);
+            var first = NewHiddenFallbackLilToon("merge animated first", SharedColor);
+            var second = NewHiddenFallbackLilToon("merge animated second", SharedColor);
             first.SetTexture("_MainTex", texture);
             second.SetTexture("_MainTex", texture);
-            second.SetTextureScale("_MainTex", new Vector2(2f, 1f));
+            second.SetFloat("_Main2ndTexAngle", 1f);
 
             var controller = Track(new AnimatorController { name = "AMUSE merge animated color" });
             controller.AddParameter(AnimatedParameter, AnimatorControllerParameterType.Bool);
@@ -2983,7 +2950,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     var group = state.MergeGroups.Single();
                     Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
-                    Assert.That(group.Stage, Is.EqualTo(MergeStage.Canonical));
+                    Assert.That(group.AddedBytes, Is.Zero);
                     Assert.That(group.D4rkDependent, Is.True);
                     Assert.That(state.D4rkDependentUseCount, Is.EqualTo(2));
                     Assert.That(a.sharedMaterial, Is.SameAs(firstMaterial));
@@ -3013,7 +2980,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Two skinned quads side by side that d4rk merges, each with one
         /// hidden-fallback lilToon slot: red on the left, blue on the
-        /// right. They differ only in a table color.
+        /// right. They differ only in a live color.
         /// </summary>
         private sealed class SharedPair
         {
@@ -3105,74 +3072,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 17: a shared group that gives each renderer its
-        /// own material, whose IDs restart on each renderer, or that the
-        /// record does not mark as dependent on d4rk. Two skinned
-        /// renderers that d4rk merges hold slots that differ in a table
-        /// color. Both must draw one generated material, and the clone of
-        /// each must carry its own ID, unique across both, so d4rk's
-        /// merged mesh still tells them apart. ---
+        /// Even under Standard d4rk settings live color differences must survive.
+        /// Check each renderer before any downstream merge can hide a bad write.
         /// </summary>
         [Test]
-        public void TwoRenderersThatD4rkWillMergeGetOneSharedGeneratedMaterial()
-        {
-            using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge shared generated", extraMemoryMegabytes: 1);
-            AmusePlatformFinishState state = null;
-            try
-            {
-                var pair = AddSharedPair(root, "shared generated");
-
-                var context = Build(root);
-                state = context.GetState<AmusePlatformFinishState>();
-
-                Assert.That(context.Successful, Is.True,
-                    "fixture precondition: the build must complete");
-                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None));
-                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail), Is.Empty);
-                var group = state.MergeGroups.Single();
-                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
-                Assert.That(group.D4rkDependent, Is.True);
-                Assert.That(state.D4rkDependentUseCount, Is.EqualTo(2));
-                Assert.That(state.MergedUseCount, Is.EqualTo(2));
-
-                var merged = pair.A.sharedMaterial;
-                Assert.That(pair.B.sharedMaterial, Is.SameAs(merged),
-                    "both renderers draw one material, so d4rk merges their slots");
-                Assert.That(merged, Is.Not.SameAs(pair.Red).And.Not.SameAs(pair.Blue));
-                StringAssert.StartsWith(MergeShaderSource.ShaderNamePrefix, merged.shader.name);
-                Assert.That(state.AmuseOwnedObjects, Does.Contain(merged));
-
-                Assert.That(pair.A.sharedMesh, Is.Not.SameAs(pair.MeshA));
-                Assert.That(pair.B.sharedMesh, Is.Not.SameAs(pair.MeshB));
-                Assert.That(
-                    Uv0Of(pair.A.sharedMesh).Select(uv => new Vector2(uv.z, uv.w)),
-                    Is.All.EqualTo(new Vector2(0f, 0f)),
-                    "renderer A holds ID 0");
-                Assert.That(
-                    Uv0Of(pair.B.sharedMesh).Select(uv => new Vector2(uv.z, uv.w)),
-                    Is.All.EqualTo(new Vector2(1f, 0f)),
-                    "renderer B holds ID 1, unique across both renderers");
-                pair.AssertSourcesUnchanged();
-            }
-            finally
-            {
-                DestroyGenerated(state);
-                UnityEngine.Object.DestroyImmediate(root);
-            }
-        }
-
-        /// <summary>
-        /// --- Falsifier 18: a shared material that draws one renderer
-        /// right only after d4rk merges them. Until d4rk runs, and when
-        /// it does not, each renderer draws the shared material alone,
-        /// so each must render as before on its own. A table filled per
-        /// renderer, or an ID that indexes the other renderer's row,
-        /// shows the other color. ---
-        /// </summary>
-        [Test]
-        public void EachRendererStillRendersAsBeforeWithoutD4rk()
+        public void UnequalColorsRemainSeparateBeforeD4rkRuns()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge shared render", extraMemoryMegabytes: 1);
@@ -3192,8 +3096,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(pair.B.sharedMaterial, Is.SameAs(pair.A.sharedMaterial),
-                    "fixture precondition: the renderers share one material");
+                Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None));
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.D4rkDependentUseCount, Is.Zero);
+                Assert.That(pair.A.sharedMaterial, Is.SameAs(pair.Red));
+                Assert.That(pair.B.sharedMaterial, Is.SameAs(pair.Blue));
+                Assert.That(pair.A.sharedMesh, Is.SameAs(pair.MeshA));
+                Assert.That(pair.B.sharedMesh, Is.SameAs(pair.MeshB));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(pair.A)),
                     Is.LessThanOrEqualTo(1),
@@ -3228,6 +3137,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 var pair = AddSharedPair(
                     root, "shared blended", LilToonSourceAttestation.TransparentShaderGuid);
+                pair.Blue.SetColor("_Color", PairRed);
+                pair.RecordSources();
                 var beforeA = RenderAlone(pair.A);
                 var beforeB = RenderAlone(pair.B);
 
@@ -3266,17 +3177,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 20: a merge that writes the material ID while
-        /// d4rk merges meshes with NaNimation, which writes UV0.zw
-        /// itself. Stage 2 turns off for the avatar, the limit says
-        /// why, and each slot that would have formed a generated group
-        /// names d4rk and NaNimation in its line. The auto value 2
-        /// counts as on, because d4rk resolves it by polygon count. ---
-        /// </summary>
         [TestCase(1)]
         [TestCase(2)]
-        public void D4rkWithNaNimationAutoDisablesStageTwoAndNamesTheReason(int naNimation)
+        public void D4rkNaNimationLeavesWithinRendererStockMergeAvailable(int naNimation)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge nanimation", extraMemoryMegabytes: 1);
@@ -3287,41 +3190,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     settings.FindProperty("settings.MergeSkinnedMeshesWithNaNimation")
                         .intValue = naNimation);
                 var red = NewHiddenFallbackLilToon("nanimation red", PairRed);
-                var blue = NewHiddenFallbackLilToon("nanimation blue", PairBlue);
+                var copy = NewHiddenFallbackLilToon("nanimation copy", PairRed);
                 var sourceMesh = Track(NewSplitQuadMesh());
-                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, blue);
-                var digests = new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) };
+                var renderer = NewMeshRenderer(root, "body", sourceMesh, red, copy);
+                var digests = new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(copy) };
 
-                BuildContext context = null;
-                var reports = ErrorReport.CaptureErrors(() => context = Build(root));
+                var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.UsesIdChannel));
-                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.MergeGroups.Single().Mode, Is.EqualTo(MergeGroupMode.WithinRenderer));
+                Assert.That(renderer.sharedMaterials.Single(), Is.SameAs(red));
+                Assert.That(Uv0DimensionOf(renderer.GetComponent<MeshFilter>().sharedMesh), Is.EqualTo(2));
                 Assert.That(
-                    state.MergeUseRefusals.Select(record => (record.SlotIndex, record.Refusal)),
-                    Is.EquivalentTo(new[]
-                    {
-                        (0, MergeUseRefusal.IdChannelDisabledByD4rk),
-                        (1, MergeUseRefusal.IdChannelDisabledByD4rk),
-                    }));
-                var lines = EntriesWithKey(reports, "amuse.merge.UseRefused");
-                Assert.That(lines, Has.Count.EqualTo(2));
-                foreach (var line in lines)
-                {
-                    var message = line.TheError.ToMessage();
-                    Assert.That(message, Does.Contain(AmuseReportStrings.Get(
-                        AmuseReportStrings.MergeUseKey(MergeUseRefusal.IdChannelDisabledByD4rk) +
-                        ":short")));
-                    Assert.That(message, Does.Contain("NaNimation"));
-                }
-
-                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { red, blue }));
-                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
-                Assert.That(
-                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(blue) },
+                    new[] { MeshDigest(sourceMesh), MaterialDigest(red), MaterialDigest(copy) },
                     Is.EqualTo(digests));
             }
             finally
@@ -3331,31 +3215,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// --- Falsifier 21 (R17): a merge that widens UV0 on one
-        /// renderer d4rk might merge and leaves another at two
-        /// components. d4rk merges only renderers whose UV0 uses zw
-        /// alike, so that merge would stop. Renderer A gets a generated
-        /// group with IDs. Renderer B draws a material AMUSE does not
-        /// merge, so its clone gets the padding (0, 1), which no
-        /// material reads as a change, and keeps its UV0.xy. ---
-        /// </summary>
         [Test]
-        public void ARendererD4rkMightMergeGetsPaddingWhenAnotherGetsMaterialIds()
+        public void AMergePreservesBothRenderersUvLayoutsForD4rk()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot("AMUSE merge padding", extraMemoryMegabytes: 1);
+            var root = NewMergeOnlyRoot("AMUSE merge layout", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             try
             {
                 D4rkTestFixture.AddStandard(root);
-                var red = NewHiddenFallbackLilToon("padding red", PairRed);
-                var blue = NewHiddenFallbackLilToon("padding blue", PairBlue);
-                var unlit = Track(new Material(Shader.Find("Unlit/Color")) { name = "padding unlit" });
+                var red = NewHiddenFallbackLilToon("layout red", PairRed);
+                var copy = NewHiddenFallbackLilToon("layout copy", PairRed);
+                var unlit = Track(new Material(Shader.Find("Unlit/Color")) { name = "layout unlit" });
                 unlit.SetColor("_Color", new Color(0.2f, 0.8f, 0.3f, 1f));
                 var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
                 var meshB = Track(Skinned(InHalf(NewQuadMesh(), right: true)));
-                var a = NewSkinned(root, "A", meshA, red, blue);
+                var a = NewSkinned(root, "A", meshA, red, copy);
                 var b = NewSkinned(root, "B", meshB, unlit);
                 var beforeA = RenderAlone(a);
                 var beforeB = RenderAlone(b);
@@ -3363,7 +3238,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var digests = new[]
                 {
                     MeshDigest(meshA), MeshDigest(meshB),
-                    MaterialDigest(red), MaterialDigest(blue), MaterialDigest(unlit),
+                    MaterialDigest(red), MaterialDigest(copy), MaterialDigest(unlit),
                 };
 
                 var context = Build(root);
@@ -3374,37 +3249,26 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(state.D4rkSharingLimit, Is.EqualTo(D4rkSharingLimit.None));
                 var group = state.MergeGroups.Single();
                 Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.WithinRenderer));
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.AddedBytes, Is.Zero);
                 Assert.That(a.sharedMaterials, Has.Length.EqualTo(1));
                 Assert.That(b.sharedMaterials, Is.EqualTo(new[] { unlit }));
 
-                Assert.That(Uv0DimensionOf(a.sharedMesh), Is.EqualTo(4),
-                    "fixture precondition: renderer A carries IDs");
-                Assert.That(b.sharedMesh, Is.Not.SameAs(meshB));
-                Assert.That(state.AmuseOwnedObjects, Does.Contain(b.sharedMesh));
-                Assert.That(Uv0DimensionOf(b.sharedMesh), Is.EqualTo(Uv0DimensionOf(a.sharedMesh)),
-                    "d4rk finds UV0.zw used alike on both renderers");
-                var builtUvB = Uv0Of(b.sharedMesh);
-                Assert.That(
-                    builtUvB.Select(uv => new Vector2(uv.x, uv.y)),
-                    Is.EqualTo(sourceUvB.Select(uv => new Vector2(uv.x, uv.y))),
-                    "UV0.xy of renderer B is unchanged");
-                Assert.That(
-                    builtUvB.Select(uv => new Vector2(uv.z, uv.w)),
-                    Is.All.EqualTo(new Vector2(0f, 1f)),
-                    "renderer B gets the padding (0, 1)");
+                Assert.That(Uv0DimensionOf(a.sharedMesh), Is.EqualTo(2));
+                Assert.That(b.sharedMesh, Is.SameAs(meshB));
+                Assert.That(Uv0DimensionOf(b.sharedMesh), Is.EqualTo(2));
+                Assert.That(Uv0Of(b.sharedMesh), Is.EqualTo(sourceUvB));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(a)),
                     Is.LessThanOrEqualTo(1));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(beforeB, RenderAlone(b)),
                     Is.LessThanOrEqualTo(1),
-                    "the padding changes nothing renderer B draws");
+                    "renderer B remains visually unchanged");
                 Assert.That(
                     new[]
                     {
                         MeshDigest(meshA), MeshDigest(meshB),
-                        MaterialDigest(red), MaterialDigest(blue), MaterialDigest(unlit),
+                        MaterialDigest(red), MaterialDigest(copy), MaterialDigest(unlit),
                     },
                     Is.EqualTo(digests));
             }
@@ -3508,18 +3372,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 22 (R11, R11b): one shared uniform, or a table
-        /// entry, for an animated color whose defaults differ across two
-        /// renderers d4rk merges, or per-ID uniforms whose curves reach
-        /// only one renderer. Each ID keeps its own uniform with its own
-        /// default, and every renderer path animates every per-ID
-        /// uniform with the same curves, so both renderers render as
-        /// before with the animator off (the authored view), and with it
-        /// running, before the first write, while the color state runs
-        /// and after it exits. Every source clip stays unchanged. ---
+        /// Identical animation curves do not erase different defaults in the
+        /// animator-off view or before the first write.
         /// </summary>
         [Test]
-        public void AnAnimatedColorWithDifferentDefaultsBecomesPerIdUniformsWithDuplicatedCurves()
+        public void AnAnimatedColorWithDifferentDefaultsKeepsBothMaterialsAndOriginalBindings()
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var fixture = NewAnimatedPair();
@@ -3552,25 +3409,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals.Select(record => record.Refusal + ": " + record.Detail), Is.Empty);
-                var group = state.MergeGroups.Single();
-                Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
-                var merged = renderers[0].sharedMaterial;
-                Assert.That(renderers[1].sharedMaterial, Is.SameAs(merged));
-                for (var id = 0; id < 2; id++)
-                {
-                    var perId = LilToonMergeShaderGenerator.PerIdName("_Color", id);
-                    Assert.That(merged.shader.FindPropertyIndex(perId), Is.GreaterThanOrEqualTo(0),
-                        "ID " + id + " gets its own uniform");
-                    var own = (id == 0 ? fixture.A : fixture.B).GetVector("_Color");
-                    var held = merged.GetVector(perId);
-                    Assert.That(
-                        new[] { held.x, held.y, held.z, held.w },
-                        Is.EqualTo(new[] { own.x, own.y, own.z, own.w }).Within(1e-6f),
-                        "the uniform of ID " + id + " holds the default of its renderer: " +
-                        held.ToString("R") + " against " + own.ToString("R"));
-                }
+                Assert.That(state.MergeGroups, Is.Empty);
+                Assert.That(state.D4rkDependentUseCount, Is.Zero);
+                Assert.That(renderers[0].sharedMaterial, Is.SameAs(fixture.A));
+                Assert.That(renderers[1].sharedMaterial, Is.SameAs(fixture.B));
 
                 var committed = AlphaSeparationTestLifecycle.CommittedClips(root).ToList();
                 Assert.That(committed, Has.No.Member(fixture.ColorClip),
@@ -3579,18 +3421,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     .SelectMany(clip => AnimationUtility.GetCurveBindings(clip))
                     .Select(binding => binding.path + "/" + binding.propertyName)
                     .ToList();
-                foreach (var path in new[] { "A", "B" })
+                Assert.That(bindings, Is.EquivalentTo(new[]
                 {
-                    for (var id = 0; id < 2; id++)
-                    {
-                        Assert.That(
-                            bindings,
-                            Does.Contain(path + "/material." +
-                                LilToonMergeShaderGenerator.PerIdName("_Color", id) + ".r"),
-                            "renderer " + path + " animates the uniform of ID " + id +
-                            ", so d4rk finds the same curves on both");
-                    }
-                }
+                    "A/material._Color.r", "A/material._Color.g", "A/material._Color.b", "A/material._Color.a",
+                    "B/material._Color.r", "B/material._Color.g", "B/material._Color.b", "B/material._Color.a",
+                }));
 
                 var after = RenderViews(renderers[0]);
                 var views = new[]
@@ -3619,12 +3454,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 23 (C12.1): a shared group with several slots
-        /// per renderer whose parts lose their own IDs, or that leaves a
-        /// slot of a part behind. A = [red, green] and B = [blue,
-        /// white], one class: one generated material on both, IDs 0 and
-        /// 1 on A and 2 and 3 on B, and each renderer renders alone as
-        /// before. ---
+        /// The same stock group can reduce each renderer's slots before d4rk
+        /// runs. Until then each half must render independently.
         /// </summary>
         [Test]
         public void ASharedGroupWithSeveralSlotsPerRendererRendersEachRendererAsBefore()
@@ -3637,10 +3468,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 D4rkTestFixture.AddStandard(root);
                 var materials = new[]
                 {
-                    NewHiddenFallbackLilToon("shared slots red", PairRed),
-                    NewHiddenFallbackLilToon("shared slots green", PairGreen),
-                    NewHiddenFallbackLilToon("shared slots blue", PairBlue),
-                    NewHiddenFallbackLilToon("shared slots white", new Color(0.9f, 0.9f, 0.85f, 1f)),
+                    NewLilToon("shared slots A0", PairRed, 0f),
+                    NewLilToon("shared slots A1", PairRed, 0.1f),
+                    NewLilToon("shared slots B0", PairRed, 0.2f),
+                    NewLilToon("shared slots B1", PairRed, 0.3f),
                 };
                 var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
                 var meshB = Track(Skinned(InHalf(NewSplitQuadMesh(), right: true)));
@@ -3660,16 +3491,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Is.Empty);
                 var group = state.MergeGroups.Single();
                 Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.SharedForD4rk));
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.AddedBytes, Is.Zero);
                 Assert.That(state.MergedUseCount, Is.EqualTo(4));
                 Assert.That(a.sharedMaterials, Has.Length.EqualTo(1));
                 Assert.That(b.sharedMaterials, Is.EqualTo(a.sharedMaterials));
-                Assert.That(
-                    Uv0Of(a.sharedMesh).Select(uv => uv.z).Distinct().OrderBy(id => id),
-                    Is.EqualTo(new[] { 0f, 1f }));
-                Assert.That(
-                    Uv0Of(b.sharedMesh).Select(uv => uv.z).Distinct().OrderBy(id => id),
-                    Is.EqualTo(new[] { 2f, 3f }));
+                Assert.That(a.sharedMaterial, Is.SameAs(materials[0]));
+                Assert.That(Uv0DimensionOf(a.sharedMesh), Is.EqualTo(2));
+                Assert.That(Uv0DimensionOf(b.sharedMesh), Is.EqualTo(2));
+                Assert.That(a.sharedMesh.GetIndexCount(0), Is.EqualTo(6));
+                Assert.That(b.sharedMesh.GetIndexCount(0), Is.EqualTo(6));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(beforeA, RenderAlone(a)),
                     Is.LessThanOrEqualTo(1),
@@ -3692,27 +3522,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// --- Falsifier 24 (C12.1): a budget that keeps a shared group
-        /// whose draw order relies on a group it refuses. A = [P, Q] and
-        /// B = [P', Q']: P and P' differ in a table color, so they need
-        /// a generated material and its bytes. Q and Q' are live-equal
-        /// in another render state, so their canonical group adds no
-        /// bytes. Allow Draw Order Change is off, so Q' keeps its order
-        /// after d4rk only while P' moves ahead with P. With 1 MB both
-        /// groups form. With 0 MB the budget refuses the P group. P and
-        /// P' plan again as equal-material uses only and find no
-        /// partner, so they keep the budget refusal. Without P' moving
-        /// ahead, Q' would draw ahead of P', so the Q group does not
-        /// form either, and the slots of both renderers stay as they
-        /// were. Q is then alone in its render state on A. ---
+        /// A = [P, Q], B = [P', Q']. Q' may move with Q only if P' moves with P.
+        /// Changing P' to an incompatible tint must preserve the order of both pairs.
         /// </summary>
-        [TestCase(1)]
-        [TestCase(0)]
-        public void ASharedGroupWhoseOrderReliesOnARefusedGroupRefusesWithIt(int extraMemoryMegabytes)
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ASharedGroupWhoseOrderReliesOnARefusedGroupRefusesWithIt(bool compatibleFirstPair)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
-            var root = NewMergeOnlyRoot(
-                "AMUSE merge shared dependency", extraMemoryMegabytes: extraMemoryMegabytes);
+            var root = NewMergeOnlyRoot("AMUSE merge shared dependency", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             try
             {
@@ -3725,7 +3543,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 allowDrawOrderChange.boolValue = false;
                 optimizer.ApplyModifiedPropertiesWithoutUndo();
                 var red = NewHiddenFallbackLilToon("dependency red", PairRed);
-                var blue = NewHiddenFallbackLilToon("dependency blue", PairBlue);
+                var other = NewHiddenFallbackLilToon("dependency other", compatibleFirstPair ? PairRed : PairBlue);
                 var q = NewLilToon("dependency q", PairGreen, 0f);
                 var qPrime = NewLilToon("dependency q prime", PairGreen, 1f);
                 q.SetFloat("_Cull", 0f);
@@ -3733,11 +3551,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var meshA = Track(Skinned(InHalf(NewSplitQuadMesh(), right: false)));
                 var meshB = Track(Skinned(InHalf(NewSplitQuadMesh(), right: true)));
                 var a = NewSkinned(root, "A", meshA, red, q);
-                var b = NewSkinned(root, "B", meshB, blue, qPrime);
+                var b = NewSkinned(root, "B", meshB, other, qPrime);
                 var digests = new[]
                 {
                     MeshDigest(meshA), MeshDigest(meshB), MaterialDigest(red),
-                    MaterialDigest(blue), MaterialDigest(q), MaterialDigest(qPrime),
+                    MaterialDigest(other), MaterialDigest(q), MaterialDigest(qPrime),
                 };
 
                 var context = Build(root);
@@ -3745,34 +3563,26 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                if (extraMemoryMegabytes > 0)
+                if (compatibleFirstPair)
                 {
-                    Assert.That(
-                        state.MergeGroups.Select(group => (group.Mode, group.Stage)),
-                        Is.EquivalentTo(new[]
-                        {
-                            (MergeGroupMode.SharedForD4rk, MergeStage.Generated),
-                            (MergeGroupMode.SharedForD4rk, MergeStage.Canonical),
-                        }),
-                        "fixture precondition: with the budget both groups form");
+                    Assert.That(state.MergeGroups.Select(group => group.Mode), Is.EquivalentTo(new[]
+                    {
+                        MergeGroupMode.SharedForD4rk, MergeGroupMode.SharedForD4rk,
+                    }));
+                    Assert.That(a.sharedMaterials, Is.EqualTo(new[] { red, q }));
+                    Assert.That(b.sharedMaterials, Is.EqualTo(a.sharedMaterials));
                 }
                 else
                 {
-                    Assert.That(
-                        state.MergeGroups.Select(group => group.Mode + " " + group.Stage + " " + group.AddedBytes)
-                            .Concat(state.MergeUseRefusals.Select(record =>
-                                record.Renderer.name + record.SlotIndex + " " + record.Refusal)),
-                        Is.EquivalentTo(new[]
-                        {
-                            "A0 ExtraMemoryBudget", "B0 ExtraMemoryBudget",
-                            "A1 RenderStateDiffers", "B1 DrawOrderNotContiguous",
-                        }));
+                    Assert.That(state.MergeGroups, Is.Empty);
+                    Assert.That(state.MergeUseRefusals.Single(record => record.Renderer == b && record.SlotIndex == 1)
+                        .Refusal, Is.EqualTo(MergeUseRefusal.DrawOrderNotContiguous));
                     Assert.That(
                         state.MergeUseRefusals.First(record => record.Renderer == b && record.SlotIndex == 1).Detail,
                         Does.Contain("renderer 'A'").And.Contain("slot 1 of that renderer")
                             .And.Contain("Submesh 0 of this renderer"));
                     Assert.That(a.sharedMaterials, Is.EqualTo(new[] { red, q }));
-                    Assert.That(b.sharedMaterials, Is.EqualTo(new[] { blue, qPrime }),
+                    Assert.That(b.sharedMaterials, Is.EqualTo(new[] { other, qPrime }),
                         "Q' keeps its own material and its place after P' on B");
                     Assert.That(a.sharedMesh, Is.SameAs(meshA));
                     Assert.That(b.sharedMesh, Is.SameAs(meshB));
@@ -3782,7 +3592,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     new[]
                     {
                         MeshDigest(meshA), MeshDigest(meshB), MaterialDigest(red),
-                        MaterialDigest(blue), MaterialDigest(q), MaterialDigest(qPrime),
+                        MaterialDigest(other), MaterialDigest(q), MaterialDigest(qPrime),
                     },
                     Is.EqualTo(digests),
                     "every source mesh and material stays unchanged");
@@ -3902,19 +3712,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         // --- swap groups (spec 6.9, tuple route) ----------------------------
 
-        /// <summary>
-        /// --- Falsifier 25: a tuple route that keeps the swap curves on
-        /// the old slots, which swap nothing once the slots merge; one
-        /// that gives each clip its own tuple material, so equal tuples
-        /// draw two materials; one that maps a key back to the defaults
-        /// to a tuple of its own; one that fills a tuple's table with
-        /// the defaults' values; and one that edits a source clip,
-        /// material or mesh. Each tuple renders the two halves with the
-        /// colors of its two materials, and every sample of every clip
-        /// renders as before. ---
-        /// </summary>
-        [Test]
-        public void TheMergedSlotRendersLikeTheOriginalsInEveryTuple()
+        [TestCase(false)]
+        [TestCase(true)]
+        public void IncompatibleSwapTuplesKeepBothSlotsAndRenderAsAuthored(bool equalDefaults)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge swap tuples", extraMemoryMegabytes: 1);
@@ -3923,7 +3723,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 var red = NewHiddenFallbackLilToon("tuple red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = NewHiddenFallbackLilToon("tuple blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                var blue = NewHiddenFallbackLilToon("tuple second", equalDefaults ? PairRed : PairBlue);
                 var darkRed = NewHiddenFallbackLilToon("tuple dark red", new Color(0.4f, 0.05f, 0.05f, 1f));
                 var darkBlue = NewHiddenFallbackLilToon("tuple dark blue", new Color(0.05f, 0.1f, 0.4f, 1f));
                 var green = NewHiddenFallbackLilToon("tuple green", new Color(0.2f, 0.75f, 0.3f, 1f));
@@ -3971,11 +3771,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
-                Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
-                Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
-                var tupleZero = renderer.sharedMaterials[0];
-                StringAssert.StartsWith(MergeShaderSource.ShaderNamePrefix, tupleZero.shader.name);
+                AssertDistinctSlots(state, renderer, red, blue);
+                Assert.That(state.MergeUseRefusals[0].Detail, Does.Contain("_Color"));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(sourceMesh));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         defaultsBefore, AtlasEndToEndTests.RenderQuad(renderer)),
@@ -3990,45 +3788,27 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     Assert.That(
                         AnimationUtility.GetObjectReferenceCurveBindings(clip)
                             .Select(binding => binding.path + "/" + binding.propertyName),
-                        Is.EqualTo(new[] { "body/m_Materials.Array.data[0]" }),
-                        "one curve swaps the merged slot, and none stays on an old slot");
+                        Is.EquivalentTo(new[] { "body/m_Materials.Array.data[0]", "body/m_Materials.Array.data[1]" }),
+                        "both original slot curves must survive");
                 }
 
-                var shown = new List<Material>();
+                var expected = new[]
+                {
+                    new[] { darkRed, darkBlue }, new[] { red, blue },
+                    new[] { green, yellow }, new[] { green, yellow },
+                };
                 for (var sample = 0; sample < samples.Length; sample++)
                 {
                     committed[samples[sample].Clip].SampleAnimation(root, samples[sample].Time);
-                    Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
-                    shown.Add(renderer.sharedMaterials[0]);
+                    Assert.That(renderer.sharedMaterials, Is.EqualTo(expected[sample]));
                     Assert.That(
                         AtlasEndToEndTests.LargestChannelDifference(
                             before[sample], AtlasEndToEndTests.RenderQuad(renderer)),
                         Is.LessThanOrEqualTo(1),
                         "sample " + sample + " renders as before");
-                    renderer.sharedMaterials = new[] { tupleZero };
+                    renderer.sharedMaterials = new[] { red, blue };
                 }
 
-                Assert.That(shown[1], Is.SameAs(tupleZero), "a key back to the defaults selects tuple 0");
-                Assert.That(shown[3], Is.SameAs(shown[2]), "equal tuples share one material");
-                var tuples = new[] { tupleZero, shown[0], shown[2] };
-                Assert.That(tuples.Distinct().Count(), Is.EqualTo(3));
-                foreach (var tuple in tuples)
-                {
-                    Assert.That(tuple.shader, Is.SameAs(tupleZero.shader), "every tuple draws on one shader");
-                    Assert.That(state.AmuseOwnedObjects, Does.Contain(tuple));
-                    Assert.That(
-                        state.AmuseOwnedObjects,
-                        Does.Contain(tuple.GetTexture(LilToonMergeShaderGenerator.TableProperty)));
-                }
-
-                Assert.That(
-                    tuples.Select(tuple => tuple.GetTexture(LilToonMergeShaderGenerator.TableProperty)).Distinct().Count(),
-                    Is.EqualTo(3),
-                    "each tuple material has its own table");
-                Assert.That(
-                    state.AmuseOwnedObjects.OfType<Material>(),
-                    Is.EquivalentTo(tuples),
-                    "three tuples make three materials, and equal tuples of two clips make one");
                 Assert.That(MeshDigest(sourceMesh), Is.EqualTo(meshBefore));
                 Assert.That(materials.Select(MaterialDigest), Is.EqualTo(materialsBefore));
                 Assert.That(sources.Select(SwapClipDigest), Is.EqualTo(clipsBefore));
@@ -4054,7 +3834,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// before.
         /// </summary>
         [Test]
-        public void ACanonicalSwapGroupDrawsOneSourceMaterialPerTupleAndChangesNoSource()
+        public void ACanonicalSwapGroupDrawsOneSourceMaterialPerTupleAndChangesNoSource(
+            [Values(false, true)] bool poiyomi)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot("AMUSE merge canonical swap", extraMemoryMegabytes: 1);
@@ -4067,10 +3848,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var greenTexture = ImportTexture(
                     "canonical green", new Color32(40, 200, 60, 255), new Color32(220, 200, 40, 255));
                 // Twins share one texture, so each tuple stays live-equal.
-                var red = NewPatternLilToon("canonical red", redTexture);
-                var redTwin = NewPatternLilToon("canonical red twin", redTexture);
-                var green = NewPatternLilToon("canonical green", greenTexture);
-                var greenTwin = NewPatternLilToon("canonical green twin", greenTexture);
+                Material Twin(string name, Texture2D texture) => poiyomi
+                    ? NewStockPoiyomi(PoiyomiSourceAttestation.TenZeroMainShaderGuid, texture)
+                    : NewPatternLilToon(name, texture);
+                var red = Twin("canonical red", redTexture);
+                var redTwin = Twin("canonical red twin", redTexture);
+                var green = Twin("canonical green", greenTexture);
+                var greenTwin = Twin("canonical green twin", greenTexture);
                 var textures = new[] { redTexture, greenTexture };
                 var sourceMesh = Track(NewSplitQuadMesh());
                 var renderer = NewMeshRenderer(root, "body", sourceMesh, red, redTwin);
@@ -4105,7 +3889,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Canonical));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
                 var defaults = renderer.sharedMaterials[0];
                 Assert.That(new[] { red, redTwin }, Has.Member(defaults));
@@ -4193,17 +3977,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         .Select(key => key.time.ToString("R") + ":" + key.value.GetInstanceID()))));
         }
 
-        // --- final review fixes ---------------------------------------------
-
-        /// <summary>
-        /// --- Falsifier 29 (R27): a generated shader whose name drops
-        /// the words of the source shader name. An untagged material
-        /// falls back by those words, so the cutout slot would fall
-        /// back opaque. A tagged source keeps its tag value. ---
-        /// </summary>
         [TestCase(null)]
         [TestCase("ToonCutout")]
-        public void AGeneratedCutoutGroupKeepsTheFallbackOfItsSource(string tag)
+        public void AStockCutoutGroupKeepsTheFallbackOfItsSource(string tag)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewMergeOnlyRoot(
@@ -4211,12 +3987,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             AmusePlatformFinishState state = null;
             try
             {
-                var soft = NewShadowLilToon("fallback soft", 0.3f, tag);
-                var hard = NewShadowLilToon("fallback hard", 0.9f, tag);
+                var first = NewShadowLilToon("fallback first", 0f, tag);
+                var second = NewShadowLilToon("fallback second", 1f, tag);
                 var renderer = NewMeshRenderer(
-                    root, "body", Track(NewSplitQuadMesh()), soft, hard);
-                var softBefore = MaterialDigest(soft);
-                var hardBefore = MaterialDigest(hard);
+                    root, "body", Track(NewSplitQuadMesh()), first, second);
+                var firstBefore = MaterialDigest(first);
+                var secondBefore = MaterialDigest(second);
 
                 var context = Build(root);
                 state = context.GetState<AmusePlatformFinishState>();
@@ -4224,22 +4000,16 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(
-                    state.MergeGroups.Single().Stage,
-                    Is.EqualTo(MergeStage.Generated),
-                    "fixture precondition: the group has a generated shader");
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 var merged = renderer.sharedMaterials.Single();
                 Assert.That(
                     merged.GetTag("VRCFallback", false, string.Empty),
                     Is.EqualTo(tag ?? string.Empty),
-                    "the generated material keeps the tag of its source");
-                Assert.That(merged.shader.name, Does.Contain("Cutout"));
-                Assert.That(merged.shader.name, Does.Contain("Toon"));
-                Assert.That(
-                    FallbackWordsIn(merged.shader.name),
-                    Is.EqualTo(FallbackWordsIn(soft.shader.name)));
-                Assert.That(MaterialDigest(soft), Is.EqualTo(softBefore));
-                Assert.That(MaterialDigest(hard), Is.EqualTo(hardBefore));
+                    "the stock material keeps the tag of its source");
+                Assert.That(merged, Is.SameAs(first));
+                Assert.That(merged.shader, Is.SameAs(first.shader));
+                Assert.That(MaterialDigest(first), Is.EqualTo(firstBefore));
+                Assert.That(MaterialDigest(second), Is.EqualTo(secondBefore));
             }
             finally
             {
@@ -4248,36 +4018,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// A lilToon cutout material with shadows on. The shadow
-        /// strength is a live value that VRChat's fallback does not
-        /// read, so two such materials form a generated group even
-        /// without a fallback tag.
-        /// </summary>
         private Material NewShadowLilToon(
-            string name, float shadowStrength, string fallbackTag)
+            string name, float deadAngle, string fallbackTag)
         {
             var material = NewLilToon(
                 name,
                 new Color(0.7f, 0.6f, 0.5f, 1f),
-                0f,
+                deadAngle,
                 LilToonSourceAttestation.CutoutShaderGuid);
             material.SetFloat("_UseShadow", 1f);
-            material.SetFloat("_ShadowStrength", shadowStrength);
+            material.SetFloat("_ShadowStrength", 0.3f);
             if (fallbackTag != null)
             {
                 material.SetOverrideTag("VRCFallback", fallbackTag);
             }
 
             return material;
-        }
-
-        private static string[] FallbackWordsIn(string shaderName)
-        {
-            return MergeShaderSource.FallbackNameWords
-                .Where(word => shaderName.IndexOf(
-                    word, StringComparison.OrdinalIgnoreCase) >= 0)
-                .ToArray();
         }
 
         /// <summary>
@@ -4303,14 +4059,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 },
                 uv = new[]
                 {
-                    new Vector2(0f, 0f),
-                    new Vector2(1f, 0f),
-                    new Vector2(0f, 1f),
-                    new Vector2(1f, 1f),
-                    new Vector2(0f, 0f),
-                    new Vector2(1f, 0f),
-                    new Vector2(0f, 1f),
-                    new Vector2(1f, 1f),
+                    // Two solid checker cells make a reversed draw order visible while
+                    // the materials themselves are live-equal.
+                    new Vector2(0.125f, 0.125f), new Vector2(0.125f, 0.125f),
+                    new Vector2(0.125f, 0.125f), new Vector2(0.125f, 0.125f),
+                    new Vector2(0.375f, 0.125f), new Vector2(0.375f, 0.125f),
+                    new Vector2(0.375f, 0.125f), new Vector2(0.375f, 0.125f),
                 },
                 normals = Enumerable.Repeat(Vector3.back, 8).ToArray(),
                 tangents = Enumerable.Repeat(
@@ -4324,7 +4078,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// Two half transparent hidden fallback materials of one row
-        /// with clearly different colors. The default queue 3000 keeps
+        /// sampling different cells. The default queue 3000 keeps
         /// the submeshes of one renderer in submesh order. In lilToon's
         /// default queue of 2460 Unity can draw them out of that order,
         /// so the order before a merge is unknown (Falsifier 34).
@@ -4332,10 +4086,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private (Material Red, Material Blue) NewBlendedPair(
             string shaderGuid, int queue = 3000)
         {
-            var red = NewHiddenFallbackLilToon(
-                "blended red", new Color(0.9f, 0.1f, 0.1f, 0.5f), shaderGuid);
-            var blue = NewHiddenFallbackLilToon(
-                "blended blue", new Color(0.1f, 0.2f, 0.9f, 0.5f), shaderGuid);
+            var checker = ImportTexture("overlap", PairRed, PairBlue);
+            var tint = new Color(1f, 1f, 1f, 0.5f);
+            var red = NewHiddenFallbackLilToon("blended red", tint, shaderGuid);
+            var blue = NewHiddenFallbackLilToon("blended blue", tint, shaderGuid);
+            red.SetTexture("_MainTex", checker);
+            blue.SetTexture("_MainTex", checker);
             red.renderQueue = queue;
             blue.renderQueue = queue;
             return (red, blue);
@@ -4513,8 +4269,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the build must complete");
                 Assert.That(state.MergeUseRefusals, Is.Empty);
-                Assert.That(
-                    state.MergeGroups.Single().Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(state.MergeGroups.Single().AddedBytes, Is.Zero);
                 Assert.That(renderer.sharedMaterials.Length, Is.EqualTo(1));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(

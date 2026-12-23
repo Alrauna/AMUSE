@@ -250,33 +250,89 @@ namespace Alrauna.Amuse.Runtime
         private int _protectedMipLevelCount = 1;
 
         /// <summary>
-        /// The material merging master switch. Off stops merging only:
-        /// nothing is analyzed, mutated, or reported for it. Merging is
-        /// experimental and off by default. A component saved before this
-        /// field existed reads false, because Unity fills a missing
-        /// serialized field from the initializer. Presets never write it.
-        /// Merging design section 6.10.
+        /// Controls combining draws only. Material transformations can
+        /// save assets without changing draw count. Presets never switch
+        /// merging on or off.
         /// </summary>
         [ToggleLeft]
         [SerializeField]
         private bool _materialMergingEnabled;
 
         /// <summary>
-        /// The most memory, in MB per avatar, that merging may add. It
-        /// counts texture pages and arrays whose sources stay in use, plus
-        /// vertex growth. Valid values run from 0 to 500. 1 MB is
-        /// 1,048,576 bytes. The default is the Normal preset value.
-        /// Merging design section 6.10, calibrated in docs/decisions.md.
+        /// The extra memory budget for material transformations and
+        /// merging, in MB per avatar (1 MB = 1,048,576 bytes). Valid
+        /// values run from 0 to 500. The default matches Normal.
         /// </summary>
         [SerializeField]
         private int _extraMemoryMegabytes = 8;
 
-        /// <summary>
-        /// True when the user admits merges in which a use runs shader
-        /// code it did not run before. Merging design section 6.10.
-        /// </summary>
+        // Ranking and effort never grant an operation. The parameter map
+        // allowance is part of Extra Memory, not a second pool.
+        [SerializeField] internal int _selectionObjective;
+        [SerializeField] internal int _searchEffort;
+        [ToggleLeft]
+        [SerializeField] internal bool _rankAware;
+        [SerializeField] internal int _parameterMemoryMegabytes;
+
+        // Independent opt-ins, never granted by a preset. Each nonzero
+        // semantic limit permits only its reviewed native response.
+        [ToggleLeft]
         [SerializeField]
-        private bool _allowAddedShaderWork;
+        private bool _normalizeExact;
+
+        [ToggleLeft]
+        [SerializeField]
+        private bool _bakeNativeTextures;
+
+        [ToggleLeft]
+        [SerializeField] internal bool _generateParameterMaps;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowNativeShaderWork;
+        [ToggleLeft]
+        [SerializeField] internal bool _packNativeChannels;
+        [ToggleLeft]
+        [SerializeField] internal bool _foldStaticLayers;
+        [ToggleLeft]
+        [SerializeField] internal bool _simplifyStaticEffects;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowApproximateRemoval;
+
+        [ToggleLeft]
+        [SerializeField] internal bool _allowResampling;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowDownscaling;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowRecompression;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowStreamingLoss;
+
+        [ToggleLeft]
+        [SerializeField]
+        private bool _approximateLighting;
+
+        [SerializeField]
+        private int _lightingToleranceSteps;
+
+        [SerializeField] internal int _maskToleranceSteps;
+        [SerializeField] internal int _roughnessToleranceSteps;
+        [SerializeField] internal int _displayToleranceSteps;
+        [SerializeField] internal int _hdrIntensitySteps;
+        [SerializeField] internal int _hdrChromaSteps;
+        [SerializeField] internal int _normalToleranceDegrees;
+
+        [SerializeField]
+        private int _normalizationQuality;
+
+        [ToggleLeft]
+        [SerializeField] internal bool _protectFacialBindings;
+        [ToggleLeft]
+        [SerializeField] internal bool _excludeLilToon;
+        [ToggleLeft]
+        [SerializeField] internal bool _excludePoiyomi;
+        [SerializeField] internal Renderer[] _protectedRenderers = System.Array.Empty<Renderer>();
+        [SerializeField] internal Material[] _protectedMaterials = System.Array.Empty<Material>();
+        [SerializeField] internal Texture[] _protectedTextures = System.Array.Empty<Texture>();
+        [SerializeField] internal MaterialGrouping[] _materialGroups = System.Array.Empty<MaterialGrouping>();
 
         /// <summary>
         /// True when the user admits merges of opaque and cutout uses that
@@ -284,6 +340,7 @@ namespace Alrauna.Amuse.Runtime
         /// can change. It mirrors Allow Depth Test Change. The default of
         /// true matches the Normal preset. Merging design section 6.10.
         /// </summary>
+        [ToggleLeft]
         [SerializeField]
         private bool _allowDrawOrderChange = true;
 
@@ -333,7 +390,27 @@ namespace Alrauna.Amuse.Runtime
             _protectedMipLevelCount = 1;
             _materialMergingEnabled = false;
             _extraMemoryMegabytes = 8;
-            _allowAddedShaderWork = false;
+            _selectionObjective = 0;
+            _searchEffort = 0;
+            _rankAware = false;
+            _parameterMemoryMegabytes = 0;
+            _normalizeExact = false;
+            _bakeNativeTextures = false;
+            _generateParameterMaps = _allowNativeShaderWork = _packNativeChannels = false;
+            _foldStaticLayers = _simplifyStaticEffects = _allowApproximateRemoval = false;
+            _allowResampling = _allowDownscaling = _allowRecompression = _allowStreamingLoss = false;
+            _approximateLighting = false;
+            _lightingToleranceSteps = 0;
+            _maskToleranceSteps = _roughnessToleranceSteps = _displayToleranceSteps = 0;
+            _hdrIntensitySteps = _hdrChromaSteps = _normalToleranceDegrees = 0;
+            _normalizationQuality = 0;
+            _protectFacialBindings = false;
+            _excludeLilToon = false;
+            _excludePoiyomi = false;
+            _protectedRenderers = System.Array.Empty<Renderer>();
+            _protectedMaterials = System.Array.Empty<Material>();
+            _protectedTextures = System.Array.Empty<Texture>();
+            _materialGroups = System.Array.Empty<MaterialGrouping>();
             _allowDrawOrderChange = true;
             _advancedSettingsRevealed = false;
         }
@@ -525,7 +602,7 @@ namespace Alrauna.Amuse.Runtime
         public int ProtectedMipLevelCount => _protectedMipLevelCount;
 
         /// <summary>
-        /// The most extra memory merging accepts, in MB per avatar. 500 MB
+        /// The most extra memory AMUSE accepts, in MB per avatar. 500 MB
         /// is 524,288,000 bytes, the atlas avatar limit. Merging design
         /// section 6.10.
         /// </summary>
@@ -538,16 +615,39 @@ namespace Alrauna.Amuse.Runtime
         public bool MaterialMergingEnabled => _materialMergingEnabled;
 
         /// <summary>
-        /// The most memory merging may add, in MB per avatar, as stored.
+        /// The most memory atlas, native and merge changes may add together, in MB.
         /// Valid values run from 0 to 500.
         /// </summary>
         public int ExtraMemoryMegabytes => _extraMemoryMegabytes;
 
         /// <summary>
-        /// True when merging may admit a use that runs shader code it did
-        /// not run before.
+        /// Permits equivalent material settings without approximation.
         /// </summary>
-        public bool AllowAddedShaderWork => _allowAddedShaderWork;
+        public bool NormalizeExact => _normalizeExact;
+
+        /// <summary>
+        /// Permits exact baking into existing native texture inputs.
+        /// </summary>
+        public bool BakeNativeTextures => _bakeNativeTextures;
+
+        /// <summary>
+        /// Permits approximating the monochromatic lighting mix within
+        /// the owner's tolerance and the selected quality limit.
+        /// </summary>
+        public bool ApproximateLighting => _approximateLighting;
+
+        /// <summary>
+        /// Stored maximum lighting mix error in steps of 1/255 (0 to 255).
+        /// Zero allows no error.
+        /// </summary>
+        public int LightingToleranceSteps => _lightingToleranceSteps;
+
+        /// <summary>
+        /// Stored share of each semantic tolerance: Safe (0) allows no
+        /// error, Normal (1) allows half, Aggressive (2) allows all.
+        /// Quality alone never grants a transformation permission.
+        /// </summary>
+        public int NormalizationQuality => _normalizationQuality;
 
         /// <summary>
         /// True when merging may admit opaque and cutout uses that are not

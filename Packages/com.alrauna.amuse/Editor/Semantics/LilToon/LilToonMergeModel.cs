@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {
@@ -27,13 +26,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     /// </summary>
     internal static class LilToonMergeModel
     {
-        /// <summary>
-        /// The attested 2.4.1 include tree declares UV0 as two
-        /// components in <c>lil_common_appdata.hlsl</c>, so no admitted
-        /// row reads UV0.zw. Spec section 6.8.
-        /// </summary>
-        internal const bool ReadsUv0Zw = false;
-
         private static readonly string[] MainState =
         {
             "_Cull",
@@ -139,12 +131,9 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 var sorted = new List<string>(state);
                 sorted.Sort(StringComparer.Ordinal);
                 RenderState = new ReadOnlyCollection<string>(sorted);
-                stateSet = state;
                 DrawsOneColorPass = stateGroups.Length == 1 &&
                     ReferenceEquals(stateGroups[0], MainState);
             }
-
-            private readonly HashSet<string> stateSet;
 
             internal string Guid { get; }
 
@@ -157,11 +146,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             /// the pre pass of a two pass row.
             /// </summary>
             internal bool DrawsOneColorPass { get; }
-
-            internal bool IsRenderState(string property)
-            {
-                return stateSet.Contains(property);
-            }
         }
 
         private static readonly IReadOnlyDictionary<string, Row> Rows =
@@ -239,9 +223,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 Array.Empty<string>(),
                 Array.Empty<TexturePropertyEvidenceRequest>());
 
-        private static readonly Dictionary<string, Shader> RowShaders =
-            new Dictionary<string, Shader>(StringComparer.Ordinal);
-
         /// <summary>
         /// Whether the material uses an exact admitted 2.4.1 row. The
         /// shader must be the asset at the pinned GUID of a row of this
@@ -255,6 +236,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// </summary>
         internal static bool AdmitsRow(
             Material material,
+            Func<Material, MaterialEvidenceRequest, CapturedMaterialEvidence> capture,
             out string shaderRowName)
         {
             if (material == null)
@@ -274,7 +256,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             }
 
             if (!LilToonSourceAttestation.TryGatherSourceEvidenceForShaderName(
-                    shader, IdentityEvidenceOf(material),
+                    shader, capture(material, IdentityRequest),
                     out var evidence, out _) ||
                 !LilToonSourceAttestation.TryVerifyExactRowIdentity(evidence) ||
                 !evidence.HasPackage ||
@@ -288,39 +270,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
 
             shaderRowName = shader.name;
             return true;
-        }
-
-        /// <summary>
-        /// The class of one property on an admitted row. A property a
-        /// state command reads is render state. A declared texture is
-        /// a texture. Any other declared property is a table value. A
-        /// name the row does not declare is ignored.
-        /// </summary>
-        internal static MergePropertyClass Classify(
-            string shaderRowName,
-            string property)
-        {
-            if (property == null)
-            {
-                throw new ArgumentNullException(nameof(property));
-            }
-
-            var row = RowOf(shaderRowName);
-            if (row.IsRenderState(property))
-            {
-                return MergePropertyClass.RenderState;
-            }
-
-            var shader = ShaderOf(shaderRowName, row);
-            var index = shader.FindPropertyIndex(property);
-            if (index < 0)
-            {
-                return MergePropertyClass.Ignored;
-            }
-
-            return shader.GetPropertyType(index) == ShaderPropertyType.Texture
-                ? MergePropertyClass.Texture
-                : MergePropertyClass.Table;
         }
 
         /// <summary>
@@ -362,41 +311,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             }
 
             return row;
-        }
-
-        /// <summary>
-        /// The installed row shader, resolved by its pinned GUID. A
-        /// missing shader is an invariant failure, because a caller
-        /// classifies only an admitted row.
-        /// </summary>
-        private static Shader ShaderOf(string shaderRowName, Row row)
-        {
-            if (RowShaders.TryGetValue(shaderRowName, out var cached) &&
-                cached != null)
-            {
-                return cached;
-            }
-
-            var shader = AssetDatabase.LoadAssetAtPath<Shader>(
-                AssetDatabase.GUIDToAssetPath(row.Guid));
-            if (shader == null)
-            {
-                throw new InvalidOperationException(
-                    "The lilToon row '" + shaderRowName +
-                    "' is not installed.");
-            }
-
-            RowShaders[shaderRowName] = shader;
-            return shader;
-        }
-
-        private static CapturedMaterialEvidence IdentityEvidenceOf(
-            Material material)
-        {
-            return UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(material, IdentityRequest),
-            })[0];
         }
     }
 }

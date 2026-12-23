@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -60,7 +61,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         public void AnalyzeBaseMaterial_NullMaterial_ThrowsArgumentNullException()
         {
             Assert.Throws<ArgumentNullException>(
-                () => PoiyomiMaterialSemantics.AnalyzeBaseMaterial(null));
+                () => UnityAlphaMaterialCapture.AnalyzePoiyomi(null));
         }
 
         [Test]
@@ -74,7 +75,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             _created.Remove(material);
 
             Assert.Throws<ArgumentException>(
-                () => PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material));
+                () => UnityAlphaMaterialCapture.AnalyzePoiyomi(material));
         }
 
         [Test]
@@ -82,7 +83,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var material = NewMaterial("Unlit/Color");
 
-            var result = PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzePoiyomi(material);
 
             Assert.That(result.IsSupportedMaterial, Is.False);
         }
@@ -92,7 +93,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var material = NewMaterial("Unlit/Color");
 
-            var result = PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzePoiyomi(material);
 
             Assert.That(result.Semantics, Is.Not.Null);
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
@@ -112,7 +113,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var material = NewMaterial("Unlit/Color");
 
-            var result = PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzePoiyomi(material);
             var mutableView =
                 result.Diagnostics as IList<PoiyomiSemanticDiagnostic>;
 
@@ -128,7 +129,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var material = NewMaterial("Unlit/Color");
 
-            var result = PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzePoiyomi(material);
             UnityEngine.Object.DestroyImmediate(material);
             _created.Remove(material);
 
@@ -163,12 +164,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_AlphaForceOpaque2", 0f);
             material.SetColor("_TwoPassColor", new Color(1f, 1f, 1f, 0.5f));
 
-            var singlePassResult = PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                material,
-                ColorSpace.Linear);
-            var twoPassResult = PoiyomiMaterialSemantics.InterpretVerifiedTwoPassMaterial(
-                material,
-                ColorSpace.Linear);
+            var singlePassResult = PoiyomiFixtureTestBase.Interpret(material);
+            var twoPassResult = PoiyomiFixtureTestBase.InterpretTwoPass(material);
 
             Assert.That(
                 singlePassResult.Semantics.Alpha.IsComplete,

@@ -3,6 +3,8 @@ using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Editor.Semantics
 {

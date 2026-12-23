@@ -2,11 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -36,7 +35,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         internal static AtlasRouteTable Table =>
-            AtlasRouteTable.Poiyomi100ReviewedMainColor;
+            Poiyomi100AtlasTables.ReviewedMainColor;
 
         // --- the row gate ------------------------------------------------
 
@@ -59,7 +58,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             {
                 Assert.That(row.AtlasRouteReviewed, Is.True, row.NormalizedSourceHash);
                 Assert.That(
-                    AtlasUseCapture.PoiyomiTableOf(row), Is.SameAs(Table),
+                    PoiyomiAtlasTables.ForRow(row), Is.SameAs(Table),
                     "the row " + row.NormalizedSourceHash +
                     " must map to its own generation's table");
             }
@@ -693,7 +692,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             material.DisableKeyword("_STYLIZEDREFLECTIONMODE_UNITYCHAN");
             material.EnableKeyword("_STYLIZEDREFLECTIONMODE_LILTOON");
 
-            var nineThree = AtlasRouteTable.PoiyomiReviewedMainColor
+            var nineThree = PoiyomiAtlasTables.ReviewedMainColor
                 .CompanionRoutes.Single(route => route.Property == "_SmoothnessTex");
             Assert.That(
                 nineThree.UseOf(material, false), Is.EqualTo(AtlasRouteUse.Uv0),

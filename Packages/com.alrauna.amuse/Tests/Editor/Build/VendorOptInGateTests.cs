@@ -19,8 +19,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 VendorOptInGate.RealThryLock,
                 Is.EqualTo("AMUSE_REAL_THRY_LOCK"));
             Assert.That(
-                VendorOptInGate.Poiyomi10032,
-                Is.EqualTo("AMUSE_POIYOMI_10_0_32"));
+                VendorOptInGate.RealLacPass,
+                Is.EqualTo("AMUSE_REAL_LAC_PASS"));
             Assert.That(
                 VendorOptInGate.DaoIntegration,
                 Is.EqualTo("AMUSE_DAO_INTEGRATION"));

@@ -1868,7 +1868,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static void AssertLockedMirrorAccepts(
             Material locked, string runDate)
         {
-            var factsMethod = typeof(AlphaSeparationDryRun).GetMethod(
+            var factsMethod = typeof(LockedMaterialProof).GetMethod(
                 "AlignedFactsOf",
                 BindingFlags.Static | BindingFlags.NonPublic);
             Assert.That(

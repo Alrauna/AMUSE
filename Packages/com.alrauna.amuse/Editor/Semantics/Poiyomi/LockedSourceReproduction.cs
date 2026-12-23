@@ -950,24 +950,22 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <summary>
         /// Whether the keyword belongs to a placeholder free keyword
         /// set of the source's generation, and the names hold no
-        /// keyword of that set. A 9.3 source reads the list of the
-        /// reviewed 9.3 table, and a 10.0 source the list of the
-        /// reviewed 10.0 table (P10-AT-080, P10-LK-020 and P10-LK-024,
-        /// 2026-12-19 Poiyomi 10.0.32 lock review). The tables hold
-        /// the only copy, and a test re-derives each list from
-        /// its installed source. The 9.3 release rows hold the bundled
-        /// sets, because K5 requires their text from SubShader onward
-        /// to equal the bundled files.
+        /// keyword of that set. Reproduction and atlas admission share
+        /// each generation's reviewed sets (P10-AT-080, P10-LK-020 and
+        /// P10-LK-024, 2026-12-19 Poiyomi 10.0.32 lock review). A test
+        /// re-derives each list from its installed source. The 9.3
+        /// release rows hold the bundled sets, because K5 requires their
+        /// text from SubShader onward to equal the bundled files.
         /// </summary>
         private static bool InEmptyPlaceholderFreeSet(
             string keyword,
             IReadOnlyList<string> names,
             PoiyomiShaderGeneration generation)
         {
-            var table = generation == PoiyomiShaderGeneration.V100
-                ? AtlasRouteTable.Poiyomi100ReviewedMainColor
-                : AtlasRouteTable.PoiyomiReviewedMainColor;
-            foreach (var set in table.PlaceholderFreeKeywordSets)
+            var sets = generation == PoiyomiShaderGeneration.V100
+                ? V100.Poiyomi100KeywordSets.PlaceholderFreeKeywordSets
+                : PoiyomiKeywordSets.PlaceholderFreeKeywordSets;
+            foreach (var set in sets)
             {
                 if (!ContainsName(set, keyword))
                 {

@@ -1,26 +1,17 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Build
 {
     /// <summary>
-    /// The merge analysis of one avatar: capture one use per renderer
-    /// slot, capture the atlas evidence of the same slots, plan the
-    /// groups, admit them against Extra Memory, and collect every
-    /// refusal. It only reads. It creates no mesh, material, texture or
-    /// shader, so the inspector preview can run it on the scene avatar.
-    /// Spec sections 6.1 to 6.4, 6.6 and 6.10.
-    /// <para>
-    /// The atlas evidence comes from the atlas capture, whether or not
-    /// Atlasing is on. When Atlasing is on, the atlas pass has already
-    /// run, so its page materials are ordinary inputs here.
-    /// </para>
+    /// Read-only analysis for preview and build. Atlas pages, when enabled, are already
+    /// ordinary material inputs here. Exact grouping adds no texture or vertex data.
     /// </summary>
     internal static class MergeAnalysis
     {
@@ -29,7 +20,10 @@ namespace Alrauna.Amuse.Editor.Build
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings,
             MergePlanSettings settings,
-            D4rkCapture d4rk)
+            D4rkCapture d4rk,
+            IReadOnlyList<MergeUseOutcome> captured = null,
+            ArtistPolicyCapture artist = null, ISet<Renderer> pageCopies = null,
+            MaterialSelection.Projection projection = null)
         {
             if (avatarRoot == null)
             {
@@ -41,16 +35,38 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(d4rk));
             }
 
-            var outcomes = MergeUseCapture.Capture(avatarRoot, graph, bindings);
+            var outcomes = captured ?? MergeUseCapture.Capture(avatarRoot, graph, bindings);
+            artist ??= new ArtistPolicyCapture();
+            var policies = projection?.Policies ?? artist.Capture(avatarRoot, graph);
+            // Even a refused use can be pinned. Absorbing an earlier slot
+            // would move its index and rewrite all its swap curves.
+            Dictionary<Renderer, int> lastPinned = null;
+            if (policies.HasOverrides)
+                for (int i = 0; i < outcomes.Count; i++)
+                    if (!policies[i].Allows(Exclusion.Merge))
+                    {
+                        lastPinned ??= new Dictionary<Renderer, int>();
+                        lastPinned[outcomes[i].Renderer] = outcomes[i].SlotIndex;
+                    }
             var admittedOutcomes = new List<MergeUseOutcome>();
             var uses = new List<CapturedMergeUse>();
             var refusals = new List<MergeUseRefusalRecord>();
             foreach (var outcome in outcomes)
             {
+                if (lastPinned != null && lastPinned.TryGetValue(outcome.Renderer, out var last) &&
+                    outcome.SlotIndex <= last)
+                {
+                    refusals.Add(new MergeUseRefusalRecord(outcome.Renderer, outcome.SlotIndex,
+                        outcome.Material, MergeUseRefusal.ArtistPolicy, "Keep slot " + last + " at its original index."));
+                    continue;
+                }
                 if (outcome.Refusal == MergeUseRefusal.None)
                 {
                     admittedOutcomes.Add(outcome);
-                    uses.Add(outcome.Use);
+                    // Atlas produces a private mesh per touched renderer. A
+                    // renderer ID is unique among both renderers and live meshes.
+                    uses.Add(pageCopies != null && pageCopies.Contains(outcome.Renderer)
+                        ? outcome.Use.OnPrivateMesh(outcome.Renderer.GetInstanceID()) : outcome.Use);
                     continue;
                 }
 
@@ -62,11 +78,12 @@ namespace Alrauna.Amuse.Editor.Build
                     outcome.Detail));
             }
 
-            var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
+            var renderers = projection?.Renderers ?? avatarRoot.GetComponentsInChildren<Renderer>(true);
             var sharing = SharingOf(avatarRoot, d4rk, renderers);
-            var atlasUses = AtlasEvidenceOf(
-                avatarRoot, graph, bindings, settings, admittedOutcomes);
-            var plan = PlanWithinExtraMemory(avatarRoot, uses, atlasUses, sharing, settings);
+            var plan = KeepWritableGroups(
+                avatarRoot, renderers, uses, MergeGroupPlanner.Plan(uses, sharing, settings, policies),
+                graph, bindings, pageCopies);
+            var selection = new StockSelection(avatarRoot, renderers, uses, graph, settings, policies, ref plan, pageCopies, projection);
             foreach (var refusal in plan.Refusals)
             {
                 var outcome = admittedOutcomes[refusal.UseIndex];
@@ -80,32 +97,13 @@ namespace Alrauna.Amuse.Editor.Build
 
             return new MergeAnalysisResult(
                 graph, outcomes, admittedOutcomes, uses, plan, refusals, settings,
-                sharing, renderers);
+                sharing, renderers, policies, artist, selection, captured == null && projection == null ? bindings : null);
         }
 
-        /// <summary>
-        /// What the plan must respect about d4rk, with each renderer
-        /// index in the merge capture order. Under the Standard presence
-        /// it holds the predicted groups and every renderer d4rk might
-        /// merge, with the mesh facts the UV0 rule reads. Any presence
-        /// that allows no generated group holds that refusal only. The
-        /// d4rk capture lists the skinned and static mesh renderers in
-        /// the same walk as <paramref name="renderers"/>, so the n-th of
-        /// them is d4rk's renderer n. Spec sections 6.2 and 6.8.
-        /// </summary>
+        /// <summary>Map d4rk's mesh renderer indices to the capture's all-renderer order.</summary>
         private static MergeD4rkSharing SharingOf(
             GameObject avatarRoot, D4rkCapture d4rk, IReadOnlyList<Renderer> renderers)
         {
-            var generated = MergeD4rkSharing.GeneratedRefusalOf(d4rk.Presence);
-            if (generated.Refusal != MergeUseRefusal.None)
-            {
-                return new MergeD4rkSharing(
-                    new D4rkPredictedGroup[0],
-                    generated.Refusal,
-                    generated.Detail,
-                    new (int, string, int, int, int, int)[0]);
-            }
-
             if (d4rk.Presence != D4rkPresence.PendingStandard)
             {
                 return MergeD4rkSharing.None;
@@ -126,320 +124,111 @@ namespace Alrauna.Amuse.Editor.Build
                     "The d4rk capture saw other renderers than the merge capture.");
             }
 
-            var mayMerge =
-                new List<(int RendererIndex, string Path, int MeshInstanceId, int VertexCount, int Uv0Dimension, int Uv0Bytes)>();
-            var curveSignatures = new Dictionary<int, string>();
-            var slotShaders = new Dictionary<int, IReadOnlyList<string>>();
-            foreach (var facts in d4rk.Renderers)
-            {
-                if (!D4rkMergeRule.MayMerge(d4rk, facts))
-                {
-                    continue;
-                }
-
-                var index = captureIndexOf[facts.RendererIndex];
-                var renderer = renderers[index];
-                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
-                if (mesh == null ||
-                    facts.Path != AnimationUtility.CalculateTransformPath(
-                        renderer.transform, avatarRoot.transform))
-                {
-                    throw new InvalidOperationException(
-                        "A renderer d4rk might merge changed between the d4rk" +
-                        " capture and the merge analysis.");
-                }
-
-                var hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
-                mayMerge.Add((
-                    index,
-                    facts.Path,
-                    mesh.GetInstanceID(),
-                    mesh.vertexCount,
-                    hasUv0 ? mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) : 0,
-                    hasUv0 ? MergeUseCapture.Uv0BytesOf(mesh) : 0));
-                curveSignatures.Add(index, facts.AnimationCurveSignature);
-                var shaders = new List<string>();
-                foreach (var material in renderer.sharedMaterials)
-                {
-                    shaders.Add(material == null || material.shader == null ? null : material.shader.name);
-                }
-
-                slotShaders.Add(index, shaders);
-            }
-
+            var slots = new Dictionary<int, (string Path, string[] Shaders)>();
             var groups = new List<D4rkPredictedGroup>();
             foreach (var predicted in D4rkMergeRule.Predict(d4rk))
             {
                 var members = new List<int>(predicted.RendererIndices.Count);
-                foreach (var index in predicted.RendererIndices)
+                foreach (var rendererIndex in predicted.RendererIndices)
                 {
-                    members.Add(captureIndexOf[index]);
+                    var facts = d4rk.Renderers[rendererIndex];
+                    var index = captureIndexOf[rendererIndex];
+                    var renderer = renderers[index];
+                    if (UnityRendererGeometryExtractor.SharedMeshOf(renderer) == null ||
+                        facts.Path != AnimationUtility.CalculateTransformPath(
+                            renderer.transform, avatarRoot.transform))
+                    {
+                        throw new InvalidOperationException(
+                            "A renderer d4rk might merge changed between the d4rk" +
+                            " capture and the merge analysis.");
+                    }
+
+                    var materials = renderer.sharedMaterials;
+                    var shaders = new string[materials.Length];
+                    for (var slot = 0; slot < materials.Length; slot++)
+                    {
+                        var material = materials[slot];
+                        shaders[slot] = material == null || material.shader == null ? null : material.shader.name;
+                    }
+
+                    slots.Add(index, (facts.Path, shaders));
+                    members.Add(index);
                 }
 
                 groups.Add(new D4rkPredictedGroup(members));
             }
 
-            return new MergeD4rkSharing(
-                groups, MergeUseRefusal.None, string.Empty, mayMerge, curveSignatures, slotShaders);
+            return new MergeD4rkSharing(groups, slots);
         }
 
-        /// <summary>
-        /// Plans the groups and admits them against Extra Memory. Each
-        /// use of a generated group that the budget drops may then join
-        /// only canonical groups, so the plan runs again with every
-        /// planner rule in force, until the budget drops no generated
-        /// group of a use that could still join one. Stage 1 adds no
-        /// bytes and needs no ID, so a dropped group still merges its
-        /// equal uses where draw order and d4rk allow. The set of such
-        /// uses only grows, so the loop ends after at most one round
-        /// per use. Spec section 6.3.
-        /// </summary>
-        private static MergePlan PlanWithinExtraMemory(
-            GameObject avatarRoot,
-            IReadOnlyList<CapturedMergeUse> uses,
-            IReadOnlyList<CapturedAtlasUse> atlasUses,
-            MergeD4rkSharing sharing,
-            MergePlanSettings settings)
+        // NDMF commits special motions by identity. A tuple rewrites its own
+        // bindings; absorbing any slot also renumbers every later slot, even
+        // one that failed capture. Mesh aliases must keep identical layouts.
+        internal static Dictionary<int, string> SpecialMotionConflicts(
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings,
+            IReadOnlyList<Renderer> renderers, IReadOnlyList<CapturedMergeUse> uses, MergePlan plan)
         {
-            var canonicalOnly = new Dictionary<int, (MergeUseRefusal Refusal, string Detail)>();
-            while (true)
+            var conflicts = new Dictionary<int, string>();
+            if (graph == null || bindings == null) return conflicts;
+            var seen = new HashSet<AnimationClip>();
+            Dictionary<string, (Renderer Renderer, int Count, int Mesh)> byPath = null;
+            var last = new Dictionary<int, (int Slot, string Clip)>();
+            var protectedSlots = new Dictionary<(int Mesh, int Slot), string>();
+            foreach (var layer in graph.AvatarLayers)
             {
-                var plan = KeepMeshesOfUncapturedRenderers(
-                    avatarRoot,
-                    uses,
-                    MergeGroupPlanner.Plan(uses, atlasUses, sharing, settings, canonicalOnly));
-                var count = canonicalOnly.Count;
-                plan = AdmitAgainstExtraMemory(uses, plan, settings.ExtraMemoryBytes, canonicalOnly);
-                if (canonicalOnly.Count == count)
+                foreach (var clip in layer.Clips)
                 {
-                    return plan;
-                }
-            }
-        }
-
-        /// <summary>
-        /// The atlas evidence of each admitted merge use: the captured
-        /// atlas use of the same slot when the atlas capture admits it,
-        /// or null. Settings outside the atlas range leave every entry
-        /// null, so no texture takes the atlas route.
-        /// </summary>
-        private static IReadOnlyList<CapturedAtlasUse> AtlasEvidenceOf(
-            GameObject avatarRoot,
-            CommittedControllerGraphResult graph,
-            IPlatformAnimatorBindings bindings,
-            MergePlanSettings settings,
-            IReadOnlyList<MergeUseOutcome> admittedOutcomes)
-        {
-            var evidence = new CapturedAtlasUse[admittedOutcomes.Count];
-            if (admittedOutcomes.Count == 0 || !settings.AtlasSettingsInRange)
-            {
-                return evidence;
-            }
-
-            var admitted = new Dictionary<(Renderer, int), CapturedAtlasUse>();
-            foreach (var outcome in AtlasUseCapture.Capture(
-                avatarRoot, graph, bindings, settings.ProtectedMipLevelCount))
-            {
-                if (outcome.Refusal == AtlasUseRefusal.None)
-                {
-                    admitted[(outcome.Renderer, outcome.SlotIndex)] = outcome.Use;
-                }
-            }
-
-            for (var index = 0; index < evidence.Length; index++)
-            {
-                var outcome = admittedOutcomes[index];
-                admitted.TryGetValue(
-                    (outcome.Renderer, outcome.SlotIndex), out evidence[index]);
-            }
-
-            return evidence;
-        }
-
-        /// <summary>
-        /// Admits the groups against Extra Memory with
-        /// <see cref="MergeBudget"/>. A refused group's uses refuse with
-        /// <see cref="MergeUseRefusal.ExtraMemoryBudget"/>. Renderers
-        /// that share a mesh share its clone, so a group on another
-        /// renderer that merges the same submeshes of the same mesh
-        /// refuses with its partner. A shared group whose draw order
-        /// relies on the placement of a refused group refuses with
-        /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>
-        /// (<see cref="MergeGroupPlanner.PlacementOrphans"/>). The
-        /// budget runs again on the groups left, until no group
-        /// changes. Each kept group then
-        /// holds the bytes the budget charged it. The sources of pages
-        /// and arrays are never subtracted: as in the atlas budget, they
-        /// count as retained, because proof that a source has no other
-        /// reference is not available. Each use of a dropped generated
-        /// group enters <paramref name="canonicalOnly"/> with its
-        /// refusal, unless it is there already. Spec sections 6.4, 6.6
-        /// and 6.10.
-        /// </summary>
-        private static MergePlan AdmitAgainstExtraMemory(
-            IReadOnlyList<CapturedMergeUse> uses,
-            MergePlan plan,
-            long limitBytes,
-            Dictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly)
-        {
-            if (plan.Groups.Count == 0)
-            {
-                return plan;
-            }
-
-            var groups = new List<MergeGroupPlan>(plan.Groups);
-
-            var refusedDetail = new Dictionary<int, string>();
-            var orphanDetail = new Dictionary<int, string>();
-            List<int> alive;
-            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)> verdicts;
-            while (true)
-            {
-                alive = new List<int>();
-                for (var index = 0; index < groups.Count; index++)
-                {
-                    if (!refusedDetail.ContainsKey(index) && !orphanDetail.ContainsKey(index))
+                    if (!seen.Add(clip) || !(graph.HasNestedUse(clip) || bindings.IsSpecialMotion(clip))) continue;
+                    foreach (var binding in AnimationUtility.GetObjectReferenceCurveBindings(clip))
                     {
-                        alive.Add(index);
+                        if (binding.type == null || !LiveAnimationObservation.TryParseMaterialSlotBinding(
+                                binding.propertyName, out var slot)) continue;
+
+                        if (byPath == null)
+                        {
+                            byPath = new Dictionary<string, (Renderer, int, int)>(StringComparer.Ordinal);
+                            foreach (var use in uses)
+                            {
+                                if (byPath.ContainsKey(use.RendererPath)) continue;
+                                var renderer = renderers[use.RendererIndex];
+                                byPath.Add(use.RendererPath, (renderer, renderer.sharedMaterials.Length, use.MeshInstanceId));
+                            }
+                        }
+
+                        if (!byPath.TryGetValue(binding.path, out var target) ||
+                            !binding.type.IsInstanceOfType(target.Renderer) || slot >= target.Count) continue;
+
+                        protectedSlots[(target.Mesh, slot)] = clip.name;
+                        if (!last.TryGetValue(target.Mesh, out var previous) || slot > previous.Slot)
+                            last[target.Mesh] = (slot, clip.name);
                     }
                 }
+            }
 
-                var candidates = new List<MergeGroupPlan>(alive.Count);
-                foreach (var index in alive)
+            if (last.Count == 0) return conflicts;
+            for (var g = 0; g < plan.Groups.Count; g++)
+            {
+                var group = plan.Groups[g];
+                var previousRenderer = -1;
+                foreach (var index in group.UseIndices)
                 {
-                    candidates.Add(groups[index]);
-                }
+                    var use = uses[index];
+                    var absorbed = previousRenderer == use.RendererIndex;
+                    previousRenderer = use.RendererIndex;
+                    if (!last.TryGetValue(use.MeshInstanceId, out var marker)) continue;
+                    if (group.Tuples != null &&
+                        protectedSlots.TryGetValue((use.MeshInstanceId, use.SlotIndex), out var clip))
+                        marker = (use.SlotIndex, clip);
+                    else if (!absorbed || use.SlotIndex > marker.Slot)
+                        continue;
 
-                verdicts = MergeBudget.Decide(candidates, limitBytes);
-                var changed = false;
-                for (var position = 0; position < alive.Count; position++)
-                {
-                    if (!verdicts[position].Admitted)
-                    {
-                        refusedDetail[alive[position]] = MergeBudget.RefusalDetail(
-                            verdicts[position].ValueBytes, limitBytes);
-                        changed = true;
-                    }
-                }
-
-                changed |= RefuseSharedMeshPartners(groups, refusedDetail);
-                var dropped = new HashSet<int>(refusedDetail.Keys);
-                dropped.UnionWith(orphanDetail.Keys);
-                foreach (var orphan in MergeGroupPlanner.PlacementOrphans(uses, groups, dropped))
-                {
-                    orphanDetail.Add(orphan.Key, orphan.Value);
-                    changed = true;
-                }
-
-                if (!changed)
-                {
+                        conflicts.Add(g, "Merging would rewrite slot " + marker.Slot +
+                            " of a special motion or clip shared with a nested Animator: '" + marker.Clip + "'.");
                     break;
                 }
             }
 
-            if (refusedDetail.Count == 0 && orphanDetail.Count == 0 &&
-                !ChargesDiffer(groups, alive, verdicts))
-            {
-                return new MergePlan(groups, plan.Refusals);
-            }
-
-            var kept = new List<MergeGroupPlan>(alive.Count);
-            for (var position = 0; position < alive.Count; position++)
-            {
-                var group = groups[alive[position]];
-                kept.Add(group.WithChargedCosts(verdicts[position].PaidCosts));
-            }
-
-            var refusals =
-                new List<(int UseIndex, MergeUseRefusal Refusal, string Detail)>(
-                    plan.Refusals);
-            foreach (var pair in refusedDetail)
-            {
-                AddRefusals(
-                    groups[pair.Key], MergeUseRefusal.ExtraMemoryBudget, pair.Value, refusals, canonicalOnly);
-            }
-
-            foreach (var pair in orphanDetail)
-            {
-                AddRefusals(
-                    groups[pair.Key], MergeUseRefusal.DrawOrderNotContiguous, pair.Value, refusals, canonicalOnly);
-            }
-
-            refusals.Sort((left, right) =>
-                left.UseIndex.CompareTo(right.UseIndex));
-            return new MergePlan(kept, refusals);
-        }
-
-        /// <summary>
-        /// Refuses every use of a dropped group, and makes each use of
-        /// a dropped generated group canonical-only with that refusal.
-        /// </summary>
-        private static void AddRefusals(
-            MergeGroupPlan group,
-            MergeUseRefusal refusal,
-            string detail,
-            List<(int UseIndex, MergeUseRefusal Refusal, string Detail)> refusals,
-            Dictionary<int, (MergeUseRefusal Refusal, string Detail)> canonicalOnly)
-        {
-            foreach (var index in group.UseIndices)
-            {
-                refusals.Add((index, refusal, detail));
-                if (group.Stage == MergeStage.Generated && !canonicalOnly.ContainsKey(index))
-                {
-                    canonicalOnly.Add(index, (refusal, detail));
-                }
-            }
-        }
-
-        private static bool ChargesDiffer(
-            List<MergeGroupPlan> groups,
-            List<int> alive,
-            IReadOnlyList<(bool Admitted, long ValueBytes, long ChargedBytes, IReadOnlyList<string> PaidCosts)> verdicts)
-        {
-            for (var position = 0; position < alive.Count; position++)
-            {
-                var charged = new HashSet<string>(
-                    groups[alive[position]].ChargedCosts, StringComparer.Ordinal);
-                if (!charged.SetEquals(verdicts[position].PaidCosts))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        /// Refuses every group that merges the same submeshes of the
-        /// same mesh as a refused group, on another renderer, with the
-        /// same detail, because both renderers draw one clone. Returns
-        /// whether it refused a group.
-        /// </summary>
-        private static bool RefuseSharedMeshPartners(
-            List<MergeGroupPlan> groups,
-            Dictionary<int, string> refusedDetail)
-        {
-            var changed = false;
-            var refused = new List<int>(refusedDetail.Keys);
-            foreach (var index in refused)
-            {
-                foreach (var part in groups[index].MeshParts)
-                {
-                    for (var other = 0; other < groups.Count; other++)
-                    {
-                        if (refusedDetail.ContainsKey(other) ||
-                            !MergeGroupPlanner.Contains(groups[other].MeshParts, part))
-                        {
-                            continue;
-                        }
-
-                        refusedDetail[other] = refusedDetail[index];
-                        changed = true;
-                    }
-                }
-            }
-
-            return changed;
+            return conflicts;
         }
 
         /// <summary>
@@ -454,10 +243,13 @@ namespace Alrauna.Amuse.Editor.Build
         /// <see cref="MergeUseRefusal.DrawOrderNotContiguous"/>.
         /// Spec section 6.4, mesh sharing.
         /// </summary>
-        private static MergePlan KeepMeshesOfUncapturedRenderers(
+        private static MergePlan KeepWritableGroups(
             GameObject avatarRoot,
+            IReadOnlyList<Renderer> renderers,
             IReadOnlyList<CapturedMergeUse> uses,
-            MergePlan plan)
+            MergePlan plan,
+            CommittedControllerGraphResult graph,
+            IPlatformAnimatorBindings bindings, ISet<Renderer> pageCopies)
         {
             if (plan.Groups.Count == 0)
             {
@@ -472,11 +264,10 @@ namespace Alrauna.Amuse.Editor.Build
 
             // The capture walks the renderers in this order, so the
             // position is the renderer index of a captured use.
-            var renderers = avatarRoot.GetComponentsInChildren<Renderer>(true);
             var keptMeshes = new Dictionary<int, string>();
-            for (var index = 0; index < renderers.Length; index++)
+            for (var index = 0; index < renderers.Count; index++)
             {
-                if (captured.Contains(index))
+                if (captured.Contains(index) || pageCopies != null && pageCopies.Contains(renderers[index]))
                 {
                     continue;
                 }
@@ -492,14 +283,18 @@ namespace Alrauna.Amuse.Editor.Build
                 }
             }
 
-            if (keptMeshes.Count == 0)
-            {
-                return plan;
-            }
+            var special = SpecialMotionConflicts(graph, bindings, renderers, uses, plan);
+            if (keptMeshes.Count == 0 && special.Count == 0) return plan;
 
-            var dropped = new Dictionary<int, string>();
+            var dropped = new Dictionary<int, (MergeUseRefusal Reason, string Detail)>();
             for (var g = 0; g < plan.Groups.Count; g++)
             {
+                if (special.TryGetValue(g, out var conflict))
+                {
+                    dropped.Add(g, (MergeUseRefusal.UnrecognizedRendererBinding, conflict));
+                    continue;
+                }
+
                 string path = null;
                 foreach (var part in plan.Groups[g].MeshParts)
                 {
@@ -511,9 +306,21 @@ namespace Alrauna.Amuse.Editor.Build
 
                 if (path != null)
                 {
-                    dropped.Add(g, path);
+                    dropped.Add(g, (MergeUseRefusal.SharedMeshAssignmentDiffers,
+                        "Renderer '" + path + "' uses the same mesh and merges none of its slots."));
                 }
             }
+
+            if (dropped.Count == 0)
+            {
+                return plan;
+            }
+            return Drop(uses, plan, dropped);
+        }
+
+        internal static MergePlan Drop(IReadOnlyList<CapturedMergeUse> uses, MergePlan plan,
+            Dictionary<int, (MergeUseRefusal Reason, string Detail)> dropped)
+        {
 
             var orphans = MergeGroupPlanner.PlacementOrphans(uses, plan.Groups, dropped.Keys);
             var groups = new List<MergeGroupPlan>();
@@ -523,15 +330,11 @@ namespace Alrauna.Amuse.Editor.Build
             for (var g = 0; g < plan.Groups.Count; g++)
             {
                 var group = plan.Groups[g];
-                if (dropped.TryGetValue(g, out var path))
+                if (dropped.TryGetValue(g, out var refusal))
                 {
                     foreach (var index in group.UseIndices)
                     {
-                        refusals.Add((
-                            index,
-                            MergeUseRefusal.SharedMeshAssignmentDiffers,
-                            "Renderer '" + path + "' uses the same mesh and" +
-                            " merges none of its slots."));
+                        refusals.Add((index, refusal.Reason, refusal.Detail));
                     }
                 }
                 else if (orphans.TryGetValue(g, out var detail))

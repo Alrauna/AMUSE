@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine;
@@ -17,8 +17,8 @@ namespace Alrauna.Amuse.Editor.Build
     /// for color in an opaque output. A difference throws, because the
     /// raw block copy cannot produce one.
     /// <para>
-    /// The check decodes one page level and one placement level at a
-    /// time and drops each decode when its comparison ends. A ledger
+    /// The check decodes one page level and one source level at a
+    /// time and drops each decode after all its regions. A ledger
     /// that rides along receives each decode while it lives, so the
     /// peak of the check stays inside the two decode terms of the page
     /// prediction.
@@ -52,10 +52,19 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(sources));
             }
 
+            var bySource = new Dictionary<int, List<AtlasPlacement>>();
+            foreach (var placement in plan.Placements)
+            {
+                int id = placement.SourceTextureInstanceId;
+                if (!bySource.TryGetValue(id, out var regions))
+                    bySource.Add(id, regions = new List<AtlasPlacement>());
+                regions.Add(placement);
+            }
+
             for (var level = 0; level < protectedMipLevelCount; level++)
             {
                 VerifyLevel(
-                    page, plan, sources, level, ledger);
+                    page, plan, sources, bySource.Values, level, ledger);
             }
         }
 
@@ -63,6 +72,7 @@ namespace Alrauna.Amuse.Editor.Build
             Texture2D page,
             AtlasPagePlanEntry plan,
             IReadOnlyDictionary<int, AtlasSourceImage> sources,
+            Dictionary<int, List<AtlasPlacement>>.ValueCollection regionsBySource,
             int level,
             AtlasByteLedger ledger)
         {
@@ -73,13 +83,13 @@ namespace Alrauna.Amuse.Editor.Build
             Color32[] pageColors = page.GetPixels32(level);
             try
             {
-                foreach (AtlasPlacement placement in plan.Placements)
+                foreach (var regions in regionsBySource)
                 {
-                    VerifyPlacement(
+                    VerifyRegions(
                         pageColors,
                         levelWidth,
-                        SourceOf(sources, placement),
-                        placement,
+                        SourceOf(sources, regions[0]),
+                        regions,
                         level,
                         ledger);
                 }
@@ -90,11 +100,11 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        private static void VerifyPlacement(
+        private static void VerifyRegions(
             Color32[] pageColors,
             int levelWidth,
             AtlasSourceImage source,
-            AtlasPlacement placement,
+            List<AtlasPlacement> regions,
             int level,
             AtlasByteLedger ledger)
         {
@@ -102,8 +112,18 @@ namespace Alrauna.Amuse.Editor.Build
             var sourceHeight = source.LevelHeight(level);
             var decodeBytes = 4L * sourceWidth * sourceHeight;
             ledger?.Add(decodeBytes);
-            Color32[] sourceColors = DecodeSourceLevel(source, level);
             try
+            {
+                Color32[] sourceColors = DecodeSourceLevel(source, level);
+                foreach (var placement in regions)
+                    Verify(placement, sourceColors);
+            }
+            finally
+            {
+                ledger?.Release(decodeBytes);
+            }
+
+            void Verify(AtlasPlacement placement, Color32[] sourceColors)
             {
                 var sourceX = placement.SourceX >> level;
                 var sourceY = placement.SourceY >> level;
@@ -147,10 +167,6 @@ namespace Alrauna.Amuse.Editor.Build
                         }
                     }
                 }
-            }
-            finally
-            {
-                ledger?.Release(decodeBytes);
             }
         }
 

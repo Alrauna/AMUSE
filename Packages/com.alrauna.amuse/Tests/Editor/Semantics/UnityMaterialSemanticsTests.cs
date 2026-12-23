@@ -1,8 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
@@ -76,7 +77,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         [Test]
         public void AllUnknownIsUnknownInEveryOutput()
         {
-            AssertAllUnknown(EvidenceGates.AllUnknown());
+            AssertAllUnknown(MaterialSemantics.AllUnknown());
         }
 
         // --- Falsifier 2: alpha identity verification that ignores generation. ---
@@ -125,12 +126,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
 
             Assert.That(
                 PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                    captured[0].PoiyomiEvidence, out _),
+                    ((CapturedPoiyomiMaterial)captured[0]).Identity.Source, out _),
                 Is.False,
                 "the 9.3 alpha identity gate must refuse a 10.0 row, so " +
                 "the 9.3 conversion and the base analysis refuse too");
             Assert.That(
-                PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material)
+                UnityAlphaMaterialCapture.AnalyzePoiyomi(material)
                     .IsSupportedMaterial,
                 Is.False);
 
@@ -1018,12 +1019,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             bool hasPackage,
             string packageVersion)
         {
-            return new CapturedAlphaMaterial(
+            return new CapturedLilToonMaterial(
                 CapturedAlphaMaterialFamily.LilToon,
                 EmptyCapturedEvidence(),
-                default(PoiyomiSourceEvidence),
                 FabricatedEvidence(hasPackage, packageVersion),
-                shaderName: material.shader.name);
+                names: new CapturedMaterialNames(shaderName: material.shader.name));
         }
 
         private static CapturedAlphaMaterial MultiCaptured(
@@ -1032,12 +1032,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             bool capturedHasPackage,
             string capturedPackageVersion)
         {
-            return new CapturedAlphaMaterial(
+            return new CapturedLilToonMaterial(
                 CapturedAlphaMaterialFamily.LilToonMulti,
                 EmptyCapturedEvidence(),
-                default(PoiyomiSourceEvidence),
                 null,
-                shaderName: material.shader.name,
+                names: new CapturedMaterialNames(shaderName: material.shader.name),
                 multiResolution: LilToonMultiResolutionRecord.Refused(
                     refusal, capturedHasPackage, capturedPackageVersion));
         }

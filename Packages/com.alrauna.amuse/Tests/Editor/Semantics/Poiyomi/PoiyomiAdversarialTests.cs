@@ -1,10 +1,11 @@
 using System.Linq;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using CoreWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using CoreWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 {
@@ -31,7 +32,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // boundary with one material diagnostic and never reaches an equation.
             var material = NewFixtureMaterial();
 
-            var result = PoiyomiMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzePoiyomi(material);
 
             Assert.That(result.IsSupportedMaterial, Is.False);
             Assert.That(result.Diagnostics.Count, Is.EqualTo(1));

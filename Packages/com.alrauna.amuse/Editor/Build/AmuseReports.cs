@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Merge;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf;
@@ -795,6 +798,18 @@ namespace Alrauna.Amuse.Editor.Build
                    " bytes)";
         }
 
+        /// <summary>
+        /// The detail of a refused group: the sum it would reach and the
+        /// limit, each in MB and in bytes.
+        /// </summary>
+        internal static string MergeBudgetRefusalDetail(long valueBytes, long limitBytes)
+        {
+            return "With this merge the merged slots would add " +
+                   ByteSizePhrase(valueBytes) +
+                   ". Extra Memory allows " +
+                   ByteSizePhrase(limitBytes) + ".";
+        }
+
         internal static string MaterialPhrase(Material material)
         {
             if (material == null)
@@ -892,7 +907,9 @@ namespace Alrauna.Amuse.Editor.Build
                    ", " + page.Format + ", " +
                    page.MipCount.ToString(CultureInfo.InvariantCulture) +
                    " mip levels, " +
-                   CountPhrase(page.RegionCount, "region", "regions") + ".";
+                   CountPhrase(page.RegionCount, "region", "regions") + ". " +
+                   (page.Compact ? "UV islands" : "Rectangles") +
+                   (page.ExactTail ? ", exact lower mips." : ", protected mip levels only. Review distant views.");
         }
 
         /// <summary>
@@ -950,6 +967,12 @@ namespace Alrauna.Amuse.Editor.Build
             int d4rkDependentUseCount,
             IReadOnlyList<MergeUseRefusalRecord> refusals)
         {
+            int direct = 0, conditional = 0;
+            foreach (var group in groups)
+            {
+                direct += group.DirectSlotReduction;
+                conditional += group.ConditionalSlotReduction;
+            }
             ReportWithContexts(
                 "amuse.merge.Summary",
                 new object[]
@@ -961,16 +984,14 @@ namespace Alrauna.Amuse.Editor.Build
                     d4rkDependentUseCount.ToString(
                         CultureInfo.InvariantCulture),
                     MergeCauseCountLines(refusals),
+                    direct,
+                    conditional,
                 },
                 avatarRoot);
         }
 
         /// <summary>
-        /// One Information entry per kept merge group: the shader row,
-        /// the mode, the stage, the route of each texture, the memory
-        /// it adds, and every slot. A generated group names the ID of
-        /// each slot. The avatar root and the member materials are
-        /// clickable. Spec section 6.11.
+        /// One report per stock group with clickable source materials.
         /// </summary>
         internal static void MergeGroupLine(
             GameObject avatarRoot, int groupIndex, MergeGroupRecord group)
@@ -986,10 +1007,7 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 var use = group.Uses[id];
                 slotLines.Add(
-                    (group.Stage == MergeStage.Generated
-                        ? "ID " + id.ToString(CultureInfo.InvariantCulture) +
-                          ": slot "
-                        : "Slot ") +
+                    "Slot " +
                     use.Slot.ToString(CultureInfo.InvariantCulture) +
                     " of renderer '" +
                     (use.Renderer != null
@@ -1011,12 +1029,11 @@ namespace Alrauna.Amuse.Editor.Build
                     group.ShaderRowName,
                     SlotCountPhrase(group.Uses.Count),
                     AmuseReportStrings.Get(
-                        "amuse.merge.Mode." + group.Mode),
-                    AmuseReportStrings.Get(
-                        "amuse.merge.Stage." + group.Stage),
-                    TextureRoutesSentence(group.TextureRoutes),
+                        "amuse.merge.Mode." + group.Mode) + (group.OrderReview == null ? "" : " " + group.OrderReview),
                     ByteSizePhrase(group.AddedBytes),
                     string.Join("\n", slotLines),
+                    group.DirectSlotReduction,
+                    group.ConditionalSlotReduction,
                 },
                 contexts.ToArray());
         }
@@ -1050,26 +1067,6 @@ namespace Alrauna.Amuse.Editor.Build
                 },
                 record.Material,
                 record.Renderer);
-        }
-
-        internal static string TextureRoutesSentence(
-            IReadOnlyList<(string Property, MergeTextureRoute Route)> routes)
-        {
-            if (routes.Count == 0)
-            {
-                return "Every texture stays as it was.";
-            }
-
-            var parts = new List<string>(routes.Count);
-            foreach (var route in routes)
-            {
-                parts.Add(
-                    "'" + route.Property + "' " +
-                    AmuseReportStrings.Get(
-                        "amuse.merge.Route." + route.Route));
-            }
-
-            return "Textures: " + string.Join(", ", parts) + ".";
         }
 
         private static string MergeCauseCountLines(
@@ -1121,7 +1118,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal static void FootprintLine(
             GameObject avatarRoot,
             AvatarFootprint before,
-            AvatarFootprint after)
+            AvatarFootprint after, long temporaryPeak, long addedBytes)
         {
             ReportWithContexts(
                 "amuse.footprint.Summary",
@@ -1133,8 +1130,19 @@ namespace Alrauna.Amuse.Editor.Build
                         CultureInfo.InvariantCulture),
                     ByteSizePhrase(before.TextureBytes),
                     ByteSizePhrase(after.TextureBytes),
+                    Pair(before.SwapCoverageKnown ? ByteSizePhrase(before.SwapOnlyBytes) : "unknown",
+                        after.SwapCoverageKnown ? ByteSizePhrase(after.SwapOnlyBytes) : "unknown"),
+                    Pair(ByteSizePhrase(before.StreamingEligibleBytes), ByteSizePhrase(after.StreamingEligibleBytes)),
+                    Pair(before.UnknownTextureCount.ToString(CultureInfo.InvariantCulture),
+                        after.UnknownTextureCount.ToString(CultureInfo.InvariantCulture)),
+                    Pair(ByteSizePhrase(before.MeshBytes), ByteSizePhrase(after.MeshBytes)),
+                    ByteSizePhrase(temporaryPeak),
+                    ByteSizePhrase(addedBytes),
                 },
                 avatarRoot);
+
+            // NDMF SimpleError substitutes only single-digit placeholders.
+            static string Pair(string oldValue, string newValue) => oldValue + " before and " + newValue + " after";
         }
 
         private static string CauseCountLines(
@@ -1183,6 +1191,11 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 objects.Add(item);
             }
+        }
+
+        internal static void NativeLine(GameObject avatarRoot, string detail)
+        {
+            ReportWithContexts("amuse.native.Result", new object[] { detail }, avatarRoot);
         }
 
         /// <summary>

@@ -1,9 +1,8 @@
 using System;
 using System.Linq;
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -2091,7 +2090,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
         private static AtlasCompanionRoute RouteOf(string texture)
         {
-            return AtlasRouteTable.PoiyomiReviewedMainColor
+            return PoiyomiAtlasTables.ReviewedMainColor
                 .CompanionRoutes
                 .Single(route => route.Property == texture);
         }

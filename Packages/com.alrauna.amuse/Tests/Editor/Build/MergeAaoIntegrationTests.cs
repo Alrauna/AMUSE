@@ -1,9 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Runtime;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -36,23 +35,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// AMUSE needs NDMF's asset saver, so the builds save into the
     /// test folder, which the teardown deletes.
     /// </para>
-    /// <para>
-    /// Every slot is an opaque lilToon 2.4.1 material whose VRChat
-    /// fallback is hidden. The slots differ only in <c>_Color</c>. A
-    /// hidden fallback makes no value fallback-visible, so the colors
-    /// may differ inside one generated group. With a visible fallback,
-    /// <c>_Color</c> differences refuse with
-    /// <c>FallbackValueDiffers</c>.
-    /// </para>
     /// </summary>
     public sealed class MergeAaoIntegrationTests : MergedConsumptionFixture
     {
         private static readonly Color Red = new Color(0.9f, 0.1f, 0.1f, 1f);
-        private static readonly Color Blue = new Color(0.1f, 0.2f, 0.9f, 1f);
         private static readonly Color DarkRed = new Color(0.4f, 0.05f, 0.05f, 1f);
-        private static readonly Color DarkBlue = new Color(0.05f, 0.1f, 0.4f, 1f);
         private static readonly Color Green = new Color(0.2f, 0.75f, 0.3f, 1f);
-        private static readonly Color Yellow = new Color(0.9f, 0.8f, 0.1f, 1f);
 
         private Func<BuildTarget> _originalTarget;
 
@@ -61,9 +49,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         protected override string TempFolder => "Assets/AmuseTests_MergeAao";
 
         /// <summary>
-        /// Pins the Windows target, and clears the global d4rk
-        /// EditorPrefs, so no d4rk state AMUSE cannot read disables
-        /// stage 2.
+        /// Pins Windows and removes global d4rk overrides for reproducible results.
         /// </summary>
         [SetUp]
         public void PinTargetAndClearD4rk()
@@ -90,13 +76,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// Catches a within-renderer mode that misses AAO's merged mesh,
         /// and one that merges it into a wrong render. AAO merges the
         /// two renderers into one renderer with two slots, and AMUSE
-        /// then merges the two slots into one generated slot.
+        /// then merges the two slots into one stock slot.
         /// </summary>
         [Test]
         public void TwoMeshesThatAaoMergesEndAsOneSlotAfterAmuse()
         {
             using var assets = new OverrideTemporaryDirectoryScope(TempFolder);
-            var fixture = NewRedBluePair("AMUSE AAO pair");
+            var fixture = NewEquivalentPair("AMUSE AAO pair");
             AmusePlatformFinishState state = null;
             try
             {
@@ -108,11 +94,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(renderers, Has.Length.EqualTo(1), "AAO keeps one renderer");
                 Assert.That(renderers[0].sharedMaterials, Has.Length.EqualTo(1),
                     "AMUSE merges the two slots of AAO's mesh. Refusals: " + RefusalsOf(state));
-                StringAssert.StartsWith(
-                    MergeShaderSource.ShaderNamePrefix, renderers[0].sharedMaterials[0].shader.name);
+                Assert.That(renderers[0].sharedMaterial.shader, Is.SameAs(fixture.Materials[0].shader));
                 var group = state.MergeGroups.Single();
                 Assert.That(group.Mode, Is.EqualTo(MergeGroupMode.WithinRenderer));
-                Assert.That(group.Stage, Is.EqualTo(MergeStage.Generated));
+                Assert.That(group.AddedBytes, Is.Zero);
                 Assert.That(group.Uses, Has.Count.EqualTo(2));
                 fixture.AssertRendersAsBeforeAndSourcesUnchanged();
             }
@@ -141,20 +126,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 var red = NewHiddenFallbackLilToon("swap red", Red);
-                var blue = NewHiddenFallbackLilToon("swap blue", Blue);
+                var redCopy = NewHiddenFallbackLilToon("swap red copy", Red, 0.5f);
                 var darkRed = NewHiddenFallbackLilToon("swap dark red", DarkRed);
-                var darkBlue = NewHiddenFallbackLilToon("swap dark blue", DarkBlue);
+                var darkRedCopy = NewHiddenFallbackLilToon("swap dark red copy", DarkRed, 0.5f);
                 var green = NewHiddenFallbackLilToon("plain green", Green);
-                var yellow = NewHiddenFallbackLilToon("plain yellow", Yellow);
+                var greenCopy = NewHiddenFallbackLilToon("plain green copy", Green, 0.5f);
                 var hips = NewHips(root);
-                var swapped = AddSkinnedQuad(root, hips, "S", new Rect(0f, 0f, 0.5f, 1f), 2, red, blue);
+                var swapped = AddSkinnedQuad(root, hips, "S", new Rect(0f, 0f, 0.5f, 1f), 2, red, redCopy);
                 var plainLow = AddSkinnedQuad(root, hips, "P", new Rect(0.5f, 0f, 0.5f, 0.5f), 1, green);
-                var plainHigh = AddSkinnedQuad(root, hips, "Q", new Rect(0.5f, 0.5f, 0.5f, 0.5f), 1, yellow);
+                var plainHigh = AddSkinnedQuad(root, hips, "Q", new Rect(0.5f, 0.5f, 0.5f, 0.5f), 1, greenCopy);
                 AnimationClip clip = null;
                 AttachAnimationFixture(root, "swap", probe =>
                 {
                     clip = probe;
-                    AddTupleCurves(probe, (0f, darkRed, darkBlue), (1f, red, blue));
+                    AddTupleCurves(probe, (0f, darkRed, darkRedCopy), (1f, red, redCopy));
                 });
                 var times = new[] { 0f, 1f };
 
@@ -164,14 +149,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     clip.SampleAnimation(root, time);
                     before.Add(AtlasEndToEndTests.RenderQuad(swapped));
-                    swapped.sharedMaterials = new[] { red, blue };
+                    swapped.sharedMaterials = new[] { red, redCopy };
                 }
 
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(defaultsBefore, before[0]),
                     Is.GreaterThan(20),
                     "fixture precondition: the swap tuple renders far from the defaults");
-                var materials = new[] { red, blue, darkRed, darkBlue, green, yellow };
+                var materials = new[] { red, redCopy, darkRed, darkRedCopy, green, greenCopy };
                 var meshes = new[] { swapped.sharedMesh, plainLow.sharedMesh, plainHigh.sharedMesh };
                 var digests = Digests(meshes, materials, clip);
 
@@ -196,10 +181,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(swapped.sharedMaterials, Has.Length.EqualTo(1),
                     "AMUSE merges the two slots of the swapped renderer");
                 var tupleZero = swapped.sharedMaterials[0];
-                StringAssert.StartsWith(MergeShaderSource.ShaderNamePrefix, tupleZero.shader.name);
-                Assert.That(
-                    state.MergeGroups.Where(group => group.Uses.Any(use => use.Renderer == swapped)).Single().Stage,
-                    Is.EqualTo(MergeStage.Generated));
+                Assert.That(tupleZero.shader, Is.SameAs(red.shader));
+                Assert.That(state.MergeGroups.Single(group => group.Uses.Any(use => use.Renderer == swapped))
+                    .AddedBytes, Is.Zero);
                 Assert.That(
                     RenderersOf(root).Where(renderer => renderer != swapped)
                         .Select(renderer => renderer.sharedMaterials.Length),
@@ -228,6 +212,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     {
                         committed.SampleAnimation(root, times[sample]);
                         Assert.That(swapped.sharedMaterials, Has.Length.EqualTo(1));
+                        Assert.That(swapped.sharedMaterial.shader, Is.SameAs(red.shader));
                         Assert.That(
                             AtlasEndToEndTests.LargestChannelDifference(
                                 before[sample], AtlasEndToEndTests.RenderQuad(swapped)),
@@ -258,7 +243,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void TheAmuseComponentSurvivesAaoUntilPlatformFinish()
         {
             using var assets = new OverrideTemporaryDirectoryScope(TempFolder);
-            var fixture = NewRedBluePair("AMUSE AAO survival");
+            var fixture = NewEquivalentPair("AMUSE AAO survival");
             AmusePlatformFinishState state = null;
             try
             {
@@ -284,10 +269,68 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        [Test]
+        public void BranchPolicySurvivesTraceAndOptimizeAndPreventsTheStockMerge()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(TempFolder);
+            var fixture = NewEquivalentPair("AMUSE AAO policy");
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var policy = fixture.Root.AddComponent<AmuseMaterialPolicy>();
+                JsonUtility.FromJsonOverwrite("{\"_excludeMerging\":true}", policy);
+                BuildContext context = null;
+                var reports = ErrorReport.CaptureErrors(() => context = BuildObserved(fixture.Root));
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(reports.Select(r => r.TheError.ToMessage()), Has.None.Contains(nameof(AmuseMaterialPolicy)));
+                AssertAaoMergedOnePairBeforeAmuse(2);
+                Assert.That(policy != null, Is.True);
+                Assert.That(OptimizerMergeObservation.AfterAmuse.Renderers.Single().SlotShaderNames, Has.Count.EqualTo(2));
+                Assert.That(state.MergeUseRefusals.Count(r => r.Refusal == MergeUseRefusal.ArtistPolicy), Is.EqualTo(2));
+                fixture.AssertRendersAsBeforeAndSourcesUnchanged();
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(fixture.Root);
+            }
+        }
+
+        [Test]
+        public void ChildPolicyKeepsBothSwappedSlotsThroughTraceAndOptimize()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(TempFolder);
+            RequireAao(out var traceAndOptimizeType);
+            var root = NewAvatar("AMUSE AAO child policy", traceAndOptimizeType);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var first = NewHiddenFallbackLilToon("first", Red);
+                var second = NewHiddenFallbackLilToon("second", Red, .5f);
+                var part = AddSkinnedQuad(root, NewHips(root), "S", new Rect(0, 0, 1, 1), 2, first, second);
+                var policy = part.gameObject.AddComponent<AmuseMaterialPolicy>();
+                JsonUtility.FromJsonOverwrite("{\"_excludeMerging\":true}", policy);
+                var swap = NewHiddenFallbackLilToon("swap", DarkRed);
+                var copy = NewHiddenFallbackLilToon("copy", DarkRed, .5f);
+                AttachAnimationFixture(root, "child", clip => AddTupleCurves(clip, (0, swap, copy), (1, first, second)));
+                var context = BuildObserved(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(policy != null && policy.transform == part.transform, Is.True);
+                Assert.That(part.sharedMaterials, Has.Length.EqualTo(2));
+                Assert.That(state.MergeUseRefusals.Count(r => r.Refusal == MergeUseRefusal.ArtistPolicy), Is.EqualTo(2));
+                Assert.That(CommittedClipsWithSwaps(root).SelectMany(AnimationUtility.GetObjectReferenceCurveBindings)
+                    .Select(binding => binding.propertyName), Does.Contain("m_Materials.Array.data[1]"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
         // --- fixtures -------------------------------------------------------
 
         /// <summary>An avatar with two renderers that AAO merges, and its sources.</summary>
-        private sealed class RedBluePair
+        private sealed class EquivalentPair
         {
             internal GameObject Root;
             internal Mesh[] Meshes;
@@ -310,29 +353,28 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// Renderer A on the left half with a red slot and renderer B
-        /// on the right half with a blue one. Both share the root bone,
+        /// Distinct stock materials with equal live settings. Both share the root bone,
         /// the bounds and the probe settings, so AAO's automatic merge
         /// puts them in one category.
         /// </summary>
-        private RedBluePair NewRedBluePair(string name)
+        private EquivalentPair NewEquivalentPair(string name)
         {
             RequireAao(out var traceAndOptimizeType);
             var root = NewAvatar(name, traceAndOptimizeType);
             try
             {
                 var red = NewHiddenFallbackLilToon(name + " red", Red);
-                var blue = NewHiddenFallbackLilToon(name + " blue", Blue);
+                var redCopy = NewHiddenFallbackLilToon(name + " red copy", Red, 0.5f);
                 var hips = NewHips(root);
                 var a = AddSkinnedQuad(root, hips, "A", new Rect(0f, 0f, 0.5f, 1f), 1, red);
-                var b = AddSkinnedQuad(root, hips, "B", new Rect(0.5f, 0f, 0.5f, 1f), 1, blue);
+                var b = AddSkinnedQuad(root, hips, "B", new Rect(0.5f, 0f, 0.5f, 1f), 1, redCopy);
                 AnimationClip clip = null;
                 AttachAnimationFixture(root, "pair", probe => clip = probe);
-                var fixture = new RedBluePair
+                var fixture = new EquivalentPair
                 {
                     Root = root,
                     Meshes = new[] { a.sharedMesh, b.sharedMesh },
-                    Materials = new[] { red, blue },
+                    Materials = new[] { red, redCopy },
                     Clip = clip,
                     Before = AtlasEndToEndTests.RenderQuad(a),
                 };
@@ -388,16 +430,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// An opaque lilToon 2.4.1 material whose VRChat fallback is
-        /// hidden, so its color may differ inside a generated group.
-        /// </summary>
-        private Material NewHiddenFallbackLilToon(string name, Color color)
+        private Material NewHiddenFallbackLilToon(string name, Color color, float unusedAngle = 0f)
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(
                 AssetDatabase.GUIDToAssetPath(LilToonSourceAttestation.SupportedShaderGuid));
             var material = Track(new Material(shader) { name = name });
             material.SetColor("_Color", color);
+            material.SetFloat("_UseMain2ndTex", 0f);
+            material.SetFloat("_Main2ndTexAngle", unusedAngle);
             material.SetOverrideTag("VRCFallback", "Hidden");
             return material;
         }

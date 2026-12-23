@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -10,6 +10,19 @@ namespace Alrauna.Amuse.Editor.Host
 {
     internal static class UnityMaterialEvidenceCapture
     {
+        // Cache the function once, not once per slot or animation key.
+        internal static readonly Func<Material, MaterialEvidenceRequest, CapturedMaterialEvidence>
+            CaptureWithoutPredicate = (material, request) => CaptureOne(material, request, null);
+
+        internal static CapturedMaterialEvidence CaptureOne(
+            Material material,
+            MaterialEvidenceRequest request,
+            MaterialEvidenceRequest predicate) =>
+            Capture(new[]
+            {
+                new MaterialEvidenceCaptureInput(material, request, predicate),
+            })[0];
+
         internal static IReadOnlyList<CapturedMaterialEvidence> Capture(
             IReadOnlyList<MaterialEvidenceCaptureInput> inputs)
         {

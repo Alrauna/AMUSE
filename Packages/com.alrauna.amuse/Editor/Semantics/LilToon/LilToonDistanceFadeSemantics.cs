@@ -1,5 +1,6 @@
 using System;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {

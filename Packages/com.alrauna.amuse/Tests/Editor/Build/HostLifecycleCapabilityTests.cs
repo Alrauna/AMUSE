@@ -435,7 +435,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void VrchatSdkBaseBetaNumberedPrereleasePermits()
         {
             var result = HostLifecycleCapability.Evaluate(
-                SupportedFacts(vrchatSdkBaseVersion: "3.11.0-beta.2"));
+                SupportedFacts(vrchatSdkBaseVersion: "3.11.0-beta.3"));
 
             Assert.That(result.MayUsePositiveMutation, Is.True);
             Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.None));
@@ -446,7 +446,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void VrchatSdkAvatarsBetaNumberedPrereleasePermits()
         {
             var result = HostLifecycleCapability.Evaluate(
-                SupportedFacts(vrchatSdkAvatarsVersion: "3.11.0-beta.2"));
+                SupportedFacts(vrchatSdkAvatarsVersion: "3.11.0-beta.3"));
 
             Assert.That(result.MayUsePositiveMutation, Is.True);
             Assert.That(result.Refusal, Is.EqualTo(HostLifecycleRefusal.None));

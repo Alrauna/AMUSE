@@ -1,0 +1,19 @@
+{
+    "name": "Alrauna.Amuse.LilToon",
+    "rootNamespace": "Alrauna.Amuse.Editor.Semantics.LilToon",
+    "references": [
+        "Alrauna.Amuse.Core",
+        "Alrauna.Amuse.ShaderSupport"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

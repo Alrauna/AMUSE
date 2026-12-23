@@ -1,7 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
+using static Alrauna.Amuse.Editor.ShaderSupport.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {

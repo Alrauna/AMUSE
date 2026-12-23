@@ -6,8 +6,9 @@ using System.Linq;
 using System.Text;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Merge;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Presets;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Runtime;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -25,9 +26,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The merge measurement harness that sets the Extra Memory values
-    /// of the Normal and Aggressive presets. Spec sections 6.10, 8.4
-    /// and 10. Each fixture of <see cref="Matrix"/> is built three
+    /// Each public fixture of <see cref="Matrix"/> is built three
     /// times: without AMUSE, with merging under the shipped Safe
     /// preset, and with merging under the Safe preset with the
     /// largest Extra Memory budget of 500 MB. One variable changes
@@ -39,8 +38,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// calls, 2D and array texture bytes, the AssetBundle size, the
     /// GPU-synced wall time per render of a normal and of a fill-bound
     /// view, the Recorder value of the sampled forward passes, the NDMF
-    /// build time, the import and compile time of each generated
-    /// shader, and the Extra Memory bytes the merge used. Every build
+    /// build time and the Extra Memory bytes the merge used. Every build
     /// asserts the slot count it measured, so a silent no-op cannot
     /// pass as a measurement. Every merge build records the largest
     /// channel difference of the normal view against the build
@@ -81,8 +79,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private const float FillOrthographicSize = 0.5f;
 
-        private const long BytesPerMegabyte = 1048576L;
-
         private static readonly ShaderTagId LightMode = new ShaderTagId("LightMode");
 
         /// <summary>
@@ -121,7 +117,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             internal double FillMilliseconds;
             internal long RecorderNanoseconds;
             internal double BuildMilliseconds;
-            internal string ShaderTimes;
             internal long GroupAddedBytes;
             internal long StateAddedBytes;
             internal int PixelDifference;
@@ -134,9 +129,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private Dictionary<string, bool?> _savedD4rkPrefs;
 
         /// <summary>
-        /// Pins the Windows target, and clears the global d4rk
-        /// EditorPrefs, so no d4rk state AMUSE cannot read disables
-        /// stage 2.
+        /// Pins Windows and removes global d4rk overrides for reproducible results.
         /// </summary>
         [SetUp]
         public void PinTargetAndClearD4rk()
@@ -313,7 +306,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         reference.Isotropic, isotropic);
                 }
 
-                row.ShaderTimes = TimeGeneratedShaders(renderers, state);
                 return row;
             }
             finally
@@ -346,6 +338,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             PresetApplier.Apply(safe, serialized);
             serialized.Update();
             serialized.FindProperty("_materialMergingEnabled").boolValue = true;
+            serialized.FindProperty("_atlasingEnabled").boolValue = false;
             if (configuration != Configuration.Safe)
             {
                 serialized.FindProperty("_extraMemoryMegabytes").intValue =
@@ -357,11 +350,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// The slot count each configuration must produce. Safe admits
-        /// no bytes, so it keeps only the zero-byte canonical groups of
-        /// equal materials (spec section 6.3), and each renderer keeps
-        /// one slot per distinct material. The 500 MB budget merges
-        /// every slot of a renderer into one.
+        /// A larger budget grants no permission to replace a live tint or a texture.
         /// </summary>
         private static void AssertMergeProduced(
             Row row,
@@ -387,22 +376,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 label + "without d4rk every group merges within its renderer");
             var refusals = string.Join("; ", state.MergeUseRefusals.Select(
                 record => record.Refusal + " " + record.Detail));
-            if (row.Configuration == Configuration.Safe)
-            {
-                Assert.That(row.Slots, Is.EqualTo(fixture.Renderers * fixture.Distinct),
-                    label + "Safe merges the equal materials of each renderer. Refusals: " +
-                    refusals);
-                Assert.That(row.GroupAddedBytes, Is.LessThanOrEqualTo(0),
-                    label + "Safe adds no bytes");
-            }
-            else
-            {
-                Assert.That(row.Slots, Is.EqualTo(fixture.Renderers),
-                    label + "the budget merges every slot of a renderer. Refusals: " + refusals);
-                Assert.That(row.GroupAddedBytes, Is.LessThanOrEqualTo(
-                        AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes * BytesPerMegabyte),
-                    label + "the merge stays inside the budget");
-            }
+            Assert.That(row.Slots, Is.EqualTo(fixture.Renderers * fixture.Distinct),
+                label + "only identical materials collapse. Refusals: " + refusals);
+            Assert.That(row.GroupAddedBytes, Is.Zero, label + "stock merging adds no bytes");
+            Assert.That(state.AmuseOwnedObjects.OfType<Shader>(), Is.Empty, label);
+            Assert.That(state.AmuseOwnedObjects.OfType<Texture>(), Is.Empty, label);
         }
 
         /// <summary>
@@ -454,12 +432,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 switch (texture)
                 {
                     case Texture2D plain:
-                        row.Texture2DBytes += AtlasBudget.TextureBytes(
+                        row.Texture2DBytes += UnityTextureFormats.Instance.TextureBytes(
                             plain.width, plain.height, plain.graphicsFormat,
                             plain.mipmapCount);
                         break;
                     case Texture2DArray array:
-                        row.ArrayBytes += AtlasBudget.TextureBytes(
+                        row.ArrayBytes += UnityTextureFormats.Instance.TextureBytes(
                             array.width, array.height, array.graphicsFormat,
                             array.mipmapCount) * array.depth;
                         break;
@@ -534,60 +512,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return new FileInfo(Path.Combine(output, bundleName)).Length;
         }
 
-        /// <summary>
-        /// The import time and the compile time of every pass of each
-        /// generated shader the build left on a slot. The build already
-        /// compiled each shader once, so the compile may come from the
-        /// shader cache. The build time holds the first import and
-        /// compile.
-        /// </summary>
-        private static string TimeGeneratedShaders(
-            Renderer[] renderers,
-            AmusePlatformFinishState state)
-        {
-            var shaders = renderers.SelectMany(renderer => renderer.sharedMaterials)
-                .Select(material => material.shader)
-                .Where(shader => shader.name.StartsWith(
-                    MergeShaderSource.ShaderNamePrefix, StringComparison.Ordinal))
-                .Distinct()
-                .ToList();
-            var generatedGroups = state?.MergeGroups.Count(
-                group => group.Stage == MergeStage.Generated) ?? 0;
-            Assert.That(shaders.Count > 0, Is.EqualTo(generatedGroups > 0),
-                "a slot draws with a generated shader exactly when a generated group exists");
-            var times = new List<string>();
-            foreach (var shader in shaders)
-            {
-                var path = AssetDatabase.GetAssetPath(shader);
-                Assert.That(path, Is.Not.Empty, "the generated shader is imported");
-                var importWatch = Stopwatch.StartNew();
-                AssetDatabase.ImportAsset(
-                    path,
-                    ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                importWatch.Stop();
-                var imported = AssetDatabase.LoadAssetAtPath<Shader>(path);
-                var material = new Material(imported) { hideFlags = HideFlags.HideAndDontSave };
-                var compileWatch = Stopwatch.StartNew();
-                try
-                {
-                    for (var pass = 0; pass < imported.passCount; pass++)
-                    {
-                        ShaderUtil.CompilePass(material, pass, true);
-                    }
-                }
-                finally
-                {
-                    compileWatch.Stop();
-                    UnityEngine.Object.DestroyImmediate(material);
-                }
-
-                times.Add(Milliseconds(importWatch.Elapsed.TotalMilliseconds) + "+" +
-                          Milliseconds(compileWatch.Elapsed.TotalMilliseconds));
-            }
-
-            return times.Count == 0 ? "-" : string.Join(" ", times);
-        }
-
         /// <summary>Destroys every live object the build state says AMUSE owns.</summary>
         private static void DestroyGenerated(AmusePlatformFinishState state)
         {
@@ -625,9 +549,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                             " the atlas Protected Mip Levels of the build, 0 without AMUSE.");
             text.AppendLine("| Fixture | Config | Protected mips | Slots | Draws | 2D bytes | Array bytes |" +
                             " Bundle bytes | GPU normal ms (change) | GPU fill ms (change) | Recorder ns |" +
-                            " Build ms (change) | Shader import+compile ms | Extra Memory used (groups) |" +
+                            " Build ms (change) | Extra Memory used (groups) |" +
                             " Added bytes (state) | Pixel diff |");
-            text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
+            text.AppendLine("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
             foreach (var row in rows)
             {
                 var baseline = rows.FirstOrDefault(candidate =>
@@ -645,7 +569,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     .Append(" | ").Append(WithChange(row.FillMilliseconds, baseline?.FillMilliseconds))
                     .Append(" | ").Append(row.RecorderNanoseconds)
                     .Append(" | ").Append(WithChange(row.BuildMilliseconds, baseline?.BuildMilliseconds))
-                    .Append(" | ").Append(row.ShaderTimes)
                     .Append(" | ").Append(row.GroupAddedBytes)
                     .Append(" | ").Append(row.StateAddedBytes)
                     .Append(" | ").Append(row.PixelDifference).Append(" / ")

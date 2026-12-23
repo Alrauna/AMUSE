@@ -2,8 +2,8 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 using BigInteger = System.Numerics.BigInteger;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis
 {

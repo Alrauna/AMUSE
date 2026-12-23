@@ -188,6 +188,48 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        // --- Falsifier 1: generated slots are not changes to the authored policy. ---
+        [Test]
+        public void ArtistPolicySavesTheEntryFingerprintWhenAlphaAddsAMaterialSlot()
+        {
+            var scope = new TestTransientScope(OwnedSceneFolder);
+            var key = "";
+            try
+            {
+                scope.EnsureTempFolder();
+                var root = scope.CreateSavedSceneRoot("AMUSE Probe Policy");
+                var component = root.AddComponent<AmuseAvatarOptimizer>();
+                var renderer = root.AddComponent<MeshRenderer>();
+                JsonUtility.FromJsonOverwrite("{\"_excludeLilToon\":true}", component);
+                scope.SaveOwnedScene();
+                key = PlayModeBuildStore.ComputeAvatarKey(root.transform);
+                Assert.That(key, Is.Not.Empty);
+                var target = EditorUserBuildSettings.activeBuildTarget;
+                var before = PlayModeBuildStore.ComputePolicyFingerprint(component, target);
+                PlayModeBuildStore.CaptureSnapshotForEntry();
+                var context = new nadena.dev.ndmf.BuildContext(root, null);
+                var state = context.GetState<AmusePlatformFinishState>();
+                var slots = renderer.sharedMaterials;
+                var generated = scope.Track(new Material(Shader.Find("Standard")));
+                renderer.sharedMaterials = new[] { generated, generated };
+                state.PlayModeAvatarRows.Add(SentenceRow("Authored result."));
+                PlayModeBuildStore.SaveOutcome(context, state);
+                renderer.sharedMaterials = slots;
+                PlayModeBuildStore.IdleCheck();
+                Assert.That(PlayModeBuildStore.ComputePolicyFingerprint(component, target), Is.EqualTo(before));
+                Assert.That(PlayModeBuildStore.TryLoad(key, before), Is.Not.Null);
+                JsonUtility.FromJsonOverwrite("{\"_excludeLilToon\":false}", component);
+                Assert.That(PlayModeBuildStore.TryLoad(key,
+                    PlayModeBuildStore.ComputePolicyFingerprint(component, target)), Is.Null);
+            }
+            finally
+            {
+                PlayModeBuildStore.IdleCheck();
+                PlayModeBuildStore.Clear(key);
+                scope.TearDown();
+            }
+        }
+
         [Test]
         public void ComputePolicyFingerprintChangesWithEachMergeField()
         {
@@ -215,13 +257,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "Extra Memory must change the fingerprint");
                 SetStoredInt(component, "_extraMemoryMegabytes", defaultExtraMemory);
 
-                SetStoredBool(component, "_allowAddedShaderWork", true);
-                Assert.That(
-                    PlayModeBuildStore.ComputePolicyFingerprint(
+                foreach (var field in new[]
+                         { "_normalizeExact", "_bakeNativeTextures", "_approximateLighting", "_rankAware",
+                           "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                           "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval",
+                           "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss" })
+                {
+                    SetStoredBool(component, field, true);
+                    Assert.That(PlayModeBuildStore.ComputePolicyFingerprint(
                         component, BuildTarget.StandaloneWindows64),
-                    Is.Not.EqualTo(baseline),
-                    "Allow Added Shader Work must change the fingerprint");
-                SetStoredBool(component, "_allowAddedShaderWork", false);
+                        Is.Not.EqualTo(baseline), field);
+                    SetStoredBool(component, field, false);
+                }
+                foreach (var field in new[]
+                         { "_lightingToleranceSteps", "_normalizationQuality", "_selectionObjective",
+                           "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps",
+                           "_hdrIntensitySteps", "_hdrChromaSteps", "_normalToleranceDegrees",
+                           "_searchEffort", "_parameterMemoryMegabytes" })
+                {
+                    SetStoredInt(component, field, 1);
+                    Assert.That(PlayModeBuildStore.ComputePolicyFingerprint(
+                        component, BuildTarget.StandaloneWindows64),
+                        Is.Not.EqualTo(baseline), field);
+                    SetStoredInt(component, field, 0);
+                }
 
                 SetStoredBool(component, "_allowDrawOrderChange", false);
                 Assert.That(

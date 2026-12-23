@@ -1,7 +1,5 @@
 using System.Linq;
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEngine;
@@ -32,7 +30,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             PoiyomiReviewedInventory.AssertRoutesMatchInventory(
                 Group, routes);
 
-            var table = AtlasRouteTable.PoiyomiReviewedMainColor;
+            var table = PoiyomiAtlasTables.ReviewedMainColor;
             foreach (var row in PoiyomiReviewedInventory.Textures
                 .Where(row => row.Group == Group))
             {

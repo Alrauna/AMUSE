@@ -101,17 +101,15 @@ namespace Alrauna.Amuse.Editor.Build
         private static readonly int[] VrchatSdkUpperBound = { 4, 0, 0 };
 
         /// <summary>
-        /// The highest re-attested versions (D8 consent layer). The
-        /// 2026-11-29 source re-attestation verified NDMF 1.15.1
-        /// (docs/superpowers/investigations/2026-11-29-ndmf-1.15-reattestation.md).
-        /// The task-6 re-attestation verified NDMF 1.14.8. The verified Unity
+        /// The 2026-12-23 review verified NDMF 1.15.4 (docs/decisions.md).
+        /// The verified Unity
         /// patch of each stream is in <see cref="AdmittedUnityStreams"/>.
         /// Each per-release re-attestation moves these forward and retires
         /// consent subjects. The SDK row retired on 2026-11-06. Owner
         /// decision: SDK consent uses a fixed ceiling instead of a verified
         /// maximum, so this list does not track the SDK.
         /// </summary>
-        private static readonly int[] AttestedNdmfMax = { 1, 15, 1 };
+        private static readonly int[] AttestedNdmfMax = { 1, 15, 4 };
 
         /// <summary>
         /// Owner decision 2026-12-05: CI tests the 3.11 line, so the ceiling

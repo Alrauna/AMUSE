@@ -15,6 +15,7 @@ namespace Alrauna.Amuse.Editor.Build
         private readonly long prediction;
 
         internal long Current { get; private set; }
+        internal long TotalAllocated { get; private set; }
 
         internal AtlasByteLedger(long prediction)
         {
@@ -44,6 +45,7 @@ namespace Alrauna.Amuse.Editor.Build
                 }
 
                 Current = next;
+                TotalAllocated += bytes;
             }
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEngine;
 
@@ -218,7 +219,7 @@ namespace Alrauna.Amuse.Editor.Host
                                 material, out var semantics))
                         {
                             semantics = legacySemanticsProvider(material)
-                                ?? EvidenceGates.AllUnknown();
+                                ?? MaterialSemantics.AllUnknown();
                             byLiveMaterial.Add(material, semantics);
                         }
 

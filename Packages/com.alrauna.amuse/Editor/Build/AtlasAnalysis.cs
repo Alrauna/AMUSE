@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf.animator;
 using UnityEngine;
@@ -17,6 +18,13 @@ namespace Alrauna.Amuse.Editor.Build
     internal static class AtlasAnalysis
     {
         internal static AtlasAnalysisResult Analyze(
+            GameObject avatarRoot, CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings,
+            int maximumPageSize, int protectedMipLevelCount, AtlasBudgetLimits limits) =>
+            Capture(avatarRoot, graph, bindings, maximumPageSize, protectedMipLevelCount, limits)(null);
+
+        // Freeze the observed inputs and layout proofs. A failed acquisition can
+        // remove offers, but must not recapture changed inputs as a new baseline.
+        internal static Func<ISet<int>, AtlasAnalysisResult> Capture(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings,
@@ -24,6 +32,7 @@ namespace Alrauna.Amuse.Editor.Build
             int protectedMipLevelCount,
             AtlasBudgetLimits limits)
         {
+            var policies = new ArtistPolicyCapture().Capture(avatarRoot, graph);
             var outcomes = AtlasUseCapture.Capture(
                 avatarRoot,
                 graph,
@@ -31,9 +40,16 @@ namespace Alrauna.Amuse.Editor.Build
                 protectedMipLevelCount);
 
             var refusals = new List<AtlasUseRefusalRecord>();
-            foreach (var outcome in outcomes)
+            var admittedOutcomes = new List<AtlasUseOutcome>();
+            for (var i = 0; i < outcomes.Count; i++)
             {
-                if (outcome.Refusal != AtlasUseRefusal.None)
+                var outcome = outcomes[i];
+                if (!policies[i].Allows(Exclusion.Atlas))
+                {
+                    refusals.Add(new AtlasUseRefusalRecord(outcome.Renderer, outcome.SlotIndex,
+                        AtlasUseRefusal.ArtistPolicy, outcome.Material, outcome.MemberTexture, string.Empty));
+                }
+                else if (outcome.Refusal != AtlasUseRefusal.None)
                 {
                     refusals.Add(new AtlasUseRefusalRecord(
                         outcome.Renderer,
@@ -43,12 +59,7 @@ namespace Alrauna.Amuse.Editor.Build
                         outcome.MemberTexture,
                         outcome.Detail));
                 }
-            }
-
-            var admittedOutcomes = new List<AtlasUseOutcome>();
-            foreach (var outcome in outcomes)
-            {
-                if (outcome.Refusal == AtlasUseRefusal.None)
+                else
                 {
                     admittedOutcomes.Add(outcome);
                 }
@@ -62,24 +73,89 @@ namespace Alrauna.Amuse.Editor.Build
 
             if (uses.Count == 0)
             {
-                return new AtlasAnalysisResult(
+                return _ => new AtlasAnalysisResult(
                     outcomes,
                     admittedOutcomes,
                     uses,
                     Array.Empty<AtlasGroupPlan>(),
                     Array.Empty<AtlasBudgetVerdict>(),
-                    refusals);
+                    refusals, policies);
             }
 
-            var plans = AtlasPlacementPlanner.Plan(
-                uses,
-                maximumPageSize,
-                protectedMipLevelCount);
-            foreach (var plan in plans)
+            var rectangles = AtlasPlacementPlanner.Plan(UnityTextureFormats.Instance, uses, maximumPageSize,
+                protectedMipLevelCount, policies, admittedOutcomes.ConvertAll(o => o.Cohort));
+            var plans = new List<AtlasGroupPlan>(rectangles);
+            var islandReasons = new string[rectangles.Count];
+            var rectangleFailures = new string[rectangles.Count];
+            var alternatives = new Dictionary<int, int>();
+            for (int g = 0; g < rectangles.Count; g++)
             {
+                plans[g] = AtlasIslandLayout.Consider(rectangles[g], uses, admittedOutcomes, policies,
+                    maximumPageSize, protectedMipLevelCount, limits, out var alternative,
+                    out rectangleFailures[g], out islandReasons[g]);
+                if (alternative == null) continue;
+                alternatives.Add(g, plans.Count);
+                plans.Add(alternative);
+            }
+            var storage = new Dictionary<AtlasGroupPlan, (long Bytes, long Peak)>();
+            var admitted = AdmitOrSkip(plans, uses, protectedMipLevelCount, limits, storage);
+            for (int g = 0; g < rectangles.Count; g++)
+                if (rectangleFailures[g] != null)
+                    admitted[g] = new AtlasBudgetVerdict(AtlasUseRefusal.Layout, 0, 0);
+            int captureRefusals = refusals.Count;
+            return withdrawn =>
+            {
+                var verdicts = (AtlasBudgetVerdict[])admitted.Clone();
+                if (withdrawn != null)
+                    foreach (var index in withdrawn)
+                        verdicts[index] = new AtlasBudgetVerdict(AtlasUseRefusal.SourceAcquisitionFailed, 0, 0);
+                var selected = AtlasSelection.Choose(avatarRoot, graph, bindings, plans, uses, admittedOutcomes,
+                    policies, verdicts, storage, limits);
+                refusals.RemoveRange(captureRefusals, refusals.Count - captureRefusals);
+                CollectRefusals(rectangles.Count, plans, alternatives, verdicts, admittedOutcomes, maximumPageSize,
+                    rectangleFailures, islandReasons, refusals);
+                return new AtlasAnalysisResult(outcomes, admittedOutcomes, uses, plans, verdicts,
+                    refusals, policies, selected.Bytes, selected.Peak);
+            };
+        }
+
+        private static void CollectRefusals(int groupCount, List<AtlasGroupPlan> plans,
+            Dictionary<int, int> alternatives, AtlasBudgetVerdict[] verdicts, List<AtlasUseOutcome> admittedOutcomes,
+            int maximumPageSize, string[] rectangleFailures, string[] islandReasons, List<AtlasUseRefusalRecord> refusals)
+        {
+
+            // Alternatives overlap their parent rectangle. Report one
+            // outcome per original slot, never a rejected losing proposal.
+            // When the rectangle did not fit, report the feasible island
+            // proposal's actual budget/selection result instead.
+            for (var group = 0; group < groupCount; group++)
+            {
+                int report = group;
+                bool hasAlternative = alternatives.TryGetValue(group, out var alternative);
+                if (hasAlternative)
+                {
+                    var rectangular = verdicts[group];
+                    var packed = verdicts[alternative];
+                    // If neither fits, show the lower cost that would admit
+                    // each slot. Overflow slots still need the packed layout.
+                    bool cheaperSubset = rectangular.Refusal == AtlasUseRefusal.AvatarBudget &&
+                        packed.Refusal == AtlasUseRefusal.AvatarBudget && rectangular.ValueBytes < packed.ValueBytes;
+                    if (packed.Refusal == AtlasUseRefusal.None || plans[group].AdmittedUseIndices.Count == 0 ||
+                        rectangular.Refusal != AtlasUseRefusal.None && !cheaperSubset)
+                        report = alternative;
+                }
+                var plan = plans[report];
                 foreach (var refused in plan.RefusedUses)
                 {
                     var outcome = admittedOutcomes[refused.UseIndex];
+                    if (hasAlternative)
+                    {
+                        var other = verdicts[alternative];
+                        refusals.Add(new AtlasUseRefusalRecord(outcome.Renderer, outcome.SlotIndex,
+                            other.Refusal, outcome.Material, outcome.MemberTexture, string.Empty,
+                            other.ValueBytes, other.LimitBytes));
+                        continue;
+                    }
                     refusals.Add(new AtlasUseRefusalRecord(
                         outcome.Renderer,
                         outcome.SlotIndex,
@@ -87,24 +163,16 @@ namespace Alrauna.Amuse.Editor.Build
                         outcome.Material,
                         outcome.MemberTexture,
                         PlacementDetail(
-                            refused, outcome, maximumPageSize)));
+                            refused, outcome, maximumPageSize) +
+                        (islandReasons[group] == null ? "" : " " + islandReasons[group])));
                 }
-            }
-
-            var verdicts = AdmitOrSkip(
-                plans,
-                uses,
-                protectedMipLevelCount,
-                limits);
-            for (var group = 0; group < plans.Count; group++)
-            {
-                var verdict = verdicts[group];
+                var verdict = verdicts[report];
                 if (verdict.Refusal == AtlasUseRefusal.None)
                 {
                     continue;
                 }
 
-                foreach (var useIndex in plans[group].AdmittedUseIndices)
+                foreach (var useIndex in plan.AdmittedUseIndices)
                 {
                     var outcome = admittedOutcomes[useIndex];
                     refusals.Add(new AtlasUseRefusalRecord(
@@ -116,19 +184,11 @@ namespace Alrauna.Amuse.Editor.Build
                         verdict.Refusal == AtlasUseRefusal.SingleSourceGroup
                             ? AtlasRefusalDetail.SingleSourceGroup(
                                 outcome.MemberTexture)
-                            : string.Empty,
+                            : verdict.Refusal == AtlasUseRefusal.Layout ? rectangleFailures[group] : string.Empty,
                         verdict.ValueBytes,
                         verdict.LimitBytes));
                 }
             }
-
-            return new AtlasAnalysisResult(
-                outcomes,
-                admittedOutcomes,
-                uses,
-                plans,
-                verdicts,
-                refusals);
         }
 
         /// <summary>
@@ -138,11 +198,11 @@ namespace Alrauna.Amuse.Editor.Build
         /// the source and add memory. A skipped group adds no bytes to
         /// the avatar sum. The verdicts keep plan order.
         /// </summary>
-        private static IReadOnlyList<AtlasBudgetVerdict> AdmitOrSkip(
+        private static AtlasBudgetVerdict[] AdmitOrSkip(
             IReadOnlyList<AtlasGroupPlan> plans,
             IReadOnlyList<CapturedAtlasUse> uses,
             int protectedMipLevelCount,
-            AtlasBudgetLimits limits)
+            AtlasBudgetLimits limits, Dictionary<AtlasGroupPlan, (long Bytes, long Peak)> storage)
         {
             var verdicts = new AtlasBudgetVerdict[plans.Count];
             var admittable = new List<AtlasGroupPlan>(plans.Count);
@@ -170,7 +230,7 @@ namespace Alrauna.Amuse.Editor.Build
                 admittable,
                 uses,
                 protectedMipLevelCount,
-                limits);
+                limits, storage);
             for (var index = 0; index < admitted.Count; index++)
             {
                 verdicts[admittableIndices[index]] = admitted[index];
@@ -210,7 +270,7 @@ namespace Alrauna.Amuse.Editor.Build
                     page.Height,
                     page.Format,
                     page.MipCount,
-                    page.Placements.Count));
+                    page.Placements.Count, page.Compact, page.ExactTail));
                 foreach (var placement in page.Placements)
                 {
                     foreach (var useIndex in placement.UseIndices)
@@ -228,7 +288,7 @@ namespace Alrauna.Amuse.Editor.Build
                     entry.Height,
                     entry.Format,
                     entry.MipCount,
-                    entry.Placements.Count,
+                    entry.Placements.Count, entry.Compact, entry.ExactTail,
                     companionPage.Property,
                     companionPage.MainPageIndex));
             }
@@ -254,11 +314,11 @@ namespace Alrauna.Amuse.Editor.Build
                 plan.Key.ShaderRowName,
                 plan.Pages.Count,
                 plan.AdmittedUseIndices.Count,
-                AtlasBudget.GroupRetainedBytes(plan),
+                AtlasBudget.GroupRetainedBytes(UnityTextureFormats.Instance, plan),
                 sources.Count,
-                AtlasBudget.SourceBytes(plan, analysis.Uses),
+                AtlasBudget.SourceBytes(UnityTextureFormats.Instance, plan, analysis.Uses),
                 pages,
-                members);
+                members, plan.Pages.Count != 0 && plan.Pages[0].Compact);
         }
 
         private static string PlacementDetail(

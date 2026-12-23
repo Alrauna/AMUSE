@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Build;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Runtime;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -16,10 +16,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
     /// Shared-material mode against the real installed d4rk. Two skinned
-    /// renderers that d4rk merges hold lilToon slots that differ in one
-    /// table color, so AMUSE gives both one generated material, and
-    /// d4rk then merges them into one renderer with one slot. Spec
-    /// sections 6.2 and 6.4.
+    /// renderers have distinct lilToon materials differing in an inactive
+    /// setting. AMUSE gives both one stock material, then d4rk merges them.
     /// <para>
     /// The tests are gated by <see cref="VendorOptInGate.DaoIntegration"/>
     /// because d4rk writes and deletes project-level output under
@@ -120,7 +118,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var root = NewAvatar(_scope, "AMUSE d4rk shared pair");
             try
             {
-                var sources = AddRedBluePair(_scope, root, "shared pair");
+                var sources = AddEquivalentPair(_scope, root, "shared pair");
                 var before = AtlasEndToEndTests.RenderQuad(sources.A);
                 var digests = sources.Digests();
 
@@ -140,9 +138,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "d4rk merges the two renderers into one");
                 Assert.That(renderers[0].sharedMaterials, Has.Length.EqualTo(1),
                     "the two slots of one shared material become one slot");
-                StringAssert.StartsWith(
-                    MergeShaderSource.ShaderNamePrefix,
-                    renderers[0].sharedMaterials[0].shader.name);
+                Assert.That(renderers[0].sharedMaterial.shader, Is.SameAs(sources.Materials[0].shader));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderers[0])),
@@ -175,7 +171,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             try
             {
                 SetEmptyAnimationLayers(root);
-                var sources = AddRedBluePair(_scope, root, "d4rk first");
+                var sources = AddEquivalentPair(_scope, root, "d4rk first");
                 var before = AtlasEndToEndTests.RenderQuad(sources.A);
                 var digests = sources.Digests();
 
@@ -202,6 +198,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         UnityEngine.Rendering.VertexAttribute.TexCoord0) + ", refusals: " +
                     string.Join("; ", state.MergeUseRefusals.Select(
                         record => record.Refusal + " " + record.Detail)));
+                Assert.That(renderers[0].sharedMaterial.shader, Is.SameAs(sources.Materials[0].shader));
+                Assert.That(state.MergeGroups.Single().Mode, Is.EqualTo(MergeGroupMode.WithinRenderer));
                 Assert.That(
                     AtlasEndToEndTests.LargestChannelDifference(
                         before, AtlasEndToEndTests.RenderQuad(renderers[0])),
@@ -312,30 +310,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
-        /// <summary>
-        /// Renderer A on the left half of the unit square with a red
-        /// hidden-fallback lilToon slot, and renderer B on the right half
-        /// with a blue one.
-        /// </summary>
-        internal static Sources AddRedBluePair(
+        private static Sources AddEquivalentPair(
             GatedObjects scope, GameObject root, string name)
         {
             var sources = new Sources();
-            var red = NewHiddenFallbackLilToon(scope, name + " red", new Color(0.9f, 0.1f, 0.1f, 1f));
-            var blue = NewHiddenFallbackLilToon(scope, name + " blue", new Color(0.1f, 0.2f, 0.9f, 1f));
-            sources.A = AddSkinnedHalf(scope, root, "A", false, 1, red);
-            sources.B = AddSkinnedHalf(scope, root, "B", true, 1, blue);
+            var first = NewHiddenFallbackLilToon(scope, name + " first", Color.red);
+            var second = NewHiddenFallbackLilToon(scope, name + " second", Color.red);
+            second.SetFloat("_Main2ndTexAngle", 0.5f);
+            sources.A = AddSkinnedHalf(scope, root, "A", false, 1, first);
+            sources.B = AddSkinnedHalf(scope, root, "B", true, 1, second);
             sources.Meshes.Add(sources.A.sharedMesh);
             sources.Meshes.Add(sources.B.sharedMesh);
-            sources.Materials.Add(red);
-            sources.Materials.Add(blue);
+            sources.Materials.Add(first);
+            sources.Materials.Add(second);
             return sources;
         }
 
-        /// <summary>
-        /// An opaque lilToon 2.4.1 material whose VRChat fallback is
-        /// hidden, so its color may differ inside a generated group.
-        /// </summary>
         internal static Material NewHiddenFallbackLilToon(
             GatedObjects scope, string name, Color color)
         {
@@ -343,6 +333,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AssetDatabase.GUIDToAssetPath(LilToonSourceAttestation.SupportedShaderGuid));
             var material = scope.Track(new Material(shader) { name = name });
             material.SetColor("_Color", color);
+            material.SetFloat("_UseMain2ndTex", 0f);
             material.SetOverrideTag("VRCFallback", "Hidden");
             return material;
         }

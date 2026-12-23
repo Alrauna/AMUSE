@@ -4,10 +4,12 @@ using System.Globalization;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Runtime;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.DryRun;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Presets;
 
 namespace Alrauna.Amuse.Editor
@@ -42,6 +44,7 @@ namespace Alrauna.Amuse.Editor
         /// session, like the states above. It starts open.
         /// </summary>
         private bool _mergeSettingsOpen = true;
+        private bool _materialProtectionOpen;
 
         /// <summary>
         /// The two foldout states live in the editor session, like
@@ -64,7 +67,11 @@ namespace Alrauna.Amuse.Editor
         /// for. A changed key or Refresh computes again.
         /// </summary>
         private AtlasPreviewResult _atlasPreview;
-        private string _atlasPreviewKey;
+        private string _materialPreviewKey;
+        private MaterialAppearance _appearance;
+        private (Renderer Renderer, int Slot, Material Material) _inspected;
+        private string _inspectionSection;
+        private bool _reverse;
 
         /// <summary>
         /// The Material Merging view states live in the editor session,
@@ -74,8 +81,8 @@ namespace Alrauna.Amuse.Editor
         /// </summary>
         private bool _mergeTransformationsOpen = true;
         private bool _mergeRefusalsOpen;
+        private bool _nativeRefusalsOpen;
         private MergePreviewResult _mergePreview;
-        private string _mergePreviewKey;
 
         /// <summary>
         /// The current dry run instance. It owns its own renderer
@@ -123,6 +130,7 @@ namespace Alrauna.Amuse.Editor
             _dryRun = null;
             _atlasPreview = null;
             _mergePreview = null;
+            CloseAppearance();
         }
 
         internal void OnBeforeAssemblyReload()
@@ -131,6 +139,7 @@ namespace Alrauna.Amuse.Editor
             _dryRun = null;
             _atlasPreview = null;
             _mergePreview = null;
+            CloseAppearance();
         }
 
         internal void OnPlayModeStateChanged(PlayModeStateChange stateChange)
@@ -141,6 +150,7 @@ namespace Alrauna.Amuse.Editor
                 _dryRun = null;
                 _atlasPreview = null;
                 _mergePreview = null;
+                CloseAppearance();
             }
         }
 
@@ -261,11 +271,13 @@ namespace Alrauna.Amuse.Editor
             OnMergingToggleDrawnForTest?.Invoke(mergeSwitch.boolValue);
             serializedObject.ApplyModifiedProperties();
 
+            DrawMaterialProtection();
             DrawMaterialTransformations();
 
             if (DrawSettings())
             {
                 DrawAlphaSeparatorSettings();
+                DrawSelectionSettings();
                 DrawAtlasSettings();
                 DrawMergeSettings();
             }
@@ -273,6 +285,31 @@ namespace Alrauna.Amuse.Editor
             if (AmuseBuildStatusStore.TryGet(out var status))
             {
                 EditorGUILayout.HelpBox(status, MessageType.None);
+            }
+        }
+
+        private void DrawMaterialProtection()
+        {
+            _materialProtectionOpen = EditorGUILayout.Foldout(_materialProtectionOpen,
+                "Material Protection", EditorStyles.foldoutHeader);
+            if (!_materialProtectionOpen) return;
+            using (new EditorGUI.IndentLevelScope())
+            {
+                EditorGUILayout.HelpBox("These rules apply after alpha separation. Add AMUSE Material Policy " +
+                    "to an object to protect its whole branch or adjust its quality.", MessageType.Info);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_protectFacialBindings"),
+                    new GUIContent("Protect Eyes and Face", "Use the avatar's eye, eyelid and viseme bindings."));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_excludeLilToon"),
+                    new GUIContent("Exclude lilToon"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_excludePoiyomi"));
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_protectedRenderers"), true);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_protectedMaterials"), true);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_protectedTextures"), true);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_materialGroups"), true);
+                EditorGUILayout.HelpBox("Use matching positive Preferred Group numbers to favor a group. " +
+                    "Isolated Groups can only combine with the same number. Zero is the default. " +
+                    "Conflicting restrictions keep the slot unchanged.", MessageType.None);
+                serializedObject.ApplyModifiedProperties();
             }
         }
 
@@ -297,6 +334,7 @@ namespace Alrauna.Amuse.Editor
             {
                 if (!_materialTransformationsOpen)
                 {
+                    CloseAppearance();
                     return;
                 }
 
@@ -320,6 +358,23 @@ namespace Alrauna.Amuse.Editor
                     _dryRunCompletedLatched = false;
                     _atlasPreview = null;
                     _mergePreview = null;
+                    CloseAppearance();
+                }
+
+                if (Event.current.type == EventType.Layout && optimizer != null &&
+                    (_atlasTransformationsOpen || _mergeTransformationsOpen || _appearance != null))
+                {
+                    var buildTarget = EditorUserBuildSettings.activeBuildTarget;
+                    var key = _mergeTransformationsOpen ? MergePreview.InputKey(optimizer, buildTarget)
+                        : AtlasPreview.InputKey(optimizer, buildTarget);
+                    if (_materialPreviewKey != key)
+                    {
+                        CloseAppearance();
+                        _atlasPreview = null;
+                        _mergePreview = null;
+                        _materialPreviewKey = key;
+                    }
+                    ApplyInspection(optimizer, buildTarget);
                 }
 
                 DrawAlphaSeparatorTransformations(
@@ -487,6 +542,7 @@ namespace Alrauna.Amuse.Editor
             OnFoldoutHeaderDrawnForTest?.Invoke("Atlasing");
             if (!_atlasTransformationsOpen || optimizer == null)
             {
+                CloseAppearance("Atlas");
                 return;
             }
 
@@ -497,8 +553,7 @@ namespace Alrauna.Amuse.Editor
             if (Event.current.type == EventType.Layout)
             {
                 var activeTarget = EditorUserBuildSettings.activeBuildTarget;
-                var key = AtlasPreview.InputKey(optimizer, activeTarget);
-                if (_atlasPreview == null || key != _atlasPreviewKey)
+                if (_atlasPreview == null)
                 {
                     try
                     {
@@ -515,8 +570,6 @@ namespace Alrauna.Amuse.Editor
                         Debug.LogException(e);
                         _atlasPreview = AtlasPreviewResult.Error();
                     }
-
-                    _atlasPreviewKey = key;
                 }
             }
 
@@ -556,6 +609,10 @@ namespace Alrauna.Amuse.Editor
                     pageCount,
                     pageBytes),
                 EditorStyles.wordWrappedLabel);
+            if (preview.PageSets.Count > 0)
+                EditorGUILayout.LabelField("Pages and mesh copies: up to " + AmuseReports.ByteSizePhrase(preview.AddedBytes) +
+                    ". Estimated temporary atlas peak: " + AmuseReports.ByteSizePhrase(preview.EditorPeak) +
+                    ". Strict fallback required. Atlasing alone removes no slots.", EditorStyles.wordWrappedMiniLabel);
 
             foreach (var pageSet in preview.PageSets)
             {
@@ -599,6 +656,8 @@ namespace Alrauna.Amuse.Editor
             OnFoldoutHeaderDrawnForTest?.Invoke("Material Merging");
             if (!_mergeTransformationsOpen || optimizer == null)
             {
+                CloseAppearance("Native");
+                CloseAppearance("Merge");
                 return;
             }
 
@@ -609,8 +668,7 @@ namespace Alrauna.Amuse.Editor
             if (Event.current.type == EventType.Layout)
             {
                 var activeTarget = EditorUserBuildSettings.activeBuildTarget;
-                var key = MergePreview.InputKey(optimizer, activeTarget);
-                if (_mergePreview == null || key != _mergePreviewKey)
+                if (_mergePreview == null)
                 {
                     try
                     {
@@ -625,8 +683,6 @@ namespace Alrauna.Amuse.Editor
                         Debug.LogException(e);
                         _mergePreview = MergePreviewResult.Error();
                     }
-
-                    _mergePreviewKey = key;
                 }
             }
 
@@ -650,19 +706,42 @@ namespace Alrauna.Amuse.Editor
                 return;
             }
 
-            long addedBytes = 0;
-            foreach (var group in preview.Groups)
+            EditorGUILayout.LabelField("Direct slot reduction: " + preview.DirectSlots +
+                ". Additional slots conditional on d4rk: " + preview.ConditionalSlots + ".", EditorStyles.wordWrappedLabel);
+            if (preview.NativeLines.Count > 0)
             {
-                addedBytes += group.AddedBytes;
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField("Native transformations", EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField("Added texture storage: " + AmuseReports.ByteSizePhrase(preview.NativeBytes) +
+                        ". Original textures may stay in memory.", EditorStyles.wordWrappedMiniLabel);
+                    int end = preview.FirstChange + preview.ChangeCount;
+                    for (int i = preview.FirstChange; i < end; i++)
+                    {
+                        var line = preview.NativeLines[i];
+                        if (line.StartsWith("Review:", StringComparison.Ordinal)) EditorGUILayout.HelpBox(line, MessageType.Warning);
+                        else EditorGUILayout.LabelField(line, EditorStyles.wordWrappedLabel);
+                    }
+                    foreach (var use in preview.NativeSlots) DrawInspection("Native", use);
+                    var refusals = preview.NativeLines.Count - preview.ChangeCount;
+                    if (refusals > 0)
+                    {
+                        _nativeRefusalsOpen = EditorGUILayout.Foldout(_nativeRefusalsOpen,
+                            "Kept inputs and rejected alternatives (" + refusals + ")", true);
+                        if (_nativeRefusalsOpen)
+                            for (int i = 0; i < preview.NativeLines.Count; i++)
+                                if (i < preview.FirstChange || i >= end)
+                                    EditorGUILayout.LabelField(preview.NativeLines[i], EditorStyles.wordWrappedLabel);
+                    }
+                }
             }
-
-            EditorGUILayout.LabelField(
-                RowText.MergeSummarySentence(
-                    preview.MergedSlotCount,
-                    preview.SlotCount,
-                    preview.Groups.Count,
-                    addedBytes),
-                EditorStyles.wordWrappedLabel);
+            if (!optimizer.MaterialMergingEnabled)
+            {
+                EditorGUILayout.LabelField("Material Merging is off. No slots will be joined.", EditorStyles.wordWrappedLabel);
+                return;
+            }
+            EditorGUILayout.LabelField(RowText.MergeSummarySentence(preview.MergedSlotCount, preview.SlotCount,
+                preview.Groups.Count, preview.MeshBytes), EditorStyles.wordWrappedLabel);
 
             for (var index = 0; index < preview.Groups.Count; index++)
             {
@@ -685,17 +764,90 @@ namespace Alrauna.Amuse.Editor
                 }
             }
 
-            if (preview.Groups.Count == 0 && preview.Refusals.Count == 0)
+            if (preview.SlotCount == 0)
             {
                 EditorGUILayout.LabelField(RowText.NoRenderersSentence());
             }
         }
 
+        private (string Section, (Renderer Renderer, int Slot, Material Material) Use, bool Reverse, bool Close)?
+            _pendingInspection;
+
+        private void ApplyInspection(AmuseAvatarOptimizer optimizer, BuildTarget buildTarget)
+        {
+            if (!_pendingInspection.HasValue) return;
+            var request = _pendingInspection.Value;
+            CloseAppearance();
+            if (request.Close) return;
+            _appearance = MaterialAppearance.Capture(optimizer, buildTarget, request.Use, request.Reverse);
+            _inspectionSection = request.Section;
+            _inspected = request.Use;
+            _reverse = request.Reverse;
+        }
+
+        private void DrawInspection(string section, (Renderer Renderer, int Slot, Material Material) use)
+        {
+            if (use.Renderer == null || use.Material == null) return;
+            var active = _appearance != null && _inspectionSection == section && _inspected.Equals(use);
+            var label = (active ? "Close comparison" : "Before / After") + "  ·  " + use.Renderer.name + "  /  Slot " + use.Slot;
+            OnButtonDrawnForTest?.Invoke(label);
+            if (GUILayout.Button(label) || ButtonClickOverrideForTest?.Invoke(label) == true)
+            {
+                // A comparison adds layout controls. Never change the row
+                // structure between Layout and its corresponding Repaint.
+                _pendingInspection = (section, use, false, active);
+                RequestHostRepaint();
+            }
+            if (!active) return;
+            if (_appearance.Refusal != null)
+            {
+                EditorGUILayout.HelpBox(_appearance.Refusal, MessageType.Warning);
+                return;
+            }
+            var space = GUILayoutUtility.GetAspectRect(2, GUILayout.MaxHeight(256 + EditorGUIUtility.singleLineHeight));
+            if (Event.current.type == EventType.Repaint)
+            {
+                var width = Mathf.Floor((space.width - 4) * .5f);
+                DrawStill(space.x, width, "Before", _appearance.Before);
+                DrawStill(space.x + width + 4, width, "After", _appearance.After);
+            }
+            EditorGUILayout.LabelField("Default material on the source submesh, in local space. " +
+                "This still does not show animation, skinning or the fallback shader.", EditorStyles.wordWrappedMiniLabel);
+            if (GUILayout.Button(_reverse ? "View front" : "View back"))
+            {
+                _pendingInspection = (section, use, !_reverse, false);
+                RequestHostRepaint();
+            }
+
+            void DrawStill(float x, float width, string caption, Texture2D image)
+            {
+                float line = EditorGUIUtility.singleLineHeight;
+                GUI.Label(new Rect(x, space.y, width, line), caption, EditorStyles.boldLabel);
+                GUI.DrawTexture(new Rect(x, space.y + line, width, space.height - line), image, ScaleMode.ScaleToFit);
+            }
+        }
+
+        private void CloseAppearance(string section = null)
+        {
+            // A different comparison can be queued while these stills are visible.
+            if (section == null || _pendingInspection?.Section == section) _pendingInspection = null;
+            if (section != null && _inspectionSection != section) return;
+            _inspectionSection = null;
+            _appearance?.Dispose();
+            _appearance = null;
+            _inspected = default;
+        }
+
+        private static void MaterialWarning(string message)
+        {
+            EditorGUILayout.HelpBox(message, MessageType.Warning);
+            OnHelpBoxDrawnForTest?.Invoke(message, MessageType.Warning);
+        }
+
         /// <summary>
-        /// One merge group as a box: the title, the mode and stage, the
-        /// texture routes, the added memory, then the slot rows.
+        /// One stock merge group with its mode, cost and slot rows.
         /// </summary>
-        private static void DrawMergeGroup(int index, MergeGroupRecord group)
+        private void DrawMergeGroup(int index, MergeGroupRecord group)
         {
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
@@ -703,18 +855,16 @@ namespace Alrauna.Amuse.Editor
                     "Group " + index + ": " + group.ShaderRowName,
                     EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(
-                    RowText.MergeModeSentence(group.Mode) + " " +
-                    RowText.MergeStageSentence(group.Stage),
+                    RowText.MergeModeSentence(group.Mode),
                     EditorStyles.wordWrappedMiniLabel);
-                EditorGUILayout.LabelField(
-                    AmuseReports.TextureRoutesSentence(group.TextureRoutes),
-                    EditorStyles.wordWrappedMiniLabel);
+                if (group.OrderReview != null) EditorGUILayout.HelpBox(group.OrderReview, MessageType.Warning);
                 EditorGUILayout.LabelField(
                     "Adds " + AmuseReports.ByteSizePhrase(group.AddedBytes));
+                EditorGUILayout.LabelField("Direct slot reduction: " + group.DirectSlotReduction);
                 if (group.D4rkDependent)
                 {
                     EditorGUILayout.LabelField(
-                        RowText.MergeD4rkDependentSentence(),
+                        "Additional slots conditional on d4rk: " + group.ConditionalSlotReduction,
                         EditorStyles.wordWrappedMiniLabel);
                 }
 
@@ -722,6 +872,7 @@ namespace Alrauna.Amuse.Editor
                 {
                     var use = group.Uses[id];
                     DrawAtlasSlotFields(use.Renderer, use.Material, id > 0);
+                    if (!_mergePreview.NativeSlots.Contains(use)) DrawInspection("Merge", use);
                 }
             }
 
@@ -752,7 +903,7 @@ namespace Alrauna.Amuse.Editor
         /// One page set as a box: the title, one line per page, the
         /// added memory, then the member rows beside a select button.
         /// </summary>
-        private static void DrawAtlasPageSet(AtlasPageSet pageSet)
+        private void DrawAtlasPageSet(AtlasPageSet pageSet)
         {
             OnAtlasPageSetDrawnForTest?.Invoke(pageSet);
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -765,7 +916,7 @@ namespace Alrauna.Amuse.Editor
                 {
                     EditorGUILayout.LabelField(
                         AmuseReports.AtlasPageLine(index, pageSet.Pages[index]),
-                        EditorStyles.miniLabel);
+                        EditorStyles.wordWrappedMiniLabel);
                 }
 
                 EditorGUILayout.LabelField(
@@ -792,6 +943,7 @@ namespace Alrauna.Amuse.Editor
                             var member = pageSet.Members[index];
                             DrawAtlasSlotFields(
                                 member.Renderer, member.Material, index > 0);
+                            DrawInspection("Atlas", (member.Renderer, member.SlotIndex, member.Material));
                         }
                     }
 
@@ -1026,8 +1178,8 @@ namespace Alrauna.Amuse.Editor
             "onto shared atlas pages and rewrites the mesh UVs. " +
             "It is experimental and off by default. " +
             "Materials that AMUSE cannot prove keep their textures " +
-            "and get a report line. This version does not reduce " +
-            "draw calls. Texture memory can grow. Turn this on to " +
+            "and get a report line. Turn on Material Merging to combine " +
+            "matching slots. Texture memory can grow. Turn this on to " +
             "atlas this avatar. While it is off, nothing is analyzed, " +
             "moved, or reported for the feature.");
 
@@ -1037,8 +1189,7 @@ namespace Alrauna.Amuse.Editor
         /// </summary>
         private static readonly GUIContent MergingSwitchContent = new GUIContent(
             "Material Merging (Experimental)",
-            "Merges supported materials into fewer materials, so the " +
-            "avatar needs fewer draw calls. It is experimental and off " +
+            "Merges compatible slots, which can reduce draw calls. It is experimental and off " +
             "by default. Materials that AMUSE cannot prove stay as they " +
             "are and get a report line. Presets do not change this " +
             "switch. While it is off, nothing is analyzed, merged, or " +
@@ -1046,19 +1197,58 @@ namespace Alrauna.Amuse.Editor
 
         private static readonly GUIContent ExtraMemoryContent = new GUIContent(
             "Extra Memory (MB)",
-            "The most memory, in MB, that merging may add to this " +
-            "avatar. Texture pages and added vertices count toward it. " +
-            "A merge that needs more memory does not happen and gets " +
-            "a report line. The value 0 allows only merges that add " +
-            "no memory. The largest value is 500.");
+            "The combined allowance for atlas pages, native textures and extra mesh data. " +
+            "Zero allows no growth. One MB is 1,048,576 bytes.");
 
-        private static readonly GUIContent AllowAddedShaderWorkContent = new GUIContent(
-            "Allow Added Shader Work",
-            "Turn this on to allow a merge in which a material runs " +
-            "shader code it did not run before. The GPU can then do " +
-            "more work for that material. Off keeps such materials " +
-            "apart. No lilToon merge adds shader work, so this " +
-            "setting changes no lilToon merge.");
+        private static readonly string[] ObjectiveNames = { "Balanced", "Rendering", "Memory" };
+        private static readonly string[] EffortNames = { "Fast", "Thorough" };
+
+        private void DrawSelectionSettings()
+        {
+            using (new EditorGUI.IndentLevelScope(2))
+            {
+                var previousWidth = EditorGUIUtility.labelWidth;
+                EditorGUIUtility.labelWidth = Mathf.Max(previousWidth, 180);
+                EditorGUILayout.LabelField("Material Selection", EditorStyles.boldLabel);
+                Choice("_selectionObjective", "Objective", ObjectiveNames);
+                Choice("_searchEffort", "Search Effort", EffortNames);
+                EditorGUILayout.PropertyField(serializedObject.FindProperty("_rankAware"),
+                    new GUIContent("Favor Rank Thresholds", "Favor reachable Windows material and texture " +
+                        "category thresholds. This cannot predict the overall VRChat rank."));
+                Memory("_extraMemoryMegabytes", ExtraMemoryContent);
+                Memory("_parameterMemoryMegabytes", new GUIContent("Parameter Maps (MB)",
+                    "Part of Extra Memory, not in addition. Safe allows no growth. " +
+                    "A budget alone does not authorize new maps."));
+                EditorGUIUtility.labelWidth = previousWidth;
+            }
+            serializedObject.ApplyModifiedProperties();
+
+            void Choice(string name, string label, string[] choices)
+            {
+                var property = serializedObject.FindProperty(name);
+                WarnWhenOutOfBand(label, property.intValue, 0, choices.Length - 1);
+                EditorGUI.BeginChangeCheck();
+                var value = EditorGUILayout.Popup(label, property.intValue, choices);
+                if (EditorGUI.EndChangeCheck()) property.intValue = value;
+            }
+
+            void Memory(string name, GUIContent label)
+            {
+                const int max = AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes;
+                var property = serializedObject.FindProperty(name);
+                WarnWhenOutOfBand(label.text, property.intValue, 0, max);
+                EditorGUI.BeginChangeCheck();
+                var value = EditorGUILayout.DelayedIntField(label, Mathf.Clamp(property.intValue, 0, max));
+                if (EditorGUI.EndChangeCheck()) property.intValue = Mathf.Clamp(value, 0, max);
+            }
+        }
+
+        private static readonly GUIContent BakeNativeContent = new GUIContent(
+            "Bake Native Textures",
+            "Fold a binary backlight tint or shadow strength into an existing " +
+            "texture input. AMUSE checks every mip level. Baking alone never disables streaming.");
+
+        private static readonly string[] NativeQualityNames = { "Safe", "Normal", "Aggressive" };
 
         private static readonly GUIContent AllowDrawOrderChangeContent = new GUIContent(
             "Allow Draw Order Change",
@@ -1082,7 +1272,8 @@ namespace Alrauna.Amuse.Editor
             "How many of the largest mipmap levels each page copies " +
             "from the source without a change. More levels need " +
             "wider page borders, so the pages grow. The default of " +
-            "1 protects the level that shows at normal distances.");
+            "1 protects the level that shows at normal distances. UV islands and competing " +
+            "rectangles also require exact lower mips.");
 
         /// <summary>
         /// The Alpha Separator master row copy. The promise of a later
@@ -1467,11 +1658,7 @@ namespace Alrauna.Amuse.Editor
         }
 
         /// <summary>
-        /// The Merge Settings foldout. It holds the merge budget and
-        /// the two merge permissions under the Advanced Settings
-        /// reveal, after the Atlas Settings. A stored Extra Memory
-        /// value outside its range draws the out-of-band warning. The
-        /// control writes only when the user changes it.
+        /// The Merge Settings foldout holds the stock transformation permissions.
         /// </summary>
         private void DrawMergeSettings()
         {
@@ -1492,38 +1679,90 @@ namespace Alrauna.Amuse.Editor
                     var rowIndent = EditorGUI.IndentedRect(
                         new Rect(0f, 0f, 0f, 0f)).x;
                     EditorGUIUtility.labelWidth = AlphaSeparatorLabelWidth(
-                        EditorStyles.label.CalcSize(ExtraMemoryContent).x,
+                        EditorStyles.label.CalcSize(AllowDrawOrderChangeContent).x,
                         rowIndent,
                         EditorGUIUtility.currentViewWidth - rowIndent);
-                    var extraMemory = serializedObject.FindProperty(
-                        "_extraMemoryMegabytes");
-                    WarnWhenOutOfBand(
-                        ExtraMemoryContent.text,
-                        extraMemory.intValue,
-                        0,
-                        AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes);
-                    EditorGUI.BeginChangeCheck();
-                    var megabytes = EditorGUILayout.DelayedIntField(
-                        ExtraMemoryContent,
-                        Mathf.Clamp(
-                            extraMemory.intValue,
-                            0,
-                            AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes));
-                    if (EditorGUI.EndChangeCheck())
+                    EditorGUILayout.HelpBox("Native transformations are independent of Material Merging. " +
+                        "Presets change quality, not these permissions or your limits.", MessageType.Info);
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_normalizeExact"),
+                        new GUIContent("Normalize Exact", "Share inactive settings or replace a verified uniform shadow mask with its equivalent strength."));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_packNativeChannels"),
+                        new GUIContent("Pack Native Channels", "Share compatible Poiyomi shadow and second MatCap masks without resampling or losing mip streaming."));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_generateParameterMaps"),
+                        new GUIContent("Generate Parameter Maps", "Encode static lilToon shadow strengths at existing UV0 coordinates. Uses the Parameter Maps limit inside Extra Memory."));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowNativeShaderWork"),
+                        new GUIContent("Allow Added Shader Work", "Permit a new native texture sample. This does not authorize a new texture or shader."));
+                    if (serializedObject.FindProperty("_generateParameterMaps").boolValue)
                     {
-                        extraMemory.intValue = Mathf.Clamp(
-                            megabytes,
-                            0,
-                            AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes);
+                        if (!serializedObject.FindProperty("_allowNativeShaderWork").boolValue)
+                            MaterialWarning("Parameter maps need Allow Added Shader Work for the extra sample.");
+                        if (serializedObject.FindProperty("_parameterMemoryMegabytes").intValue == 0 ||
+                            serializedObject.FindProperty("_extraMemoryMegabytes").intValue == 0)
+                            MaterialWarning("Parameter maps need space in both Parameter Maps and Extra Memory.");
                     }
-                    EditorGUIUtility.labelWidth = previousWidth;
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_foldStaticLayers"),
+                        new GUIContent("Fold Static Layers", "Combine non-overlapping point-sampled lilToon second and third layers at every mip. Keeps the base texture and lighting intact."));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_simplifyStaticEffects"),
+                        new GUIContent("Simplify Static Effects", "Disable transparent second layers or zero backlight on reviewed lilToon materials."));
+                    using (new EditorGUI.IndentLevelScope())
+                    using (new EditorGUI.DisabledScope(!serializedObject.FindProperty("_simplifyStaticEffects").boolValue))
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowApproximateRemoval"),
+                            new GUIContent("Allow Approximate Removal", "Also remove weak backlight within Backlight RGB limits. Safe remains exact."));
+                    EditorGUILayout.PropertyField(serializedObject.FindProperty("_bakeNativeTextures"),
+                        BakeNativeContent);
+                    using (new EditorGUI.IndentLevelScope())
+                    using (new EditorGUI.DisabledScope(!serializedObject.FindProperty("_bakeNativeTextures").boolValue))
+                    {
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowResampling"),
+                            new GUIContent("Allow Resampling", "Filter linear texels to rebuild mip levels. This does not allow a smaller texture."));
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowDownscaling"),
+                            new GUIContent("Allow Downscaling", "Try half resolution. Without resampling, AMUSE can only reuse existing mip levels."));
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowRecompression"),
+                            new GUIContent("Allow Recompression", "Try desktop block compression and check the decoded result at every mip."));
+                        EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowStreamingLoss"),
+                            new GUIContent("Allow Streaming Loss", "Allow a non-streaming bake of a fully available streaming input. This can increase memory use."));
+                        if (serializedObject.FindProperty("_bakeNativeTextures").boolValue &&
+                            serializedObject.FindProperty("_allowStreamingLoss").boolValue)
+                            MaterialWarning("Review streaming loss: a baked texture may remain fully resident.");
+                    }
+                    var approximate = serializedObject.FindProperty("_approximateLighting");
+                    EditorGUILayout.PropertyField(approximate, new GUIContent("Approximate Lighting",
+                        "Allow changes to the monochrome lighting mix only. This is not a pixel error limit."));
+                    var quality = serializedObject.FindProperty("_normalizationQuality");
+                    WarnWhenOutOfBand("Quality", quality.intValue, 0, 2);
+                    EditorGUI.BeginChangeCheck();
+                    var selected = EditorGUILayout.Popup("Quality", quality.intValue, NativeQualityNames);
+                    if (EditorGUI.EndChangeCheck()) quality.intValue = selected;
+                    if (approximate.boolValue)
+                    {
+                        var steps = serializedObject.FindProperty("_lightingToleranceSteps");
+                        WarnWhenOutOfBand("Lighting Limit", steps.intValue, 0, 255);
+                        EditorGUILayout.PropertyField(steps, new GUIContent("Lighting Limit (1/255)",
+                            "Safe allows no change. Normal uses half the limit. Aggressive uses the full limit."));
+                    }
+                    EditorGUILayout.LabelField("Native approximation limits", EditorStyles.boldLabel);
+                    EditorGUILayout.HelpBox("Nonzero values opt in per input. Safe allows no change. Normal uses half, " +
+                        "Aggressive the full limit. These are input differences, not final pixel limits.", MessageType.Info);
+                    Limit("_maskToleranceSteps", "Shadow strength", "Absolute change in shadow strength including the sampled mask.");
+                    Limit("_roughnessToleranceSteps", "Roughness", "Squared perceptual roughness.");
+                    Limit("_displayToleranceSteps", "Backlight RGB", "Perceptual OKLab distance.");
+                    Limit("_hdrIntensitySteps", "HDR intensity", "Relative change in the sum of linear RGB.");
+                    Limit("_hdrChromaSteps", "HDR chromaticity", "Total variation of normalized linear RGB.");
+                    Limit("_normalToleranceDegrees", "Normal angle", "Decoded tangent-space angle.", 180);
 
-                    EditorGUILayout.PropertyField(
-                        serializedObject.FindProperty("_allowAddedShaderWork"),
-                        AllowAddedShaderWorkContent);
+                    void Limit(string field, string label, string tip, int maximum = 255)
+                    {
+                        var value = serializedObject.FindProperty(field);
+                        EditorGUILayout.PropertyField(value, new GUIContent(label +
+                            (maximum == 255 ? " (1/255)" : " (degrees)"), tip));
+                        if (value.intValue < 0 || value.intValue > maximum)
+                            MaterialWarning(label + " must be between 0 and " + maximum +
+                                ". No change is allowed for this input.");
+                    }
                     EditorGUILayout.PropertyField(
                         serializedObject.FindProperty("_allowDrawOrderChange"),
                         AllowDrawOrderChangeContent);
+                    EditorGUIUtility.labelWidth = previousWidth;
                 }
             }
 

@@ -1,5 +1,5 @@
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Host

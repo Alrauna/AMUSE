@@ -2,6 +2,11 @@
     "name": "Alrauna.Amuse.Tests.Editor",
     "rootNamespace": "Alrauna.Amuse.Tests.Editor",
     "references": [
+        "Alrauna.Amuse.Core",
+        "Alrauna.Amuse.Host",
+        "Alrauna.Amuse.LilToon",
+        "Alrauna.Amuse.Poiyomi",
+        "Alrauna.Amuse.ShaderSupport",
         "Alrauna.Amuse.Editor",
         "Alrauna.Amuse.Runtime",
         "nadena.dev.ndmf",

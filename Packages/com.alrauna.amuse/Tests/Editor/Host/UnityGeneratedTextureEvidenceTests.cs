@@ -1,9 +1,8 @@
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 
 namespace Alrauna.Amuse.Tests.Editor.Host
 {

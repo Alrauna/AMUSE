@@ -10,15 +10,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// run in. Mismatch names an environment the suite must refuse.
     /// ThryPatchUpgrade records the one drift the owner accepts for
     /// now, owner decision A3c of 2026-10-25.
-    /// PoiyomiQualification marks the explicitly selected 10.0.32 run.
     /// </summary>
     internal enum VendorVersionState
     {
         Match,
         Mismatch,
         Absent,
-        ThryPatchUpgrade,
-        PoiyomiQualification
+        ThryPatchUpgrade
     }
 
     /// <summary>
@@ -80,8 +78,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         internal static IReadOnlyList<VendorVersionEntry> Evaluate(
             IReadOnlyDictionary<string, string> installed,
-            IReadOnlyDictionary<string, string> locked,
-            bool qualifyPoiyomi10032 = false)
+            IReadOnlyDictionary<string, string> locked)
         {
             var entries = new List<VendorVersionEntry>();
             foreach (var package in locked.Keys.OrderBy(
@@ -90,12 +87,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var lockedVersion = locked[package];
                 installed.TryGetValue(package, out var installedVersion);
                 var state = StateFor(package, lockedVersion, installedVersion);
-                if (qualifyPoiyomi10032 && package == PoiyomiPackage)
-                {
-                    state = lockedVersion == "10.0.29" && installedVersion == "10.0.32"
-                        ? VendorVersionState.PoiyomiQualification
-                        : VendorVersionState.Mismatch;
-                }
                 entries.Add(new VendorVersionEntry(
                     package,
                     lockedVersion,

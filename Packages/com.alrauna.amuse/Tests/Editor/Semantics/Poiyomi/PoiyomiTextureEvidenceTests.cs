@@ -1,11 +1,14 @@
 using System;
+using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using CoreWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using CoreWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 {
@@ -13,9 +16,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
     /// Cycle 3-A: the texture-evidence building blocks — asset source identity,
     /// UV/ST mapping, the exact-zero mode gate, and the MainTex-derived sampler.
     /// The moved rows run their states through the production evidence path on
-    /// the installed bundled main shader: material rows read the real material
-    /// directly, and texture import rows ride the production capture over the
-    /// real material's main texture slot.
+    /// the installed bundled main shader. The mode gate and import rows
+    /// evaluate facts gathered by the production capture.
     /// </summary>
     // Kept stand-in reasons: the transient textures, the out-of-set and
     // non-finite UV channels, the missing schema property, and the missing
@@ -165,6 +167,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
         // --- UV / ST mapping ------------------------------------------------
 
+        private static CapturedMaterialEvidence CaptureMainSample(Material material) =>
+            UnityAlphaMaterialCapture.Capture(
+                material, PoiyomiMaterialSemantics.AlphaEvidenceRequest,
+                UnityAlphaMaterialCapture.PoiyomiPredicate(material, false));
+
         [Test]
         public void Uv_ChannelValues0Through3_MapToChannels(
             [Values(0, 1, 2, 3)] int channel)
@@ -173,7 +180,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_MainTexUV", channel);
 
             var ok = PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out var mapping);
+                CaptureMainSample(material), out var mapping);
 
             Assert.That(ok, Is.True);
             Assert.That(mapping.Channel, Is.EqualTo(channel));
@@ -187,7 +194,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetTextureOffset("_MainTex", new Vector2(0.1f, 0.2f));
 
             PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out var mapping);
+                CaptureMainSample(material), out var mapping);
 
             Assert.That(mapping.Scale, Is.EqualTo(new Vector2(2f, 3f)));
             Assert.That(mapping.Offset, Is.EqualTo(new Vector2(0.1f, 0.2f)));
@@ -200,7 +207,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_MainTexUV", 4f);
 
             var ok = PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out _);
+                CaptureMainSample(material), out _);
 
             Assert.That(ok, Is.False);
         }
@@ -212,7 +219,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_MainTexUV", 1.5f);
 
             var ok = PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out _);
+                CaptureMainSample(material), out _);
 
             Assert.That(ok, Is.False);
         }
@@ -224,7 +231,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetFloat("_MainTexUV", float.NaN);
 
             var ok = PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out _);
+                CaptureMainSample(material), out _);
 
             Assert.That(ok, Is.False);
         }
@@ -236,19 +243,36 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             material.SetVector("_MainTexPan", new Vector4(0.1f, 0f, 0f, 0f));
 
             var ok = PoiyomiMaterialSemantics.TryGetSupportedUvMapping(
-                material, "_MainTex", "_MainTexUV", "_MainTexPan", out _);
+                CaptureMainSample(material), out _);
 
             Assert.That(ok, Is.False);
         }
 
         // --- Exact-zero mode gate ------------------------------------------
 
+        private static string FirstFailedModeGate(Material material, params string[] properties)
+        {
+            var request = new MaterialEvidenceRequest(
+                shaderName: false,
+                activeColorSpace: false,
+                presenceProperties: Array.Empty<string>(),
+                scalarProperties: properties,
+                colorProperties: Array.Empty<string>(),
+                vectorProperties: Array.Empty<string>(),
+                textureProperties: Array.Empty<TexturePropertyEvidenceRequest>());
+            var captured = UnityMaterialEvidenceCapture.Capture(new[]
+            {
+                new MaterialEvidenceCaptureInput(material, request),
+            });
+            return EvidenceGates.FirstFailedZeroGate(captured[0], properties);
+        }
+
         [Test]
         public void ModeGate_AllPropertiesZero_IsTrue()
         {
             var material = RealMainMaterial();
 
-            var failed = EvidenceGates.FirstFailedZeroGate(
+            var failed = FirstFailedModeGate(
                 material, "_MainTexStochastic", "_MainPixelMode");
 
             Assert.That(failed, Is.Null);
@@ -260,7 +284,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var material = RealMainMaterial();
             material.SetFloat("_MainTexStochastic", 1f);
 
-            var failed = EvidenceGates.FirstFailedZeroGate(
+            var failed = FirstFailedModeGate(
                 material, "_MainTexStochastic", "_MainPixelMode");
 
             Assert.That(failed, Is.EqualTo("_MainTexStochastic"));
@@ -272,7 +296,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             var material = RealMainMaterial();
             material.SetFloat("_MainPixelMode", 1f);
 
-            var failed = EvidenceGates.FirstFailedZeroGate(
+            var failed = FirstFailedModeGate(
                 material, "_MainTexStochastic", "_MainPixelMode");
 
             Assert.That(failed, Is.EqualTo("_MainPixelMode"));
@@ -283,13 +307,31 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var material = NewFixtureMaterial();
 
-            var failed = EvidenceGates.FirstFailedZeroGate(
+            var failed = FirstFailedModeGate(
                 material, "_ThisPropertyDoesNotExist");
 
             Assert.That(failed, Is.EqualTo("_ThisPropertyDoesNotExist"));
         }
 
         // --- MainTex sampler ------------------------------------------------
+
+        private static bool TryGetMainTextureSampling(Material material, out TextureSampling sampling)
+        {
+            var diagnostics = new List<PoiyomiSemanticDiagnostic>();
+            var supported = PoiyomiMaterialSemantics.TryInterpretMainSample(
+                CaptureMainSample(material), PoiyomiSemanticOutput.Alpha,
+                requireColorInterpretation: false, diagnostics, out var sample, out _);
+            if (!supported)
+            {
+                var expected = material.GetTexture("_MainTex") == null
+                    ? PoiyomiSemanticDiagnosticCode.UnstableTextureIdentity
+                    : PoiyomiSemanticDiagnosticCode.UnsupportedSampling;
+                Assert.That(diagnostics[0].Code, Is.EqualTo(expected));
+            }
+
+            sampling = sample?.Sampling ?? default;
+            return supported;
+        }
 
         [Test]
         public void Sampler_BilinearRepeat_IsSupported()
@@ -301,8 +343,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.wrapMode = UnityEngine.TextureWrapMode.Repeat;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out var sampling);
+            var ok = TryGetMainTextureSampling(material, out var sampling);
 
             Assert.That(ok, Is.True);
             Assert.That(sampling.Filter, Is.EqualTo(TextureFilterMode.Bilinear));
@@ -319,8 +360,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.wrapMode = UnityEngine.TextureWrapMode.Clamp;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out var sampling);
+            var ok = TryGetMainTextureSampling(material, out var sampling);
 
             Assert.That(ok, Is.True);
             Assert.That(sampling.Filter, Is.EqualTo(TextureFilterMode.Point));
@@ -337,8 +377,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.wrapMode = UnityEngine.TextureWrapMode.Mirror;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out _);
+            var ok = TryGetMainTextureSampling(material, out _);
 
             Assert.That(ok, Is.False);
         }
@@ -354,8 +393,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.wrapModeV = UnityEngine.TextureWrapMode.Repeat;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out _);
+            var ok = TryGetMainTextureSampling(material, out _);
 
             Assert.That(ok, Is.False);
         }
@@ -377,8 +415,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.wrapMode = UnityEngine.TextureWrapMode.Repeat;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out var sampling);
+            var ok = TryGetMainTextureSampling(material, out var sampling);
 
             Assert.That(ok, Is.True);
             Assert.That(sampling.Filter, Is.EqualTo(TextureFilterMode.Bilinear));
@@ -403,8 +440,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 i.mipmapEnabled = true;
             }));
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out var sampling);
+            var ok = TryGetMainTextureSampling(material, out var sampling);
 
             Assert.That(ok, Is.True);
             Assert.That(sampling.Filter, Is.EqualTo(TextureFilterMode.Bilinear));
@@ -418,8 +454,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // MainTex slot is empty.
             var material = RealMainMaterial();
 
-            var ok = PoiyomiMaterialSemantics.TryGetMainTextureSampling(
-                material, out _);
+            var ok = TryGetMainTextureSampling(material, out _);
 
             Assert.That(ok, Is.False);
         }

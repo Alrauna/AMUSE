@@ -1,0 +1,16 @@
+{
+    "name": "Alrauna.Amuse.Core",
+    "rootNamespace": "Alrauna.Amuse.Editor.Core",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

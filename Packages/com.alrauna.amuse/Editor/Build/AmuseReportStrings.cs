@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 
 namespace Alrauna.Amuse.Editor.Build
@@ -837,6 +839,13 @@ namespace Alrauna.Amuse.Editor.Build
                 "material slot keeps its material.",
             ["amuse.merge.ExtraMemoryOutOfRange:hint"] =
                 "Set Extra Memory to a value from 0 to 500 MB.",
+            ["amuse.merge.SelectionOutOfRange"] = "AMUSE kept the materials of this avatar.",
+            ["amuse.merge.SelectionOutOfRange:description"] = "A material selection setting is outside its allowed range.",
+            ["amuse.merge.SelectionOutOfRange:hint"] = "Review the objective, search effort and memory limits.",
+            ["amuse.atlas.SelectionOutOfRange"] = "AMUSE did not atlas this avatar.",
+            ["amuse.atlas.SelectionOutOfRange:description"] = "A material selection setting is outside its allowed range.",
+            ["amuse.atlas.SelectionOutOfRange:hint"] = "Review the objective, search effort and memory limits.",
+            ["amuse.atlas.SelectionOutOfRange:short"] = "invalid material selection settings",
 
             ["amuse.merge.UnsupportedBuildTarget"] =
                 "AMUSE did not merge the materials of this avatar.",
@@ -855,13 +864,17 @@ namespace Alrauna.Amuse.Editor.Build
                 "Check the console for the animation graph error, " +
                 "then build again.",
 
+            ["amuse.native.Result"] = "AMUSE checked a native material group.",
+            ["amuse.native.Result:description"] = "{0}",
+            ["amuse.native.Result:hint"] = "See Merge Settings to change the allowed transformations.",
+
             // --- Merge summary, groups and refused uses ---
             ["amuse.merge.Summary"] =
                 "AMUSE merged {0} out of {1} material slots.",
             ["amuse.merge.Summary:description"] =
                 "AMUSE built {2}. The groups add {3} of memory. " +
-                "Merged slots that save a draw call only when d4rk " +
-                "merges their meshes: {4}.{5}",
+                "Slots participating in cross-renderer groups: {4}. " +
+                "Direct slot reduction: {6}. Additional slots conditional on d4rk: {7}.{5}",
             ["amuse.merge.Summary:hint"] =
                 "Each group has its own entry. Each slot that did not " +
                 "merge has its own entry with the exact cause.",
@@ -869,11 +882,12 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.merge.Group"] =
                 "AMUSE built merge group {0} for the shader row '{1}'.",
             ["amuse.merge.Group:description"] =
-                "The group draws {2} with one material. {3} {4} {5} " +
-                "The group adds {6} of memory.\n\nSlots:\n{7}",
+                "The group draws {2} with one stock material. {3} " +
+                "The group adds {4} of memory. Strict fallback preserved. " +
+                "Direct slot reduction: {6}. Additional slots conditional on d4rk: {7}.\n\nSlots:\n{5}",
             ["amuse.merge.Group:hint"] =
-                "Nothing is wrong. Each merged slot keeps its values and " +
-                "its fallback. With Allow Draw Order Change on, opaque " +
+                "The group keeps the original shader. " +
+                "With Allow Draw Order Change on, opaque " +
                 "slots that did not draw next to each other can now " +
                 "draw in another order. Overlapping parts at equal " +
                 "depth can then look different. Turn the setting off " +
@@ -882,17 +896,7 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.merge.Mode.WithinRenderer"] =
                 "AMUSE joined the slots into one part of their mesh.",
             ["amuse.merge.Mode.SharedForD4rk"] =
-                "The slots share one material, and d4rk merges their " +
-                "meshes.",
-            ["amuse.merge.Stage.Canonical"] =
-                "Their materials render alike, so the group uses one " +
-                "of them unchanged.",
-            ["amuse.merge.Stage.Generated"] =
-                "A generated shader reads the values of each ID.",
-            ["amuse.merge.Route.Shared"] = "is shared",
-            ["amuse.merge.Route.AtlasPage"] = "is on an atlas page",
-            ["amuse.merge.Route.ArrayLayer"] = "is in a texture array",
-
+                "The slots share a material. Further consolidation depends on d4rk merging their meshes.",
             ["amuse.merge.UseRefused"] =
                 "AMUSE did not merge material slot {0} of renderer " +
                 "'{1}' ({2}).",
@@ -906,6 +910,8 @@ namespace Alrauna.Amuse.Editor.Build
             // --- Merge use refusal short causes ---
             // The summary line and each refused use line name a cause
             // with these lower case phrases.
+            ["amuse.mergeUse.ArtistPolicy:short"] =
+                "material protection prevents merging or moving this slot",
             ["amuse.mergeUse.AnimationGraphUnavailable:short"] =
                 "the animation graph could not be read",
             ["amuse.mergeUse.UnsupportedRenderer:short"] =
@@ -923,6 +929,10 @@ namespace Alrauna.Amuse.Editor.Build
                 "an animation changes the mesh or the slot count",
             ["amuse.mergeUse.UnattestedShader:short"] =
                 "the shader is not a supported version",
+            ["amuse.mergeUse.MaterialValuesDiffer:short"] =
+                "the materials need different values on the original shader",
+            ["amuse.mergeUse.IndexRangeUnsupported:short"] =
+                "the combined vertex indices may not fit the mesh index format",
             ["amuse.mergeUse.NoMergeModel:short"] =
                 "AMUSE cannot merge this kind of shader",
             ["amuse.mergeUse.PropertyBlockOnDifferingProperty:short"] =
@@ -939,39 +949,18 @@ namespace Alrauna.Amuse.Editor.Build
                 "the shader keywords differ from the other slots",
             ["amuse.mergeUse.PassStateDiffers:short"] =
                 "the enabled shader passes differ from the other slots",
-            ["amuse.mergeUse.FallbackValueDiffers:short"] =
-                "a value the shader fallback reads differs from the " +
-                "other slots",
             ["amuse.mergeUse.DrawOrderNotContiguous:short"] =
                 "merging would change the draw order",
             ["amuse.mergeUse.BlendedAcrossRenderers:short"] =
                 "the slot blends with a slot on another renderer",
-            ["amuse.mergeUse.IdChannelInUse:short"] =
-                "the mesh already holds data where AMUSE writes the " +
-                "material ID",
-            ["amuse.mergeUse.IdChannelReadByMaterial:short"] =
-                "a material reads the channel that holds the material ID",
             ["amuse.mergeUse.SharedMeshAssignmentDiffers:short"] =
                 "another renderer uses the same mesh and merges it " +
                 "differently",
-            ["amuse.mergeUse.TextureNotMergeable:short"] =
-                "a texture cannot reach every slot of the group",
-            ["amuse.mergeUse.AnimatedPropertyNotAdmitted:short"] =
-                "an animation changes a value that AMUSE cannot merge",
             ["amuse.mergeUse.SwapGroupNotClosed:short"] =
                 "a clip swaps some of these slots but not the others",
-            ["amuse.mergeUse.TableLimit:short"] =
-                "the group has too many materials or too many values",
             ["amuse.mergeUse.ExtraMemoryBudget:short"] =
                 "the group needs more memory than Extra Memory allows",
-            ["amuse.mergeUse.SourceAcquisitionFailed:short"] =
-                "AMUSE could not read a source texture of the group",
-            ["amuse.mergeUse.IdChannelDisabledByD4rk:short"] =
-                "d4rk writes the channel that holds the material ID",
-            ["amuse.mergeUse.ShaderRewrittenByD4rk:short"] =
-                "d4rk rewrites every shader, the merge shaders too",
-            ["amuse.mergeUse.IdChannelWouldChangeD4rkMerge:short"] =
-                "the material ID could stop d4rk from merging a mesh",
+            ["amuse.mergeUse.Selection:short"] = "another material choice ranked higher",
             ["amuse.mergeUse.RendererPathShared:short"] =
                 "another renderer of the avatar has the same path",
 
@@ -1284,7 +1273,7 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.atlas.AvatarBudget"] =
                 "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
             ["amuse.atlas.AvatarBudget:description"] =
-                "The pages of this avatar would hold more bytes " +
+                "The retained pages and mesh changes would add more bytes " +
                 "than the avatar limit allows. The value is {2}. " +
                 "The limit is {3}. Every use of the " +
                 "group keeps its original bindings.{5}",
@@ -1302,6 +1291,14 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.atlas.PeakBudget:hint"] =
                 "Reduce the textures of the group, or raise the " +
                 "limit.",
+
+            ["amuse.atlas.Layout"] =
+                "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
+            ["amuse.atlas.Layout:description"] =
+                "The page could not preserve the source sampling or UV layout.{5}",
+            ["amuse.atlas.Layout:hint"] =
+                "Check the UV islands, mip chain and sampler settings of every companion texture.",
+            ["amuse.atlas.Layout:short"] = "unverified UV or mip layout",
 
             ["amuse.atlas.SourceAcquisitionFailed"] =
                 "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
@@ -1345,6 +1342,15 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.atlas.EmptySubmesh:hint"] =
                 "Remove the empty mesh part if you want AMUSE to " +
                 "atlas this slot.",
+
+            ["amuse.atlas.ArtistPolicy"] =
+                "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
+            ["amuse.atlas.ArtistPolicy:description"] =
+                "Material protection keeps the original texture bindings and UVs.{5}",
+            ["amuse.atlas.ArtistPolicy:hint"] =
+                "Check Material Protection and the AMUSE Material Policy components on this branch.",
+            ["amuse.atlas.ArtistPolicy:short"] =
+                "material protection prevents atlasing",
 
             ["amuse.atlas.SingleSourceGroup"] =
                 "AMUSE did not atlas material slot {0} of renderer '{1}' ({4}).",
@@ -1468,6 +1474,13 @@ namespace Alrauna.Amuse.Editor.Build
                 "the UV region is larger than a page",
             ["amuse.atlas.GroupBudget:short"] =
                 "the group memory limit",
+            ["amuse.atlas.Selection"] =
+                "AMUSE kept material slot {0} of renderer '{1}' ({4}).",
+            ["amuse.atlas.Selection:description"] =
+                "Keeping these inputs or choosing another group better meets the material objective.{5}",
+            ["amuse.atlas.Selection:hint"] =
+                "Review the material objective and search effort.",
+            ["amuse.atlas.Selection:short"] = "another material choice ranked higher",
             ["amuse.atlas.AvatarBudget:short"] =
                 "the avatar memory limit",
             ["amuse.atlas.PeakBudget:short"] =
@@ -1509,13 +1522,18 @@ namespace Alrauna.Amuse.Editor.Build
             ["amuse.footprint.Summary:description"] =
                 "The mesh renderers of the avatar held {0} material " +
                 "slots before AMUSE and {1} after. The 2D textures and " +
-                "texture arrays of their assigned materials used {2} " +
-                "before AMUSE and {3} after. AMUSE counts each texture " +
-                "once. A texture that only an animation assigns does " +
-                "not count.",
+                "texture arrays total {2} before AMUSE and {3} after. " +
+                "AMUSE counts each full mip chain once. " +
+                "Animation-only inputs: {4}. " +
+                "Textures marked for streaming: {5}. " +
+                "This does not measure GPU residency. " +
+                "Other textures with unknown sizes: {6}. " +
+                "Estimated mesh data: {7}. " +
+                "Predicted temporary atlas peak: {8}. Charged against Extra Memory: {9}. " +
+                "Measured residency, bandwidth, editor peak and download size are unknown.",
             ["amuse.footprint.Summary:hint"] =
                 "Each alpha separation split adds one material slot. " +
-                "Atlas pages and texture arrays add texture memory. " +
+                "Atlas pages and baked maps can add texture memory. " +
                 "VRChat ranks the avatar by its own rules. Compare " +
                 "these numbers with " +
                 "the performance rank that the VRChat SDK shows.",
@@ -1530,18 +1548,15 @@ namespace Alrauna.Amuse.Editor.Build
                 "slot of the set. AMUSE compared animated properties " +
                 "by name only, so a later merge must check those " +
                 "animations again. Only the page texture differs " +
-                "between pages. " +
+                "between pages. Strict fallback preserved. " +
                 "The pages add {4} of texture memory. The set " +
                 "copies from {5} with {6}. These sources can stay " +
-                "in the avatar, because AMUSE does not check whether " +
-                "another object uses them. Atlasing in AMUSE 0.2.0 " +
+                "in the avatar if another object uses them. Atlasing alone " +
                 "does not reduce draw calls or material slots." +
                 "\n\nPages:\n{7}\n\nSlots:\n{8}",
             ["amuse.atlas.PageSet:hint"] =
-                "Nothing is wrong. Texture memory can grow with " +
-                "atlasing. A later AMUSE version can merge the " +
-                "materials of a merge-ready candidate after it " +
-                "checks the animations.",
+                "Texture memory can grow with atlasing. Material Merging can join " +
+                "compatible slots after checking their animations again.",
         };
 
 

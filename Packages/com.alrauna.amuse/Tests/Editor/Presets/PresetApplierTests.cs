@@ -89,8 +89,6 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
 
-        // Characterization, not RED: the preset schema stays at five,
-        // so PresetApplier never reads or writes the atlas fields.
         [Test]
         public void ApplyingAPresetKeepsTheAtlasFields()
         {
@@ -214,23 +212,19 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         [Test]
-        public void ApplyingAPresetWritesTheThreeMergeSettingsButNeverTheMergeSwitch()
+        public void ApplyingSafeResetsQualityAndMergeSettingsButNotTheMergeSwitch()
         {
             var go = new GameObject("Root");
             try
             {
                 var optimizer = go.AddComponent<AmuseAvatarOptimizer>();
 
-                // Move the switch and the three merge settings away from
-                // the shipped Safe values first, so the apply must write
-                // each setting back and must leave the switch alone.
                 var serialized = new UnityEditor.SerializedObject(optimizer);
                 serialized.FindProperty("_materialMergingEnabled")
                     .boolValue = true;
                 serialized.FindProperty("_extraMemoryMegabytes")
                     .intValue = 12;
-                serialized.FindProperty("_allowAddedShaderWork")
-                    .boolValue = true;
+                serialized.FindProperty("_normalizationQuality").intValue = 2;
                 serialized.FindProperty("_allowDrawOrderChange")
                     .boolValue = true;
                 serialized.ApplyModifiedProperties();
@@ -246,10 +240,57 @@ namespace Alrauna.Amuse.Tests.Editor
                 PresetApplier.Apply(safe, serialized);
 
                 Assert.That(optimizer.ExtraMemoryMegabytes, Is.EqualTo(0));
-                Assert.That(optimizer.AllowAddedShaderWork, Is.False);
+                Assert.That(optimizer.NormalizationQuality, Is.Zero);
                 Assert.That(optimizer.AllowDrawOrderChange, Is.False);
                 Assert.That(optimizer.MaterialMergingEnabled, Is.True,
                     "a preset never touches the merge switch");
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void PresetsLeaveNativePermissionsAndOwnerToleranceAlone(bool enabled)
+        {
+            Assert.That(PresetFileStore.TryLoadAll(
+                    out var presets, out var failedFile, out var refusal),
+                Is.True, failedFile + ": " + refusal);
+            var go = new GameObject("Root");
+            try
+            {
+                var optimizer = go.AddComponent<AmuseAvatarOptimizer>();
+                var serialized = new UnityEditor.SerializedObject(optimizer);
+                serialized.FindProperty("_normalizeExact").boolValue = enabled;
+                serialized.FindProperty("_bakeNativeTextures").boolValue = enabled;
+                var flags = new[] { "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss",
+                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                    "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval" };
+                var limits = new[] { "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps",
+                    "_hdrIntensitySteps", "_hdrChromaSteps", "_normalToleranceDegrees", "_parameterMemoryMegabytes" };
+                foreach (string field in limits) serialized.FindProperty(field).intValue = enabled ? 13 : 0;
+                foreach (string field in flags) serialized.FindProperty(field).boolValue = enabled;
+                serialized.FindProperty("_approximateLighting").boolValue = enabled;
+                serialized.FindProperty("_lightingToleranceSteps").intValue = 17;
+                serialized.ApplyModifiedProperties();
+
+                foreach (var preset in presets)
+                {
+                    serialized.Update();
+                    PresetApplier.Apply(preset, serialized);
+                    Assert.That(optimizer.NormalizeExact, Is.EqualTo(enabled), preset.Name);
+                    Assert.That(optimizer.BakeNativeTextures, Is.EqualTo(enabled), preset.Name);
+                    foreach (string field in limits)
+                        Assert.That(serialized.FindProperty(field).intValue, Is.EqualTo(enabled ? 13 : 0), preset.Name + ": " + field);
+                    serialized.Update();
+                    foreach (string field in flags)
+                        Assert.That(serialized.FindProperty(field).boolValue, Is.EqualTo(enabled), preset.Name + ": " + field);
+                    Assert.That(optimizer.ApproximateLighting, Is.EqualTo(enabled), preset.Name);
+                    Assert.That(optimizer.LightingToleranceSteps, Is.EqualTo(17), preset.Name);
+                    Assert.That(preset.Matches(optimizer), Is.True, preset.Name);
+                }
             }
             finally
             {

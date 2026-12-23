@@ -5,8 +5,9 @@ namespace Alrauna.Amuse.Editor.Presets
     /// <summary>
     /// Writes a preset onto the component through the serialized
     /// object, so Undo and Reset treat the change like every other
-    /// control. The apply covers exactly the twenty-one mapped fields and
-    /// never the master switch, the merging switch, or the inspector-only reveal flag.
+    /// control. Presets set normalization quality but never the owner's
+    /// transformation permissions, tolerance, merge or atlas controls,
+    /// master switch, or inspector-only reveal flag.
     /// Applying a preset replaces both acceptance settings, so no
     /// earlier acceptance survives unless the selected preset grants it.
     /// </summary>
@@ -66,8 +67,8 @@ namespace Alrauna.Amuse.Editor.Presets
                 .boolValue = preset.AcceptMobileAnisotropyDifferences;
             serializedObject.FindProperty("_extraMemoryMegabytes")
                 .intValue = preset.ExtraMemoryMegabytes;
-            serializedObject.FindProperty("_allowAddedShaderWork")
-                .boolValue = preset.AllowAddedShaderWork;
+            serializedObject.FindProperty("_normalizationQuality")
+                .intValue = preset.NormalizationQuality;
             serializedObject.FindProperty("_allowDrawOrderChange")
                 .boolValue = preset.AllowDrawOrderChange;
             serializedObject.ApplyModifiedProperties();

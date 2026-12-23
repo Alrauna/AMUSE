@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using NUnit.Framework;
@@ -29,8 +30,6 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 RuntimeStateResolution.ClassifyRuntimeStates(
                     snapshot,
                     slotResults,
-                    UnityRendererAlphaAnalysis.TriangleClassifier,
-                    UnityRendererAlphaAnalysis.OutcomeIntersector,
                     cts.Token);
             });
         }
@@ -45,15 +44,11 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var defaultPlan = RuntimeStateResolution.ClassifyRuntimeStates(
                 snapshot,
                 slotResults,
-                UnityRendererAlphaAnalysis.TriangleClassifier,
-                UnityRendererAlphaAnalysis.OutcomeIntersector,
                 default);
 
             var unspecifiedPlan = RuntimeStateResolution.ClassifyRuntimeStates(
                 snapshot,
-                slotResults,
-                UnityRendererAlphaAnalysis.TriangleClassifier,
-                UnityRendererAlphaAnalysis.OutcomeIntersector);
+                slotResults);
 
             Assert.That(
                 defaultPlan.OpaqueTriangleCount,
@@ -77,7 +72,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
             Assert.Throws<OperationCanceledException>(() =>
             {
-                UnityRendererAlphaAnalysis.Classify(
+                TriangleAlphaBatch.Classify(
                     indices,
                     positions,
                     uvs,
@@ -93,7 +88,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var (indices, positions, uvs, resolution) = CreateDirectTestData(
                 triangleCount: 4);
 
-            var outcomes = UnityRendererAlphaAnalysis.Classify(
+            var outcomes = TriangleAlphaBatch.Classify(
                 indices,
                 positions,
                 uvs,

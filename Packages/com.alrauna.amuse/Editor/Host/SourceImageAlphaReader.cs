@@ -1,7 +1,6 @@
 using System;
 using System.IO;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEditor;
 using UnityEngine;
 

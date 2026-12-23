@@ -81,7 +81,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private const string TwoPassRowLabel = "Two Pass";
 
-        private static string TenZeroRelease => VendorOptInGate.QualifyPoiyomi10032 ? "10.0.32" : "10.0.29";
+        private const string TenZeroRelease = "10.0.32";
 
         // The gate disclosure. It names what the tests do, the disposable
         // dev project requirement, the vendor usage counter call, and the

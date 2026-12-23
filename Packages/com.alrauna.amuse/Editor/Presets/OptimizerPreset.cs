@@ -29,7 +29,7 @@ namespace Alrauna.Amuse.Editor.Presets
         bool AcceptDesktopAnisotropyDifferences,
         bool AcceptMobileAnisotropyDifferences,
         int ExtraMemoryMegabytes,
-        bool AllowAddedShaderWork,
+        int NormalizationQuality,
         bool AllowDrawOrderChange)
     {
         internal string Name { get; } = Name;
@@ -69,7 +69,7 @@ namespace Alrauna.Amuse.Editor.Presets
         internal bool AcceptMobileAnisotropyDifferences { get; } =
             AcceptMobileAnisotropyDifferences;
         internal int ExtraMemoryMegabytes { get; } = ExtraMemoryMegabytes;
-        internal bool AllowAddedShaderWork { get; } = AllowAddedShaderWork;
+        internal int NormalizationQuality { get; } = NormalizationQuality;
         internal bool AllowDrawOrderChange { get; } = AllowDrawOrderChange;
 
         /// <summary>
@@ -115,7 +115,7 @@ namespace Alrauna.Amuse.Editor.Presets
                 && component.AcceptMobileAnisotropyDifferences
                     == AcceptMobileAnisotropyDifferences
                 && component.ExtraMemoryMegabytes == ExtraMemoryMegabytes
-                && component.AllowAddedShaderWork == AllowAddedShaderWork
+                && component.NormalizationQuality == NormalizationQuality
                 && component.AllowDrawOrderChange == AllowDrawOrderChange;
         }
     }

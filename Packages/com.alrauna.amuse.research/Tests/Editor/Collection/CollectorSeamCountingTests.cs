@@ -1,9 +1,10 @@
+using Evidence = Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Research.Census;
 using Alrauna.Amuse.Research.Collection;
 using NUnit.Framework;
 using UnityEngine;
-using Semantics = Alrauna.Amuse.Editor.Semantics;
+using Semantics = Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Research.Tests.Editor.Collection
 {
@@ -56,17 +57,17 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
         private static Semantics.MaterialSemantics AbsentTextureAlpha()
         {
             var sample = new Semantics.TextureSample(
-                new Semantics.TextureSourceId(
+                new Evidence.TextureSourceId(
                     "census-calibration-absent-texture"),
                 new Semantics.UvMapping(0, Vector2.one, Vector2.zero),
-                new Semantics.TextureSampling(
-                    Semantics.TextureFilterMode.Bilinear,
-                    Semantics.TextureWrapMode.Clamp));
+                new Evidence.TextureSampling(
+                    Evidence.TextureFilterMode.Bilinear,
+                    Evidence.TextureWrapMode.Clamp));
 
             return new Semantics.MaterialSemantics(
                 Semantics.SemanticOutput<Semantics.ScalarSemanticValue>
                     .Complete(Semantics.ScalarSemanticValue.Texture(
-                        sample, Semantics.TextureChannel.Alpha)));
+                        sample, Evidence.TextureChannel.Alpha)));
         }
 
         /// <summary>

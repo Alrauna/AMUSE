@@ -5,7 +5,7 @@ using Newtonsoft.Json.Linq;
 namespace Alrauna.Amuse.Editor.Presets
 {
     /// <summary>
-    /// Parses preset text against the closed version 6 schema. The
+    /// Parses preset text against the closed version 7 schema. The
     /// parser refuses instead of guessing: an unknown key, a missing
     /// key, a wrong type, or an out-of-range value answers a named
     /// refusal and no preset, because a file must never half-apply.
@@ -16,7 +16,7 @@ namespace Alrauna.Amuse.Editor.Presets
     /// </summary>
     internal static class PresetParser
     {
-        internal const int CurrentSchemaVersion = 6;
+        internal const int CurrentSchemaVersion = 7;
 
         private static readonly string[] FileKeys =
             { "schemaVersion", "name", "description", "features", "settings" };
@@ -42,7 +42,7 @@ namespace Alrauna.Amuse.Editor.Presets
             "acceptDesktopAnisotropyDifferences",
             "acceptMobileAnisotropyDifferences",
             "extraMemoryMegabytes",
-            "allowAddedShaderWork",
+            "normalizationQuality",
             "allowDrawOrderChange",
         };
 
@@ -160,12 +160,13 @@ namespace Alrauna.Amuse.Editor.Presets
                 || !TryRead<bool>(
                     settings, "acceptMobileAnisotropyDifferences",
                     JTokenType.Boolean, ref refusal, out var acceptMobile)
-                || !TryReadExtraMemory(
+                || !TryReadBoundedInt(
                     settings, "extraMemoryMegabytes",
+                    AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes,
                     ref refusal, out var extraMemory)
-                || !TryRead<bool>(
-                    settings, "allowAddedShaderWork",
-                    JTokenType.Boolean, ref refusal, out var addedShaderWork)
+                || !TryReadBoundedInt(
+                    settings, "normalizationQuality", 2,
+                    ref refusal, out var normalizationQuality)
                 || !TryRead<bool>(
                     settings, "allowDrawOrderChange",
                     JTokenType.Boolean, ref refusal, out var drawOrderChange))
@@ -193,7 +194,7 @@ namespace Alrauna.Amuse.Editor.Presets
                 alphaClamp, polygonClamp, polygonCoverage,
                 depthTest, ignoreOutOfRange,
                 acceptDesktop, acceptMobile,
-                extraMemory, addedShaderWork, drawOrderChange);
+                extraMemory, normalizationQuality, drawOrderChange);
             return true;
         }
 
@@ -323,9 +324,10 @@ namespace Alrauna.Amuse.Editor.Presets
             return true;
         }
 
-        private static bool TryReadExtraMemory(
+        private static bool TryReadBoundedInt(
             JObject obj,
             string key,
+            int maximum,
             ref PresetLoadRefusal refusal,
             out int value)
         {
@@ -334,8 +336,7 @@ namespace Alrauna.Amuse.Editor.Presets
             {
                 return false;
             }
-            if (value < 0
-                || value > AmuseAvatarOptimizer.MaximumExtraMemoryMegabytes)
+            if (value < 0 || value > maximum)
             {
                 refusal = PresetLoadRefusal.ValueOutOfRange;
                 return false;
@@ -347,19 +348,7 @@ namespace Alrauna.Amuse.Editor.Presets
             JObject obj,
             string key,
             ref PresetLoadRefusal refusal,
-            out int value)
-        {
-            if (!TryRead<int>(
-                    obj, key, JTokenType.Integer, ref refusal, out value))
-            {
-                return false;
-            }
-            if (value < 0 || value > 100)
-            {
-                refusal = PresetLoadRefusal.ValueOutOfRange;
-                return false;
-            }
-            return true;
-        }
+            out int value) =>
+            TryReadBoundedInt(obj, key, 100, ref refusal, out value);
     }
 }

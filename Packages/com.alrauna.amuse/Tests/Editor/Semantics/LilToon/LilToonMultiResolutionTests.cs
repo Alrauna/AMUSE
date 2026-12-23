@@ -1,4 +1,5 @@
 using System;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
@@ -76,12 +77,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var resolved = ResolveThroughSeam(
                 CapturedMultiEvidence(BaseContainerName),
                 BaseContainerName,
-                out var family,
+                out var variant,
                 out var mode);
 
             Assert.That(resolved, Is.True);
-            Assert.That(
-                family, Is.EqualTo(CapturedAlphaMaterialFamily.LilToon));
+            Assert.That(variant, Is.EqualTo(LilToonAlphaVariant.Opaque));
             Assert.That(mode, Is.EqualTo(0));
         }
 
@@ -97,12 +97,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var resolved = ResolveThroughSeam(
                 CapturedMultiEvidence(OutlineContainerName),
                 OutlineContainerName,
-                out var family,
+                out var variant,
                 out var mode);
 
             Assert.That(resolved, Is.True);
-            Assert.That(
-                family, Is.EqualTo(CapturedAlphaMaterialFamily.LilToon));
+            Assert.That(variant, Is.EqualTo(LilToonAlphaVariant.Opaque));
             Assert.That(mode, Is.EqualTo(0));
         }
 
@@ -245,11 +244,11 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var resolved = ResolveThroughSeam(
                 multi,
                 BaseContainerName,
-                out var family,
+                out var variant,
                 out var mode);
 
             Assert.That(resolved, Is.True);
-            Assert.That(family, Is.EqualTo(twinFamily));
+            Assert.That(CapturedLilToonMaterial.FamilyFor(variant), Is.EqualTo(twinFamily));
             Assert.That(mode, Is.EqualTo(0));
 
             var multiAlpha = LilToonMaterialSemantics.InterpretVerifiedAlpha(
@@ -307,12 +306,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var resolved = ResolveThroughSeam(
                 multi,
                 BaseContainerName,
-                out var family,
+                out var variant,
                 out var mode);
             Assert.That(resolved, Is.True);
-            Assert.That(
-                family,
-                Is.EqualTo(CapturedAlphaMaterialFamily.LilToonCutout));
+            Assert.That(variant, Is.EqualTo(LilToonAlphaVariant.Cutout));
             Assert.That(mode, Is.EqualTo(1));
 
             var multiAlpha = LilToonCutoutMaterialSemantics
@@ -363,13 +360,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var resolved = ResolveThroughSeam(
                 multi,
                 BaseContainerName,
-                out var family,
+                out var variant,
                 out var mode);
             Assert.That(resolved, Is.True);
-            Assert.That(
-                family,
-                Is.EqualTo(CapturedAlphaMaterialFamily
-                    .LilToonTransparent));
+            Assert.That(variant, Is.EqualTo(LilToonAlphaVariant.Transparent));
             Assert.That(mode, Is.EqualTo(2));
 
             var multiAlpha = LilToonTransparentMaterialSemantics
@@ -394,13 +388,13 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         private static bool ResolveThroughSeam(
             CapturedMaterialEvidence evidence,
             string containerName,
-            out CapturedAlphaMaterialFamily family,
+            out LilToonAlphaVariant variant,
             out int mode)
         {
             return ResolveThroughSeam(
                 evidence,
                 containerName,
-                out family,
+                out variant,
                 out mode,
                 out _);
         }
@@ -408,7 +402,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         private static bool ResolveThroughSeam(
             CapturedMaterialEvidence evidence,
             string containerName,
-            out CapturedAlphaMaterialFamily family,
+            out LilToonAlphaVariant variant,
             out int mode,
             out LilToonMultiResolutionRefusal refusal)
         {
@@ -417,7 +411,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 MatchingSourceEvidence(containerName),
                 MatchingProfile(containerName),
                 keywordsRequested: true,
-                out family,
+                out variant,
                 out mode,
                 out refusal);
         }

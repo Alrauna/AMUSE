@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
 using UnityEditor;
@@ -332,6 +332,35 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
                 AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(source));
             }
+        }
+
+        [Test]
+        public void AtlasPageCheckVerifiesEveryRegionWithinOneDecodePerSourceAndLevel()
+        {
+            const int size = 128;
+            var page = new Texture2D(size, size, TextureFormat.RGBA32, 2, true);
+            try
+            {
+                page.SetPixels32(new Color32[size * size]);
+                page.Apply(true);
+                var image = new AtlasSourceImage(size, size, page.graphicsFormat, 2,
+                    new[] { page.GetPixelData<byte>(0).ToArray(), page.GetPixelData<byte>(1).ToArray() },
+                    page.GetPixels32());
+                var placements = new List<AtlasPlacement>();
+                for (int x = 0; x < size; x += 4)
+                    placements.Add(PlacementOf(page, RepeatSampler, x, 0, 4, size, x, 0));
+                var plan = new AtlasPagePlanEntry(size, size, page.graphicsFormat, 2, placements);
+                var sources = SourcesOf(page, image);
+                var ledger = new AtlasByteLedger(2 * size * size * 4L);
+                AtlasPageCheck.Verify(page, plan, sources, 2, ledger);
+                Assert.That(ledger.TotalAllocated, Is.EqualTo(2 * (128 * 128 + 64 * 64) * 4L),
+                    "One page decode plus one source decode per protected level, not per island.");
+                Assert.That(ledger.Current, Is.Zero);
+                page.SetPixel(63, 63, Color.red, 1);
+                page.Apply(false);
+                Assert.Throws<InvalidOperationException>(() => AtlasPageCheck.Verify(page, plan, sources, 2));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(page); }
         }
 
         [TestCase(TextureFormat.BC7)]
@@ -1063,6 +1092,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 };
 
                 var prediction = AtlasBudget.PredictPagePeakBytes(
+                    UnityTextureFormats.Instance,
                     plan, uses, p);
                 Assert.That(
                     prediction, Is.GreaterThan(0),
@@ -1076,7 +1106,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     // The import clone lives only during the
                     // acquisition, so its bytes enter and leave the
                     // ledger around the call.
-                    var cloneBytes = AtlasBudget.TextureBytes(
+                    var cloneBytes = UnityTextureFormats.Instance.TextureBytes(
                         source.width,
                         source.height,
                         source.graphicsFormat,
@@ -1100,7 +1130,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 // The page texture and the two source images are the
                 // only bytes the ledger still holds. Every temporary
                 // went back to zero or the release is missing.
-                long expected = AtlasBudget.TextureBytes(
+                long expected = UnityTextureFormats.Instance.TextureBytes(
                     pageWidth, pageHeight, plan.Format, mips);
                 foreach (var image in sources.Values)
                 {

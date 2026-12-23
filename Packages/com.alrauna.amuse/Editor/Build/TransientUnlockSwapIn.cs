@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
@@ -197,11 +196,9 @@ namespace Alrauna.Amuse.Editor.Build
                 // restore mismatch path. A pair whose aligned facts do
                 // not exist skips the gate and refuses later in the
                 // restore path with its own sentence.
-                var aligned = AlignedFactsOf(entry.Locked);
-                if (aligned != null)
+                if (LockedMaterialProof.ForSwap(entry.Locked) is LockedMaterialProof proof)
                 {
-                    var admissionRefusal = LockedMaterialAdmission.Decide(
-                        aligned,
+                    var admissionRefusal = proof.DecideAdmission(
                         AnyRendererHasPropertyBlock(entry),
                         CollectMaterialBindingNames(
                             context, animationIndex, entry));
@@ -293,7 +290,7 @@ namespace Alrauna.Amuse.Editor.Build
             context.AssetSaver.SaveAsset(clone);
 
             var outcome = restore(clone, locked);
-            mismatchReason = RestoreMismatchReason(locked, clone, attests);
+            mismatchReason = LockedMaterialProof.RestoreMismatchReason(locked, clone, attests);
             if (outcome.Outcome ==
                     TransientUnlockRestoreOutcome.Succeeded &&
                 mismatchReason == null)
@@ -308,152 +305,6 @@ namespace Alrauna.Amuse.Editor.Build
                 ? outcome.Detail
                 : mismatchReason ?? "the restore reported failure";
             return null;
-        }
-
-        /// <summary>
-        /// The restore verification contract, all facts required before
-        /// any swap: the clone shader name equals the recorded original
-        /// shader name, the clone shader GUID equals the recorded GUID,
-        /// the lock flag equals zero, the original shader asset still
-        /// exists and passes its pins, and the generated locked shader
-        /// asset still exists untouched, because L still needs it if the
-        /// fallback fires. Returns null when every fact holds, else the
-        /// first broken fact.
-        /// </summary>
-        private static string RestoreMismatchReason(
-            Material locked,
-            Material clone,
-            Func<Material, bool> attests)
-        {
-            if (clone == null || clone.shader == null)
-            {
-                return "the clone has no shader after restore";
-            }
-
-            var recordedName = locked.GetTag(
-                LockedMaterialIdentity.OriginalShaderTagName, true, null);
-            if (string.IsNullOrEmpty(recordedName) ||
-                !string.Equals(
-                    clone.shader.name,
-                    recordedName,
-                    StringComparison.Ordinal))
-            {
-                return "the clone shader name does not match the " +
-                    "recorded original shader name";
-            }
-
-            var recordedGuid = locked.GetTag(
-                LockedMaterialIdentity.OriginalShaderGuidTagName,
-                true,
-                null);
-            if (string.IsNullOrEmpty(recordedGuid) ||
-                !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
-                    clone.shader, out var cloneGuid, out long _) ||
-                !string.Equals(
-                    cloneGuid,
-                    recordedGuid.ToLowerInvariant(),
-                    StringComparison.Ordinal))
-            {
-                return "the clone shader GUID does not match the " +
-                    "recorded original shader GUID";
-            }
-
-            var flagName =
-                LockedMaterialIdentity.OptimizerEnabledPropertyName;
-            if (!clone.HasProperty(flagName) ||
-                clone.GetFloat(flagName) != 0f)
-            {
-                return "the clone lock flag is not zero after restore";
-            }
-
-            var originalPath = AssetDatabase.GUIDToAssetPath(recordedGuid);
-            var original = string.IsNullOrEmpty(originalPath)
-                ? null
-                : AssetDatabase.LoadAssetAtPath<Shader>(originalPath);
-            if (original == null || !attests(locked))
-            {
-                return "the recorded original shader asset is missing " +
-                    "or does not pass its pins";
-            }
-
-            if (string.IsNullOrEmpty(
-                    AssetDatabase.GetAssetPath(locked.shader)))
-            {
-                return "the generated locked shader asset is missing";
-            }
-
-            // The seventh fact re-runs the define split and the removed
-            // block checks on the finished clone, from the memoized
-            // aligned facts. It never rebuilds the plan (A8.3).
-            var aligned = LockedSourceAlignmentMemo.Peek(locked.shader);
-            if (aligned == null)
-            {
-                return "the aligned facts are not memoized for the " +
-                    "generated shader";
-            }
-
-            var originalText = LockedMaterialIdentity.ReadOriginalText(
-                original);
-            if (originalText == null)
-            {
-                return "the recorded original shader file is not " +
-                    "readable";
-            }
-
-            var properties = LockedSourceAlignmentMemo.PropertiesOf(
-                original, originalText);
-            return LockedSourceReproduction.CheckConsistency(
-                aligned,
-                properties,
-                new UnityLockedMaterialValues(clone));
-        }
-
-        /// <summary>
-        /// The aligned facts of one locked material, aligned through the
-        /// session memo (A8.4). Returns null when the generated shader
-        /// does not compile (A2.3), the recorded original does not
-        /// resolve, or the pair refuses to align. The gate then skips,
-        /// and the restore path names the exact cause.
-        /// </summary>
-        private static AlignedLockedSource AlignedFactsOf(Material locked)
-        {
-            if (locked == null || locked.shader == null ||
-                ShaderUtil.ShaderHasError(locked.shader))
-            {
-                return null;
-            }
-
-            var recordedGuid = locked.GetTag(
-                LockedMaterialIdentity.OriginalShaderGuidTagName,
-                true,
-                null);
-            if (string.IsNullOrEmpty(recordedGuid))
-            {
-                return null;
-            }
-
-            var originalPath = AssetDatabase.GUIDToAssetPath(recordedGuid);
-            var original = string.IsNullOrEmpty(originalPath)
-                ? null
-                : AssetDatabase.LoadAssetAtPath<Shader>(originalPath);
-            if (original == null)
-            {
-                return null;
-            }
-
-            var originalText = LockedMaterialIdentity.ReadOriginalText(
-                original);
-            if (originalText == null)
-            {
-                return null;
-            }
-
-            var result = LockedSourceAlignmentMemo.GetOrAlign(
-                locked.shader,
-                original,
-                LockedSourceAlignmentMemo.PropertiesOf(
-                    original, originalText));
-            return result.Succeeded ? result.Source : null;
         }
 
         /// <summary>

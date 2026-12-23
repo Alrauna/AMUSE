@@ -3,9 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -203,14 +202,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 NormalizedSourceHash.NormalizeText(text));
 
             Assert.That(
-                AtlasRouteTable.PoiyomiReviewedMainColor
+                PoiyomiAtlasTables.ReviewedMainColor
                     .PlaceholderFreeKeywordSets
                     .Select(set => string.Join(" ", set)),
                 Is.EqualTo(derived.Select(set => string.Join(" ", set))),
                 "the table must list every placeholder free set of the" +
                 " row in declaration order");
             Assert.That(
-                AtlasRouteTable.PoiyomiMainColor.PlaceholderFreeKeywordSets,
+                PoiyomiAtlasTables.MainColor.PlaceholderFreeKeywordSets,
                 Is.Empty,
                 "the plain route has no reviewed set list");
         }
@@ -239,13 +238,13 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "the release row carries no reviewed flag");
 
             Assert.That(
-                AtlasUseCapture.PoiyomiTableOf(releaseRow),
-                Is.SameAs(AtlasRouteTable.PoiyomiMainColor),
+                PoiyomiAtlasTables.ForRow(releaseRow),
+                Is.SameAs(PoiyomiAtlasTables.MainColor),
                 "a material whose attested row is a release row" +
                 " keeps the plain route");
             Assert.That(
-                AtlasUseCapture.PoiyomiTableOf(bundledRow),
-                Is.SameAs(AtlasRouteTable.PoiyomiReviewedMainColor),
+                PoiyomiAtlasTables.ForRow(bundledRow),
+                Is.SameAs(PoiyomiAtlasTables.ReviewedMainColor),
                 "a material whose attested row is a bundled row" +
                 " takes the reviewed route");
         }
@@ -337,8 +336,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         [Test]
         public void ReviewedTableKeepsEveryPlainEntry()
         {
-            var old = AtlasRouteTable.PoiyomiMainColor;
-            var reviewed = AtlasRouteTable.PoiyomiReviewedMainColor;
+            var old = PoiyomiAtlasTables.MainColor;
+            var reviewed = PoiyomiAtlasTables.ReviewedMainColor;
 
             Assert.That(
                 reviewed.MemberProperty,
@@ -406,7 +405,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             using var fixture = new PoiyomiReviewedFixture();
             var material = fixture.NewMaterial(twoPass);
             Assert.That(
-                AtlasRouteTable.PoiyomiMainColor
+                PoiyomiAtlasTables.MainColor
                     .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: a fresh material holds the" +
@@ -414,10 +413,10 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             material.SetFloat("_MainPixelMode", 1f);
             Assert.That(
-                AtlasRouteTable.PoiyomiReviewedMainColor
+                PoiyomiAtlasTables.ReviewedMainColor
                     .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.EqualTo(
-                    AtlasRouteTable.PoiyomiMainColor
+                    PoiyomiAtlasTables.MainColor
                         .UnheldRequiredValue(material, new AtlasMeshChannelReads())),
                 "the reviewed table refuses the same plain value" +
                 " with the same sentence");
@@ -468,7 +467,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         public void EveryTexturePropertyIsClassified(
             [ValueSource(nameof(BundledShaders))] Shader shader)
         {
-            var table = AtlasRouteTable.PoiyomiReviewedMainColor;
+            var table = PoiyomiAtlasTables.ReviewedMainColor;
             var routes = table.CompanionRoutes
                 .Select(route => route.Property)
                 .ToHashSet(StringComparer.Ordinal);
@@ -543,7 +542,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         public void EveryVendorKeywordIsAllowedOrRefused(
             [ValueSource(nameof(BundledShaders))] Shader shader)
         {
-            var table = AtlasRouteTable.PoiyomiReviewedMainColor;
+            var table = PoiyomiAtlasTables.ReviewedMainColor;
             var allowed = table.AllowedKeywords;
             var refused = PoiyomiLiveValues.RefusedKeywords;
 
@@ -650,7 +649,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         public void EveryReadPropertyExists(
             [ValueSource(nameof(BundledShaders))] Shader shader)
         {
-            var table = AtlasRouteTable.PoiyomiReviewedMainColor;
+            var table = PoiyomiAtlasTables.ReviewedMainColor;
             var conditions = new SortedSet<string>(
                 StringComparer.Ordinal);
             foreach (var condition in table.ConditionProperties)

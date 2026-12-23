@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -88,9 +90,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 Array.Empty<CapturedAlphaMaterial>());
             var plan = RuntimeStateResolution.ClassifyRuntimeStates(
                 snapshot,
-                resolved.SlotResults,
-                UnityRendererAlphaAnalysis.TriangleClassifier,
-                UnityRendererAlphaAnalysis.OutcomeIntersector);
+                resolved.SlotResults);
 
             Assert.That(plan.OpaqueTriangleCount, Is.EqualTo(0));
             Assert.That(plan.Submeshes[0].Disposition, Is.EqualTo(
@@ -525,8 +525,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
         private static CapturedAlphaMaterial NamedMaterial(string name)
         {
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
+            return new UnsupportedAlphaMaterial(
                 new CapturedMaterialEvidence(
                     false, null, false, default(ColorSpace),
                     Array.Empty<CapturedMaterialEvidence.PresenceEntry>(),
@@ -539,9 +538,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     Array.Empty<CapturedMaterialEvidence.VectorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.TextureEntry>(),
                     Array.Empty<CapturedTextureEvidence>()),
-                default(PoiyomiSourceEvidence),
-                null,
-                materialName: name);
+                new CapturedMaterialNames(materialName: name));
         }
 
         private static AlphaFieldSet EmptyAlphaFields()
@@ -584,8 +581,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 
         private static CapturedAlphaMaterial ScalarMaterial()
         {
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
+            return new UnsupportedAlphaMaterial(
                 new CapturedMaterialEvidence(
                     false, null, false, default(ColorSpace),
                     Array.Empty<CapturedMaterialEvidence.PresenceEntry>(),
@@ -597,15 +593,12 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     Array.Empty<CapturedMaterialEvidence.ColorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.VectorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.TextureEntry>(),
-                    Array.Empty<CapturedTextureEvidence>()),
-                default(PoiyomiSourceEvidence),
-                null);
+                    Array.Empty<CapturedTextureEvidence>()));
         }
 
         private static CapturedAlphaMaterial UnsupportedMaterial()
         {
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
+            return new UnsupportedAlphaMaterial(
                 new CapturedMaterialEvidence(
                     false, null, false, default(ColorSpace),
                     Array.Empty<CapturedMaterialEvidence.PresenceEntry>(),
@@ -613,9 +606,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                     Array.Empty<CapturedMaterialEvidence.ColorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.VectorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.TextureEntry>(),
-                    Array.Empty<CapturedTextureEvidence>()),
-                default(PoiyomiSourceEvidence),
-                null);
+                    Array.Empty<CapturedTextureEvidence>()));
         }
     }
 }

@@ -7,12 +7,13 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
     /// <summary>
-    /// The gated real lock round trip for both measured Poiyomi 10.0 releases
+    /// The gated real lock round trip for the installed Poiyomi 10.0 release
     /// (2026-12-18 Poiyomi 10.0 lock review, docs/decisions.md
     /// "Attestation"). Each case locks a real 10.0 material with the
     /// installed Thry lock, rebuilds an unlocked clone through the
@@ -117,8 +118,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         [Timeout(RoundTripTimeoutMs)]
         public void PatchLockChecksTheInstalledBlocksAndRestoresOnlyProvenPairs(bool twoPass, Shape shape)
         {
-            VendorOptInGate.Require(VendorOptInGate.Poiyomi10032,
-                "Install Poiyomi Toon 10.0.32 in a disposable clone to qualify it.");
             Run(twoPass, shape);
         }
 

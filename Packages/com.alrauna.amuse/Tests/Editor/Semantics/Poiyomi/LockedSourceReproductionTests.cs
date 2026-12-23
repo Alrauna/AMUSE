@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEngine;
@@ -1606,7 +1605,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
         private static IEnumerable<IReadOnlyList<string>> PlaceholderFreeSets()
         {
-            return AtlasRouteTable.PoiyomiReviewedMainColor
+            return PoiyomiAtlasTables.ReviewedMainColor
                 .PlaceholderFreeKeywordSets;
         }
 

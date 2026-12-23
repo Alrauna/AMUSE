@@ -4,7 +4,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using BigInteger = System.Numerics.BigInteger;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis
 {
@@ -165,13 +165,13 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             {
                 var power = BigInteger.One << exponent;
                 Assert.That(
-                    ExactUvGeometry.BitLength(power - BigInteger.One),
+                    ExactDyadic.BitLength(power - BigInteger.One),
                     Is.EqualTo(exponent));
                 Assert.That(
-                    ExactUvGeometry.BitLength(power),
+                    ExactDyadic.BitLength(power),
                     Is.EqualTo(exponent + 1));
                 Assert.That(
-                    ExactUvGeometry.BitLength(power + BigInteger.One),
+                    ExactDyadic.BitLength(power + BigInteger.One),
                     Is.EqualTo(exponent + 1));
             }
         }
