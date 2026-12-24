@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.DryRun;
@@ -557,19 +558,21 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                     }
 
                     var source = materials[index];
-                    captured[index] = new CapturedAlphaMaterial(
-                        family,
-                        evidence[index],
-                        poiyomi,
-                        lilToon,
-                        predicatesDeclareCutoff: declaresCutoff[index],
-                        materialPath: source != null
-                            ? AssetDatabase.GetAssetPath(source)
-                            : null,
-                        materialName: source != null ? source.name : null,
-                        shaderName: source != null && source.shader != null
-                            ? source.shader.name
-                            : null);
+                    var names = new CapturedMaterialNames(
+                        source != null ? AssetDatabase.GetAssetPath(source) : null,
+                        source != null ? source.name : null,
+                        source != null && source.shader != null ? source.shader.name : null);
+                    captured[index] = family switch
+                    {
+                        CapturedAlphaMaterialFamily.Unsupported =>
+                            new UnsupportedAlphaMaterial(evidence[index], names, declaresCutoff[index]),
+                        CapturedAlphaMaterialFamily.Poiyomi or CapturedAlphaMaterialFamily.PoiyomiTwoPass =>
+                            new CapturedPoiyomiMaterial(
+                                family, evidence[index], poiyomi, names, declaresCutoff[index]),
+                        _ => new CapturedLilToonMaterial(
+                            family, evidence[index], lilToon, names: names,
+                            predicatesDeclareCutoff: declaresCutoff[index]),
+                    };
                 }
 
                 outcome = new ClosedAlphaCaptureOutcome(
@@ -2155,7 +2158,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 current,
                 Array.Empty<CapturedMaterialSlotEvidence>(),
                 Array.Empty<SlotResolutionResult>());
-            return AlphaSeparationDryRun.DeriveAlreadyOpaqueBySlot(
+            return AlphaConversionPreview.DeriveAlreadyOpaqueBySlot(
                 resolved,
                 evidence,
                 admittedLive,

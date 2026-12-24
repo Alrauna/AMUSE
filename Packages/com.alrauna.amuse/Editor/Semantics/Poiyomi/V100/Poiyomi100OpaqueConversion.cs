@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
+using Alrauna.Amuse.Editor.ShaderSupport;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {

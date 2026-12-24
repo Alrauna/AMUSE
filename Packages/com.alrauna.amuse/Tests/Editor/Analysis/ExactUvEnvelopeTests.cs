@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using NUnit.Framework;
 using BigInteger = System.Numerics.BigInteger;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis
 {
@@ -317,7 +317,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 return new ExactDyadic(BigInteger.One, -150);
             }
             var magnitude = BigInteger.Abs(value.Significand);
-            var exponent = value.Exponent + ExactUvGeometry.BitLength(magnitude) - 1;
+            var exponent = value.Exponent + ExactDyadic.BitLength(magnitude) - 1;
             return new ExactDyadic(
                 BigInteger.One,
                 exponent < -126 ? -150 : exponent - 24);

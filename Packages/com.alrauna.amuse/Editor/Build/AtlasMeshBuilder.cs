@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -9,7 +10,7 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// The remap of one submesh of the atlas route. A kept submesh
     /// carries no map. A mapped submesh rewrites the route channel
-    /// with one affine map per axis. The map is newU = (u *
+    /// with one affine map per island or rectangle. The map is newU = (u *
     /// SourceWidth - SourceX + PageX) / PageWidth. The V axis uses
     /// the same map with the Y and the height values.
     /// </summary>
@@ -60,9 +61,20 @@ namespace Alrauna.Amuse.Editor.Build
             PageHeight = pageHeight;
         }
 
+        private Dictionary<int, AtlasSubmeshRemap> islands;
+
+        internal void AddIsland(IReadOnlyList<int> vertices, AtlasSubmeshRemap remap)
+        {
+            islands ??= new Dictionary<int, AtlasSubmeshRemap>();
+            foreach (var vertex in vertices) islands.Add(vertex, remap);
+        }
+
+        internal AtlasSubmeshRemap At(int vertex) => islands == null ? this : islands[vertex];
+
         /// <summary>True when both maps produce the same route values.</summary>
         internal bool SameMap(AtlasSubmeshRemap other)
         {
+            if (islands != null || other.islands != null) return ReferenceEquals(this, other);
             return SourceWidth == other.SourceWidth
                 && SourceHeight == other.SourceHeight
                 && SourceX == other.SourceX
@@ -89,12 +101,10 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>The name suffix of every atlas mesh.</summary>
         private const string NameSuffix = " AMUSE atlas";
 
-        /// <summary>The vertex count that forces a 32 bit index buffer.</summary>
-        private const int SixteenBitLimit = 65535;
-
         internal static Mesh Build(
             Mesh current,
-            IReadOnlyList<AtlasSubmeshRemap> remaps)
+            IReadOnlyList<AtlasSubmeshRemap> remaps,
+            bool keepOriginalIndices = false)
         {
             if (current == null)
             {
@@ -117,8 +127,15 @@ namespace Alrauna.Amuse.Editor.Build
                 var sourceVertexCount = source.vertexCount;
                 var remapsPerVertex =
                     new List<AtlasSubmeshRemap>[sourceVertexCount];
+                // The first map seen owns the original vertex. Reserve it for
+                // kept submeshes before appending copies for the atlas.
+                if (keepOriginalIndices)
+                    for (var s = 0; s < remapBySubmesh.Length; s++)
+                        if (Normalize(remapBySubmesh[s]) == null)
+                            ScanSubmesh(source, s, remapBySubmesh[s], remapsPerVertex);
                 for (var s = 0; s < remapBySubmesh.Length; s++)
                 {
+                    if (keepOriginalIndices && Normalize(remapBySubmesh[s]) == null) continue;
                     ScanSubmesh(source, s, remapBySubmesh[s], remapsPerVertex);
                 }
 
@@ -151,7 +168,7 @@ namespace Alrauna.Amuse.Editor.Build
 
                     var indices = RemappedIndices(
                         source, remapBySubmesh, remapsPerVertex, slots);
-                    var indexFormat = outputVertexCount > SixteenBitLimit
+                    var indexFormat = MeshIndexLimits.Requires32BitIndices(outputVertexCount)
                         ? IndexFormat.UInt32
                         : source.indexFormat;
                     output.SetIndexBufferParams(indices.Length, indexFormat);
@@ -496,7 +513,7 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 var fromBase = vertexOrigin[j] * fromStride + fromOffset;
                 var toBase = j * toStride + toOffset;
-                var map = vertexMap[j];
+                var map = vertexMap[j]?.At(vertexOrigin[j]);
                 for (var c = 0; c < descriptor.dimension; c++)
                 {
                     var value = ReadComponent(

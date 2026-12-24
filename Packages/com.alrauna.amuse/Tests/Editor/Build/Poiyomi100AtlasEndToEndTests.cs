@@ -3,8 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100;
@@ -400,7 +401,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 foreach (var companion in companions)
                 {
-                    var route = AtlasRouteTable.Poiyomi100ReviewedMainColor
+                    var route = Poiyomi100AtlasTables.ReviewedMainColor
                         .CompanionRoutes.Single(entry => entry.Property == companion);
                     Assert.That(
                         route.UseOf(first, false), Is.EqualTo(AtlasRouteUse.Uv0),
@@ -409,7 +410,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 foreach (var texture in bound)
                 {
-                    var route = AtlasRouteTable.Poiyomi100ReviewedMainColor
+                    var route = Poiyomi100AtlasTables.ReviewedMainColor
                         .CompanionRoutes.Single(entry => entry.Property == texture);
                     Assert.That(
                         route.UseOf(first, false),

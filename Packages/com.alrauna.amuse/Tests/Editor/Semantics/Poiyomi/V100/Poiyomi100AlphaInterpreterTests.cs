@@ -1,14 +1,15 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
-using Alrauna.Amuse.Tests.Editor.Build;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using CoreWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using CoreWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 {
@@ -76,15 +77,21 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
         private static PoiyomiSemanticResult Interpret100(Material material)
         {
+            var captured = UnityAlphaMaterialCapture.Capture(
+                material, Poiyomi100MaterialSemantics.AlphaEvidenceRequest,
+                UnityAlphaMaterialCapture.Poiyomi100Predicate(material, false));
             return Poiyomi100MaterialSemantics.InterpretVerifiedMaterial(
-                material, ColorSpace.Linear);
+                captured, ColorSpace.Linear, secondAlphaFamily: false);
         }
 
         private static PoiyomiSemanticResult InterpretTwoPass100(
             Material material)
         {
-            return Poiyomi100MaterialSemantics.InterpretVerifiedTwoPassMaterial(
-                material, ColorSpace.Linear);
+            var captured = UnityAlphaMaterialCapture.Capture(
+                material, Poiyomi100MaterialSemantics.TwoPassAlphaEvidenceRequest,
+                UnityAlphaMaterialCapture.Poiyomi100Predicate(material, true));
+            return Poiyomi100MaterialSemantics.InterpretVerifiedMaterial(
+                captured, ColorSpace.Linear, secondAlphaFamily: true);
         }
 
         private static ScalarSemanticValue Alpha(PoiyomiSemanticResult result)
@@ -662,7 +669,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
                 Assert.That(passWriters.Count, Is.EqualTo(names[p] switch
                 {
-                    "EarlyZ" => VendorOptInGate.QualifyPoiyomi10032 ? 11 : 1,
+                    "EarlyZ" => 11,
                     "Outline" => 15,
                     "ShadowCaster" => 12,
                     _ => 19,
@@ -686,12 +693,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 expected.Add("applyOutlineColor:clip(_EnableOutlines - 0.01)");
                 expected.Add("applyOutlineColor:clip(OutlineMask * lineWidth - 0.001)");
             }
-            var hasAlpha = pass != "EarlyZ" || VendorOptInGate.QualifyPoiyomi10032;
-            if (hasAlpha)
-            {
-                expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
-                expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
-            }
+            expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
+            expected.Add("applyUDIMDiscard:clip(shouldDiscard)");
             if (pass == "EarlyZ")
             {
                 expected.Add("frag:" + EnableEarlyZ);
@@ -701,10 +704,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 expected.Add("frag:clip(-1)");
                 expected.Add("frag:clip(-1)");
             }
-            if (hasAlpha)
-            {
-                expected.Add(second ? "frag:clip(alphaToClip - _TwoPassAlphaCutoff)" : "frag:" + Cutoff);
-            }
+            expected.Add(second ? "frag:clip(alphaToClip - _TwoPassAlphaCutoff)" : "frag:" + Cutoff);
             Assert.That(clips, Is.EqualTo(expected), pass + " clip sites in order");
         }
 

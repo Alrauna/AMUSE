@@ -1,8 +1,6 @@
 using System.IO;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;

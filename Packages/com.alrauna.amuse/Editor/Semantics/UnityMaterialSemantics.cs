@@ -1,177 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using UnityEditor;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
 
 namespace Alrauna.Amuse.Editor.Semantics
 {
-    internal enum CapturedAlphaMaterialFamily
-    {
-        Unsupported,
-        Poiyomi,
-
-        /// <summary>
-        /// The Two Pass generated shader of the pinned Poiyomi frontend. It
-        /// routes through the Poiyomi interpreter with its own request, whose
-        /// second-family scalars the plain request never names. Opaque
-        /// conversion refuses for this family through the existing
-        /// unsupported-family default, because the plain conversion recipe
-        /// was derived from the plain shader's own preset metadata.
-        /// </summary>
-        PoiyomiTwoPass,
-        LilToon,
-        LilToonCutout,
-        LilToonTransparent,
-
-        /// <summary>
-        /// A supported Multi container between classification and
-        /// resolution. The one post-capture resolution point maps an
-        /// admitted material onto the resolved regular family, so the
-        /// downstream switches never dispatch on this member. It survives
-        /// only on a refusal, whose material answers all-Unknown alpha
-        /// through the named Multi cause kind.
-        /// </summary>
-        LilToonMulti,
-    }
-
-    internal sealed class CapturedAlphaMaterial
-    {
-        internal CapturedAlphaMaterialFamily Family { get; }
-        internal CapturedMaterialEvidence Evidence { get; }
-        internal PoiyomiSourceEvidence PoiyomiEvidence { get; }
-        internal LilToonSourceEvidence LilToonEvidence { get; }
-
-        /// <summary>
-        /// The named renderer refusal the capture recorded for this
-        /// material's recognized locked identity, or None. Recognition
-        /// happens once, at capture time, where the live material's
-        /// serialization is still readable. When set, a slot that would
-        /// refuse this material as semantics-unknown refuses with this
-        /// name instead. Every other refusal path ignores it.
-        /// </summary>
-        internal RendererAnalysisRefusal LockedIdentityRefusal { get; }
-
-        /// <summary>
-        /// The typed record of one Multi material's resolution at the one
-        /// post-capture resolution point, or null for every material that
-        /// did not classify to a Multi container. A record whose source
-        /// evidence is set resolved, and the stored family is the resolved
-        /// regular family. A record without source evidence carries the
-        /// closed refusal value, and the stored family stays
-        /// <see cref="CapturedAlphaMaterialFamily.LilToonMulti"/>.
-        /// </summary>
-        internal LilToonMultiResolutionRecord MultiResolution { get; }
-
-        /// <summary>
-        /// The material's project asset path, name, and live shader name,
-        /// read once at capture time where the live material is still in
-        /// hand. Immutable strings, never live references: the evidence
-        /// discipline holds. All three are null for a material built by a
-        /// path that had no live material, and the path is empty for an
-        /// in-memory material, so the report falls back name-first.
-        /// </summary>
-        internal string MaterialPath { get; }
-        internal string MaterialName { get; }
-        internal string ShaderName { get; }
-
-        /// <summary>
-        /// Whether the material's own predicate request declares a cutoff
-        /// property. The stored family alone cannot answer this: a Poiyomi
-        /// cutout preset and a plain preset share one family, and a Multi
-        /// container's union request carries every resolved mode's
-        /// declaration. Later coverage selection reads this recorded fact
-        /// instead of re-deriving the predicate at the far end of capture.
-        /// </summary>
-        public bool PredicatesDeclareCutoff { get; }
-
-        /// <summary>
-        /// Whether the failed capture that produced this sentinel carried
-        /// an approved package version with an identity failure. Only the
-        /// sentinel builder sets it true. Live captures leave it false.
-        /// The preview's cause note routes on it (spec B4).
-        /// </summary>
-        internal bool CapturedVersionApproved { get; }
-
-        internal CapturedAlphaMaterial(
-            CapturedAlphaMaterialFamily family,
-            CapturedMaterialEvidence evidence,
-            PoiyomiSourceEvidence poiyomiEvidence,
-            LilToonSourceEvidence lilToonEvidence,
-            RendererAnalysisRefusal lockedIdentityRefusal =
-                RendererAnalysisRefusal.None,
-            string materialPath = null,
-            string materialName = null,
-            string shaderName = null,
-            LilToonMultiResolutionRecord multiResolution = null,
-            bool predicatesDeclareCutoff = false,
-            bool capturedVersionApproved = false)
-        {
-            if (!Enum.IsDefined(typeof(CapturedAlphaMaterialFamily), family))
-            {
-                throw new ArgumentOutOfRangeException(nameof(family));
-            }
-
-            if (!Enum.IsDefined(
-                    typeof(RendererAnalysisRefusal),
-                    lockedIdentityRefusal))
-            {
-                throw new ArgumentOutOfRangeException(
-                    nameof(lockedIdentityRefusal));
-            }
-
-            // The Multi record and the family agree: the Multi family means
-            // a stored refusal, and a stored resolution means the resolved
-            // regular family.
-            if (family == CapturedAlphaMaterialFamily.LilToonMulti)
-            {
-                if (multiResolution == null || multiResolution.IsResolved)
-                {
-                    throw new ArgumentException(
-                        "A Multi family capture carries its refusal record.",
-                        nameof(multiResolution));
-                }
-            }
-            else if (multiResolution != null)
-            {
-                if (!multiResolution.IsResolved)
-                {
-                    throw new ArgumentException(
-                        "A Multi refusal rides only a Multi family capture.",
-                        nameof(multiResolution));
-                }
-
-                if (family != CapturedAlphaMaterialFamily.LilToon &&
-                    family != CapturedAlphaMaterialFamily.LilToonCutout &&
-                    family != CapturedAlphaMaterialFamily.LilToonTransparent)
-                {
-                    throw new ArgumentException(
-                        "A resolved Multi capture stores a regular family.",
-                        nameof(family));
-                }
-            }
-
-            Family = family;
-            Evidence = evidence
-                ?? throw new ArgumentNullException(nameof(evidence));
-            PoiyomiEvidence = poiyomiEvidence;
-            LilToonEvidence = lilToonEvidence;
-            LockedIdentityRefusal = lockedIdentityRefusal;
-            MultiResolution = multiResolution;
-            MaterialPath = materialPath;
-            MaterialName = materialName;
-            ShaderName = shaderName;
-            PredicatesDeclareCutoff = predicatesDeclareCutoff;
-            CapturedVersionApproved = capturedVersionApproved;
-        }
-    }
-
     /// <summary>
     /// Maps a live material to the source object a producer registered
     /// as its replacement, or null when nothing registered one. The
@@ -381,7 +221,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             var approvedFlags = new List<bool>();
             for (var index = 0; index < result.Count; index++)
             {
-                if (IsAttestedAlphaMaterial(result[index], true))
+                if (IsAttestedAlphaMaterial(result[index]))
                 {
                     captured.Add(result[index]);
                     continue;
@@ -405,7 +245,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                 // construction — only the lilToon families carry the
                 // lilToon evidence or a Multi resolution.
                 if (admitApprovedVersions &&
-                    CapturedVersionIsApproved(result[index]))
+                    result[index] is CapturedLilToonMaterial lilToon &&
+                    lilToon.Identity.VersionIsApproved())
                 {
                     captured.Add(result[index]);
                     continue;
@@ -420,25 +261,6 @@ namespace Alrauna.Amuse.Editor.Semantics
             return true;
         }
 
-        /// <summary>
-        /// The version-keyed approval read over one captured record (D3).
-        /// A refused Multi member routes on the captured package facts its
-        /// resolution stored. Every other family routes on its own lilToon
-        /// evidence.
-        /// </summary>
-        private static bool CapturedVersionIsApproved(
-            CapturedAlphaMaterial captured)
-        {
-            return captured.Family == CapturedAlphaMaterialFamily.LilToonMulti
-                ? captured.MultiResolution != null &&
-                  captured.MultiResolution.CapturedHasPackage &&
-                  LilToonSourceAttestation.IsApprovedPackageVersion(
-                      captured.MultiResolution.CapturedPackageVersion)
-                : captured.LilToonEvidence != null &&
-                  LilToonSourceAttestation.IsApprovedPackageEvidence(
-                      captured.LilToonEvidence.HasPackage,
-                      captured.LilToonEvidence.PackageVersion);
-        }
 
         /// <summary>
         /// The D3 suppression conjunct over one failed capture record
@@ -451,12 +273,8 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal static bool IsApprovedIdentityFailure(
             CapturedAlphaMaterial record)
         {
-            var identityRefused = record.Family !=
-                CapturedAlphaMaterialFamily.LilToonMulti ||
-                (record.MultiResolution != null &&
-                    record.MultiResolution.Refusal ==
-                        LilToonMultiResolutionRefusal.AttestationFailed);
-            return CapturedVersionIsApproved(record) && identityRefused;
+            return record is CapturedLilToonMaterial lilToon &&
+                lilToon.Identity.IsApprovedIdentityFailure();
         }
 
         /// <summary>
@@ -513,37 +331,13 @@ namespace Alrauna.Amuse.Editor.Semantics
         }
 
         /// <summary>
-        /// The transferred resolver: the mirror of
-        /// <see cref="AnalyzeAlphaMaterial"/> without identity verification.
-        /// Only materials the granted capture admitted reach this path; a
-        /// missing family-specific evidence still answers all-Unknown, which
-        /// keeps the fail-closed direction inside the transferred mode. The
-        /// verification gate is skipped by the parameter, not by a second
-        /// switch. All five families honor the parameter, so no family arm
-        /// keeps an unconditional verify. A Poiyomi material reaches this
-        /// path only attested, because the capture never grants Poiyomi
-        /// names.
+        /// A granted capture can skip regular identity verification.
+        /// Family-specific evidence and generation gates still apply.
         /// </summary>
         internal static CapturedAlphaSemantics AnalyzeAlphaMaterialTransferred(
             CapturedAlphaMaterial captured)
         {
             return AnalyzeAlphaMaterialCore(captured, false);
-        }
-
-        /// <summary>
-        /// The all-Unknown answer for a shader-level refusal, carrying the
-        /// shader name the capture read while the live material was still
-        /// in hand. The name is report wording only; the answer stays
-        /// all-Unknown either way.
-        /// </summary>
-        private static CapturedAlphaSemantics UnknownWithShaderReason(
-            AlphaUnknownKind kind, string shaderName)
-        {
-            return new CapturedAlphaSemantics(
-                AllUnknown(),
-                kind == AlphaUnknownKind.UnattestedShader
-                    ? AlphaUnknownReason.UnattestedShader(shaderName)
-                    : AlphaUnknownReason.UnsupportedShader(shaderName));
         }
 
         /// <summary>
@@ -620,7 +414,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     continue;
                 }
 
-                if (IsAttestedAlphaMaterial(captured[index], true))
+                if (IsAttestedAlphaMaterial(captured[index]))
                 {
                     continue;
                 }
@@ -640,7 +434,7 @@ namespace Alrauna.Amuse.Editor.Semantics
                     "' is not a verified version. AMUSE would treat it " +
                     "with the verified version's rules, which may be " +
                     "wrong.";
-                var multiResolution = captured[index].MultiResolution;
+                var multiResolution = (captured[index] as CapturedLilToonMaterial)?.Identity.MultiResolution;
                 if (multiResolution != null && !multiResolution.IsResolved)
                 {
                     // A refused Multi material is often verified at the
@@ -672,80 +466,54 @@ namespace Alrauna.Amuse.Editor.Semantics
             var results = new CapturedAlphaMaterial[materials.Count];
             for (var index = 0; index < results.Length; index++)
             {
-                var poiyomi = default(PoiyomiSourceEvidence);
-                LilToonSourceEvidence lilToon = null;
-                LilToonMultiResolutionRecord multiResolution = null;
                 var family = families[index];
-                if (family == CapturedAlphaMaterialFamily.LilToonMulti)
+                var material = materials[index];
+                var shader = shaders[index];
+                var facts = evidence[index];
+                var cutoff = declaresCutoff[index];
+                switch (family)
                 {
-                    // The one post-capture resolution point. The resolver
-                    // runs once per Multi material here: an admitted
-                    // material stores the resolved regular family and the
-                    // verified gather, and every downstream switch sees
-                    // only the regular families. A refused material keeps
-                    // the Multi family and carries the named refusal.
-                    multiResolution = ResolveMultiMaterial(
-                        materials[index],
-                        shaders[index],
-                        evidence[index],
-                        requests[index],
-                        out family);
-                    if (multiResolution.IsResolved)
-                    {
-                        lilToon = multiResolution.SourceEvidence;
-                        // The container's predicate request is the union
-                        // schema, which declares every resolved mode's
-                        // cutoff. The resolved family's own predicate
-                        // decides the membership, so the resolved record
-                        // re-derives it here at the one resolution point.
-                        declaresCutoff[index] = PredicateDeclaresCutoff(
-                            AlphaPredicateRequestFor(
-                                materials[index], family));
-                    }
+                    case CapturedAlphaMaterialFamily.Unsupported:
+                        results[index] = new UnsupportedAlphaMaterial(
+                            facts, CaptureNames(resolveRegisteredSource, material), cutoff);
+                        break;
+                    case CapturedAlphaMaterialFamily.Poiyomi:
+                    case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
+                        results[index] = new CapturedPoiyomiMaterial(
+                            family, facts,
+                            PoiyomiSourceAttestation.GatherAlphaSourceEvidence(shader, facts),
+                            CaptureNames(resolveRegisteredSource, material), cutoff);
+                        break;
+                    case CapturedAlphaMaterialFamily.LilToonMulti:
+                        var multi = ResolveMultiMaterial(
+                            material, shader, facts, requests[index], out family);
+                        if (multi.IsResolved)
+                        {
+                            // Use the resolved mode's predicate, not the container union.
+                            cutoff = PredicateDeclaresCutoff(
+                                AlphaPredicateRequestFor(material, family));
+                        }
+                        results[index] = new CapturedLilToonMaterial(
+                            family, facts, multi.SourceEvidence, multi,
+                            CaptureNames(resolveRegisteredSource, material), cutoff);
+                        break;
+                    default:
+                        var source = family switch
+                        {
+                            CapturedAlphaMaterialFamily.LilToon =>
+                                LilToonSourceAttestation.GatherSourceEvidence(shader, facts),
+                            CapturedAlphaMaterialFamily.LilToonCutout =>
+                                LilToonSourceAttestation.GatherCutoutSourceEvidence(shader, facts),
+                            CapturedAlphaMaterialFamily.LilToonTransparent =>
+                                LilToonSourceAttestation.GatherTransparentSourceEvidence(shader, facts),
+                            _ => throw new ArgumentOutOfRangeException(nameof(families)),
+                        };
+                        results[index] = new CapturedLilToonMaterial(
+                            family, facts, source,
+                            names: CaptureNames(resolveRegisteredSource, material),
+                            predicatesDeclareCutoff: cutoff);
+                        break;
                 }
-                else if (family == CapturedAlphaMaterialFamily.Poiyomi ||
-                    family == CapturedAlphaMaterialFamily.PoiyomiTwoPass)
-                {
-                    // Both admitted Poiyomi identities verify through one
-                    // conjunction, so the gather is the same function.
-                    poiyomi = PoiyomiSourceAttestation.GatherAlphaSourceEvidence(
-                        shaders[index], evidence[index]);
-                }
-                else if (family == CapturedAlphaMaterialFamily.LilToon)
-                {
-                    lilToon = LilToonSourceAttestation.GatherSourceEvidence(
-                        shaders[index], evidence[index]);
-                }
-                else if (family == CapturedAlphaMaterialFamily.LilToonCutout)
-                {
-                    lilToon = LilToonSourceAttestation
-                        .GatherCutoutSourceEvidence(
-                            shaders[index], evidence[index]);
-                }
-                else if (family ==
-                    CapturedAlphaMaterialFamily.LilToonTransparent)
-                {
-                    lilToon = LilToonSourceAttestation
-                        .GatherTransparentSourceEvidence(
-                            shaders[index], evidence[index]);
-                }
-
-                var source = materials[index];
-                var namedSource = namedSourceFor(
-                    resolveRegisteredSource, source);
-                results[index] = new CapturedAlphaMaterial(
-                    family, evidence[index], poiyomi, lilToon,
-                    multiResolution: multiResolution,
-                    predicatesDeclareCutoff: declaresCutoff[index],
-                    materialPath: namedSource != null
-                        ? AssetDatabase.GetAssetPath(namedSource)
-                        : null,
-                    materialName: namedSource != null
-                        ? namedSource.name
-                        : null,
-                    shaderName: source != null && source.shader != null
-                        ? source.shader.name
-                        : null);
             }
 
             return new ReadOnlyCollection<CapturedAlphaMaterial>(results);
@@ -778,15 +546,9 @@ namespace Alrauna.Amuse.Editor.Semantics
                 shader,
                 evidence,
                 request.CaptureKeywords,
-                out family,
+                out var variant,
                 out _);
-            if (!record.IsResolved)
-            {
-                // A refusal keeps the Multi family, so the stored record
-                // and the stored family agree at the constructor guard.
-                family = CapturedAlphaMaterialFamily.LilToonMulti;
-            }
-
+            family = CapturedLilToonMaterial.FamilyFor(variant);
             return record;
         }
 
@@ -796,11 +558,15 @@ namespace Alrauna.Amuse.Editor.Semantics
         /// else — no lookup, an unanswered lookup, a null input — keeps the
         /// live material's own identity.
         /// </summary>
-        private static UnityEngine.Object namedSourceFor(
+        private static CapturedMaterialNames CaptureNames(
             RegisteredSourceLookup lookup,
-            UnityEngine.Object source)
+            Material source)
         {
-            return lookup != null ? (lookup(source) ?? source) : source;
+            var named = lookup?.Invoke(source) ?? source;
+            return new CapturedMaterialNames(
+                named != null ? AssetDatabase.GetAssetPath(named) : null,
+                named != null ? named.name : null,
+                source != null && source.shader != null ? source.shader.name : null);
         }
 
         /// <summary>
@@ -942,7 +708,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             return (CapturedAlphaMaterialFamily.Unsupported, null);
         }
 
-        private static CapturedAlphaMaterialFamily IdentifyFamily(
+        internal static CapturedAlphaMaterialFamily IdentifyFamily(
             Material material)
         {
             if (material == null || material.shader == null)
@@ -985,7 +751,7 @@ namespace Alrauna.Amuse.Editor.Semantics
             return (family == CapturedAlphaMaterialFamily.Poiyomi ||
                     family == CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
                 material != null &&
-                Poiyomi100MaterialSemantics.UsesTenZeroRequests(
+                UnityAlphaMaterialCapture.UsesTenZeroRequests(
                     material.shader);
         }
 
@@ -1044,7 +810,7 @@ namespace Alrauna.Amuse.Editor.Semantics
         {
             if (UsesTenZeroRequests(material, family))
             {
-                return Poiyomi100MaterialSemantics.AlphaPredicateRequestFor(
+                return UnityAlphaMaterialCapture.Poiyomi100Predicate(
                     material,
                     family == CapturedAlphaMaterialFamily.PoiyomiTwoPass);
             }
@@ -1052,10 +818,10 @@ namespace Alrauna.Amuse.Editor.Semantics
             switch (family)
             {
                 case CapturedAlphaMaterialFamily.Poiyomi:
-                    return PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                    return UnityAlphaMaterialCapture.PoiyomiPredicate(
                         material, false);
                 case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
-                    return PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                    return UnityAlphaMaterialCapture.PoiyomiPredicate(
                         material, true);
                 default:
                     return AlphaRequestForFamily(family);
@@ -1167,11 +933,7 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal static bool IsPoiyomiOutsideNineThreeRules(
             CapturedAlphaMaterial captured)
         {
-            return (captured.Family == CapturedAlphaMaterialFamily.Poiyomi ||
-                    captured.Family ==
-                        CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
-                PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
-                    captured.PoiyomiEvidence);
+            return captured is CapturedPoiyomiMaterial poiyomi && poiyomi.Identity.OutsideNineThree();
         }
 
         /// <summary>
@@ -1184,75 +946,18 @@ namespace Alrauna.Amuse.Editor.Semantics
         internal static bool IsPoiyomiTenZeroAlphaRecord(
             CapturedAlphaMaterial captured)
         {
-            return (captured.Family == CapturedAlphaMaterialFamily.Poiyomi ||
-                    captured.Family ==
-                        CapturedAlphaMaterialFamily.PoiyomiTwoPass) &&
-                Poiyomi100MaterialSemantics.TryVerifyTenZeroAlphaIdentity(
-                    captured.PoiyomiEvidence, out _);
+            return captured is CapturedPoiyomiMaterial poiyomi && poiyomi.Identity.IsTenZero();
         }
 
-        /// <summary>
-        /// The one identity-verify gate for a captured regular-family
-        /// material. The flag keeps one meaning in every arm: true runs
-        /// the family verify, and false skips it. A skip still demands
-        /// the family's own evidence, so a capture with no evidence
-        /// never attests.
-        /// </summary>
-        private static bool IsAttestedAlphaMaterial(
-            CapturedAlphaMaterial material,
-            bool verifyIdentity)
+        private static bool IsAttestedAlphaMaterial(CapturedAlphaMaterial material)
         {
-            // A Multi material attests through the resolver's row verify at
-            // the one resolution point, never through a regular family
-            // identity. Its stored lilToon evidence is the Multi gather, so
-            // the regular verifies below cannot read it.
-            if (material.MultiResolution != null)
+            return material switch
             {
-                return material.MultiResolution.IsResolved;
-            }
-
-            switch (material.Family)
-            {
-                case CapturedAlphaMaterialFamily.Poiyomi:
-                case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
-                    // The admitted source rows (K1, docs/superpowers/specs/
-                    // 2026-10-23-poiyomi-per-shader-attestation-design.md)
-                    // attest each Poiyomi identity, so the Two Pass
-                    // original verifies through the same call. A 10.0 row
-                    // the 10.0 alpha review admitted attests through its
-                    // own gate. Any other measured row that the alpha rules
-                    // do not admit also attests here: the analysis then
-                    // answers all-Unknown with the row reason, so the
-                    // report names it.
-                    return !verifyIdentity ||
-                        PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                            material.PoiyomiEvidence, out _) ||
-                        Poiyomi100MaterialSemantics
-                            .TryVerifyTenZeroAlphaIdentity(
-                                material.PoiyomiEvidence, out _) ||
-                        PoiyomiSourceAttestation.IsRowNotAdmittedForAlpha(
-                            material.PoiyomiEvidence);
-                case CapturedAlphaMaterialFamily.LilToon:
-                    return material.LilToonEvidence != null &&
-                        (!verifyIdentity ||
-                            LilToonSourceAttestation
-                                .TryVerifyLilToonIdentity(
-                                    material.LilToonEvidence, out _));
-                case CapturedAlphaMaterialFamily.LilToonCutout:
-                    return material.LilToonEvidence != null &&
-                        (!verifyIdentity ||
-                            LilToonSourceAttestation
-                                .TryVerifyLilToonCutoutIdentity(
-                                    material.LilToonEvidence, out _));
-                case CapturedAlphaMaterialFamily.LilToonTransparent:
-                    return material.LilToonEvidence != null &&
-                        (!verifyIdentity ||
-                            LilToonSourceAttestation
-                                .TryVerifyLilToonTransparentIdentity(
-                                    material.LilToonEvidence, out _));
-                default:
-                    return false;
-            }
+                CapturedPoiyomiMaterial poiyomi => poiyomi.Identity.IsAttested(),
+                CapturedLilToonMaterial lilToon => lilToon.Identity.IsAttested(),
+                UnsupportedAlphaMaterial _ => false,
+                _ => throw new ArgumentOutOfRangeException(nameof(material)),
+            };
         }
 
         private static CapturedAlphaSemantics AnalyzeAlphaMaterialCore(
@@ -1264,149 +969,17 @@ namespace Alrauna.Amuse.Editor.Semantics
                 throw new ArgumentNullException(nameof(captured));
             }
 
-            var multiResolution = captured.MultiResolution;
-            if (multiResolution != null)
+            return captured switch
             {
-                if (!multiResolution.IsResolved)
-                {
-                    // The refused Multi transport: all-Unknown alpha and
-                    // the shared cause kind whose feature field names the
-                    // refusal value in words.
-                    return new CapturedAlphaSemantics(
-                        AllUnknown(),
-                        AlphaUnknownReason.UnsupportedMultiState(
-                            LilToonMultiResolution.RefusalFeatureWords(
-                                multiResolution.Refusal)));
-                }
-
-                // The Multi verify ran once at the resolution point, so the
-                // rebuilt material takes the transferred path: the one
-                // per-family switch below interprets the resolved family
-                // without a second identity verify. Resolution never
-                // re-enters this switch.
-                return AnalyzeAlphaMaterialCore(
-                    new CapturedAlphaMaterial(
-                        captured.Family,
-                        captured.Evidence,
-                        default(PoiyomiSourceEvidence),
-                        captured.LilToonEvidence,
-                        captured.LockedIdentityRefusal,
-                        captured.MaterialPath,
-                        captured.MaterialName,
-                        captured.ShaderName,
-                        predicatesDeclareCutoff:
-                            captured.PredicatesDeclareCutoff),
-                    false);
-            }
-
-            SemanticOutput<ScalarSemanticValue> alpha;
-            AlphaUnknownReason unknownReason;
-            switch (captured.Family)
-            {
-                case CapturedAlphaMaterialFamily.Poiyomi:
-                case CapturedAlphaMaterialFamily.PoiyomiTwoPass:
-                    // The 10.0 frontend reads an admitted 10.0 row in both
-                    // entries, before the 9.3 generation gate. Its identity
-                    // gate reads the captured source evidence, so the
-                    // transferred entry routes by the same bytes
-                    // (2026-12-18 Poiyomi 10.0 alpha review,
-                    // docs/decisions.md "Attestation").
-                    if (IsPoiyomiTenZeroAlphaRecord(captured))
-                    {
-                        alpha = captured.Family ==
-                            CapturedAlphaMaterialFamily.PoiyomiTwoPass
-                            ? Poiyomi100MaterialSemantics
-                                .InterpretVerifiedTwoPassAlpha(
-                                    captured.Evidence, out unknownReason)
-                            : Poiyomi100MaterialSemantics
-                                .InterpretVerifiedAlpha(
-                                    captured.Evidence, out unknownReason);
-                        break;
-                    }
-
-                    // The generation gate runs in both entries. The
-                    // transferred entry skips the identity verify, but a
-                    // measured 10.0 row must never reach the 9.3 alpha
-                    // interpreter (2026-12-17 Poiyomi 10.0 row
-                    // measurement, docs/decisions.md "Attestation").
-                    if (IsPoiyomiOutsideNineThreeRules(captured))
-                    {
-                        return new CapturedAlphaSemantics(
-                            AllUnknown(),
-                            AlphaUnknownReason.RowNotAdmittedForAlpha(
-                                captured.ShaderName));
-                    }
-
-                    if (verifyIdentity &&
-                        !PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                            captured.PoiyomiEvidence, out _))
-                    {
-                        return UnknownWithShaderReason(
-                            AlphaUnknownKind.UnattestedShader,
-                            captured.ShaderName);
-                    }
-
-                    alpha = captured.Family ==
-                        CapturedAlphaMaterialFamily.PoiyomiTwoPass
-                        ? PoiyomiMaterialSemantics
-                            .InterpretVerifiedTwoPassAlpha(
-                                captured.Evidence, out unknownReason)
-                        : PoiyomiMaterialSemantics.InterpretVerifiedAlpha(
-                            captured.Evidence, out unknownReason);
-                    break;
-                case CapturedAlphaMaterialFamily.LilToon:
-                    if (captured.LilToonEvidence == null ||
-                        (verifyIdentity && !LilToonSourceAttestation
-                            .TryVerifyLilToonIdentity(
-                                captured.LilToonEvidence, out _)))
-                    {
-                        return UnknownWithShaderReason(
-                            AlphaUnknownKind.UnattestedShader,
-                            captured.ShaderName);
-                    }
-
-                    alpha = LilToonMaterialSemantics.InterpretVerifiedAlpha(
-                        captured.Evidence, out unknownReason);
-                    break;
-                case CapturedAlphaMaterialFamily.LilToonCutout:
-                    if (captured.LilToonEvidence == null ||
-                        (verifyIdentity && !LilToonSourceAttestation
-                            .TryVerifyLilToonCutoutIdentity(
-                                captured.LilToonEvidence, out _)))
-                    {
-                        return UnknownWithShaderReason(
-                            AlphaUnknownKind.UnattestedShader,
-                            captured.ShaderName);
-                    }
-
-                    alpha = LilToonCutoutMaterialSemantics
-                        .InterpretVerifiedCutoutAlpha(
-                            captured.Evidence, out unknownReason);
-                    break;
-                case CapturedAlphaMaterialFamily.LilToonTransparent:
-                    if (captured.LilToonEvidence == null ||
-                        (verifyIdentity && !LilToonSourceAttestation
-                            .TryVerifyLilToonTransparentIdentity(
-                                captured.LilToonEvidence, out _)))
-                    {
-                        return UnknownWithShaderReason(
-                            AlphaUnknownKind.UnattestedShader,
-                            captured.ShaderName);
-                    }
-
-                    alpha = LilToonTransparentMaterialSemantics
-                        .InterpretVerifiedTransparentAlpha(
-                            captured.Evidence, out unknownReason);
-                    break;
-                default:
-                    return UnknownWithShaderReason(
-                        AlphaUnknownKind.UnsupportedShader,
-                        captured.ShaderName);
-            }
-
-            return new CapturedAlphaSemantics(
-                new MaterialSemantics(alpha),
-                unknownReason);
+                CapturedPoiyomiMaterial poiyomi => poiyomi.Identity.Analyze(
+                    captured.Evidence, captured.ShaderName, verifyIdentity),
+                CapturedLilToonMaterial lilToon => lilToon.Identity.Analyze(
+                    captured.Evidence, captured.ShaderName, verifyIdentity),
+                UnsupportedAlphaMaterial _ => new CapturedAlphaSemantics(
+                    MaterialSemantics.AllUnknown(),
+                    AlphaUnknownReason.UnsupportedShader(captured.ShaderName)),
+                _ => throw new ArgumentOutOfRangeException(nameof(captured)),
+            };
         }
 
         internal static CapturedAlphaSemantics AnalyzeAlphaMaterial(
@@ -1460,10 +1033,8 @@ namespace Alrauna.Amuse.Editor.Semantics
             RegisteredSourceLookup resolveRegisteredSource = null,
             bool capturedVersionApproved = false)
         {
-            var namedSource = namedSourceFor(
-                resolveRegisteredSource, sourceMaterial);
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
+            var names = CaptureNames(resolveRegisteredSource, sourceMaterial);
+            return new UnsupportedAlphaMaterial(
                 new CapturedMaterialEvidence(
                     false, null, false, ColorSpace.Uninitialized,
                     Array.Empty<CapturedMaterialEvidence.PresenceEntry>(),
@@ -1472,19 +1043,8 @@ namespace Alrauna.Amuse.Editor.Semantics
                     Array.Empty<CapturedMaterialEvidence.VectorEntry>(),
                     Array.Empty<CapturedMaterialEvidence.TextureEntry>(),
                     Array.Empty<CapturedTextureEvidence>()),
-                default(PoiyomiSourceEvidence),
-                null,
-                lockedIdentityRefusal,
-                materialPath: namedSource != null
-                    ? AssetDatabase.GetAssetPath(namedSource)
-                    : null,
-                materialName: namedSource != null
-                    ? namedSource.name
-                    : null,
-                shaderName: sourceMaterial != null &&
-                    sourceMaterial.shader != null
-                    ? sourceMaterial.shader.name
-                    : null,
+                names,
+                lockedIdentityRefusal: lockedIdentityRefusal,
                 capturedVersionApproved: capturedVersionApproved);
         }
 

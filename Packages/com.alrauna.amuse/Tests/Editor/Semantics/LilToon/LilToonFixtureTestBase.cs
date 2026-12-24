@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -296,19 +297,27 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         /// Interprets with linear colour space and every feature compiled in,
         /// the configuration under which the traced equations hold.
         /// </summary>
-        internal static LilToonSemanticResult Interpret(Material material)
-        {
-            return LilToonMaterialSemantics.InterpretVerifiedMaterial(
-                material, ColorSpace.Linear, AllFeatures);
-        }
+        internal static LilToonSemanticResult Interpret(Material material) =>
+            Interpret(material, AllFeatures);
 
         internal static LilToonSemanticResult Interpret(
             Material material,
-            params string[] compiledFeatures)
-        {
-            return LilToonMaterialSemantics.InterpretVerifiedMaterial(
-                material, ColorSpace.Linear, compiledFeatures);
-        }
+            params string[] compiledFeatures) =>
+            LilToonMaterialSemantics.InterpretVerifiedMaterial(
+                UnityAlphaMaterialCapture.Capture(material, LilToonMaterialSemantics.AlphaEvidenceRequest),
+                ColorSpace.Linear, compiledFeatures);
+
+        internal static LilToonSemanticResult InterpretVerifiedCutout(
+            Material material, ColorSpace colorSpace, IReadOnlyCollection<string> compiledFeatures) =>
+            LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
+                UnityAlphaMaterialCapture.Capture(material, LilToonCutoutMaterialSemantics.AlphaEvidenceRequest),
+                colorSpace, compiledFeatures);
+
+        internal static LilToonSemanticResult InterpretVerifiedTransparent(
+            Material material, ColorSpace colorSpace, IReadOnlyCollection<string> compiledFeatures) =>
+            LilToonTransparentMaterialSemantics.InterpretVerifiedTransparentMaterial(
+                UnityAlphaMaterialCapture.Capture(material, LilToonTransparentMaterialSemantics.AlphaEvidenceRequest),
+                colorSpace, compiledFeatures);
 
         internal static IReadOnlyList<LilToonSemanticDiagnostic> DiagnosticsFor(
             LilToonSemanticResult result,

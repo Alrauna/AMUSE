@@ -52,7 +52,7 @@ Set-StrictMode -Version Latest
 # the gate keeps them unset. Without the strip, a gate exported on a dev
 # machine leaks into an ungated CI-style run. -OptIn may name only these
 # gates.
-$optInGateVariables = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS', 'AMUSE_POIYOMI_10_0_32')
+$optInGateVariables = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS')
 
 # Saves the caller values of the opt-in gates, removes them, and
 # sets each named gate to 1 for the Editor child process. Returns the saved

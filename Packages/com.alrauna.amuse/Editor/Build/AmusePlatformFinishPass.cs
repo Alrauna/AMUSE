@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
@@ -266,7 +268,8 @@ namespace Alrauna.Amuse.Editor.Build
             // sibling features.
             if (!activated.AlphaSeparatorEnabled
                 && !activated.AtlasingEnabled
-                && !activated.MaterialMergingEnabled)
+                && !activated.MaterialMergingEnabled
+                && !MergePass.NativeEnabled(activated))
             {
                 return;
             }
@@ -406,7 +409,7 @@ namespace Alrauna.Amuse.Editor.Build
             // capture runs here, before the unlock swap-in and before
             // apply, so it holds the avatar as AMUSE found it.
             state.FootprintBefore = AvatarFootprint.Capture(
-                context.AvatarRootObject);
+                context.AvatarRootObject, graph);
             state.SharedGatesPassed = true;
 
             // Atlasing alone needs nothing below: no window note, no
@@ -561,6 +564,7 @@ namespace Alrauna.Amuse.Editor.Build
                     });
                 }
 
+                List<LiveClipObservation> committedClips = null;
                 foreach (var renderer in context.AvatarRootObject
                              .GetComponentsInChildren<Renderer>(true))
                 {
@@ -622,6 +626,8 @@ namespace Alrauna.Amuse.Editor.Build
                                     admitApprovedVersions: true);
                     }
 
+                    committedClips ??= UnityAnimationEvidenceCapture.ObserveGraph(
+                        graph, state.AnimatorBindings);
                     var hasIndex = TryGetAnimationIndex(
                         context, out var animationIndex);
                     CapturedAnimationEvidence evidence;
@@ -632,7 +638,7 @@ namespace Alrauna.Amuse.Editor.Build
                                 rendererPath,
                                 renderer.sharedMaterials,
                                 graph,
-                                state.AnimatorBindings,
+                                committedClips,
                                 animationIndex,
                                 alphaPolicyBounds,
                                 out admittedLiveMaterials,
@@ -648,39 +654,19 @@ namespace Alrauna.Amuse.Editor.Build
                                 cutoutRawMipCap: cutoutMaxMipLevel,
                                 exactRawMipCap: maxMipLevel);
                     }
-                    else if (selectRequest == null)
-                    {
-                        evidence = UnityAnimationEvidenceCapture.Capture(
-                            rendererPath,
-                            renderer.sharedMaterials,
-                            graph,
-                            state.AnimatorBindings,
-                            alphaPolicyBounds,
-                            out admittedLiveMaterials,
-                            CaptureThroughEffectiveMaterials(
-                                renderer, effectiveCapturer,
-                                cutoutMaxMipLevel, maxMipLevel),
-                            ignoreOutOfRangeSlots,
-                            rendererTypeName,
-                            LockedMaterialIdentity.PreCheckRefusal,
-                            swappedView,
-                            RegisteredSourceIdentity.Resolve,
-                            cutoutRawMipCap: cutoutMaxMipLevel,
-                            exactRawMipCap: maxMipLevel);
-                    }
                     else
                     {
                         evidence = UnityAnimationEvidenceCapture
                             .CaptureGraphThroughSeams(
                                 rendererPath,
                                 renderer.sharedMaterials,
-                                null,
+                                committedClips,
                                 graph,
                                 state.AnimatorBindings,
                                 alphaPolicyBounds,
                                 selectRequest,
                                 CaptureThroughEffectiveMaterials(
-                                    renderer, capturer,
+                                    renderer, capturer ?? effectiveCapturer,
                                     cutoutMaxMipLevel, maxMipLevel),
                                 out admittedLiveMaterials,
                                 ignoreOutOfRangeSlots,
@@ -818,9 +804,7 @@ namespace Alrauna.Amuse.Editor.Build
                         {
                             var plan = RuntimeStateResolution.ClassifyRuntimeStates(
                                 extraction.Snapshot,
-                                resolved.SlotResults,
-                                UnityRendererAlphaAnalysis.TriangleClassifier,
-                                UnityRendererAlphaAnalysis.OutcomeIntersector);
+                                resolved.SlotResults);
                             opaqueCandidateTriangleCount = plan.OpaqueTriangleCount;
                             for (var slotIndex = 0;
                                  slotIndex < resolved.Slots.Count;

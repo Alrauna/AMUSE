@@ -1,13 +1,15 @@
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using Alrauna.Amuse.Tests.Editor.Shared;
 
 namespace Alrauna.Amuse.Tests.Editor.Host
@@ -746,7 +748,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 new Vector2(0.25f, 0.75f),
             };
 
-            var outcomes = UnityRendererAlphaAnalysis.Classify(
+            var outcomes = TriangleAlphaBatch.Classify(
                 indices,
                 positions,
                 uv0,
@@ -1009,7 +1011,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void OnlyTrianglesOpaqueInEveryStateStayOpaque()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[]
                 {
@@ -1031,7 +1033,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void UnknownInAnyStateRemovesOpacity()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
                 new[] { TriangleAlphaOutcome.Unknown },
@@ -1044,7 +1046,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void AnEmptyResolutionSetIsADefectNotAnOpaqueResult()
         {
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(
                 System.Array.Empty<TriangleAlphaOutcome[]>()),
                 Throws.TypeOf<System.ArgumentException>());
         }
@@ -1052,7 +1054,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void MismatchedOutcomeLengthsAreADefect()
         {
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
                 new[]
@@ -1066,7 +1068,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void MismatchedOutcomeLengthsAreADefectWhenTheLongerArrayIsFirst()
         {
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[]
                 {
@@ -1080,20 +1082,20 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void ANullResolutionSetIsADefect()
         {
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(null),
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(null),
                 Throws.TypeOf<System.ArgumentNullException>());
         }
 
         [Test]
         public void ANullOutcomeArrayIsADefect()
         {
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
                 null,
             }), Throws.TypeOf<System.ArgumentException>());
 
-            Assert.That(() => UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            Assert.That(() => TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 null,
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
@@ -1108,7 +1110,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void AnEmptyTriangleSetAcrossNonemptyResolutionsProducesNoOutcomes()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 System.Array.Empty<TriangleAlphaOutcome>(),
                 System.Array.Empty<TriangleAlphaOutcome>(),
@@ -1120,7 +1122,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void AllOpaqueStatesStayOpaque()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
                 new[] { TriangleAlphaOutcome.ProvenOpaque },
@@ -1134,7 +1136,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void AllTransparentStatesStayTransparent()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.MustRemainTransparent },
                 new[] { TriangleAlphaOutcome.MustRemainTransparent },
@@ -1148,7 +1150,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void AllUnknownStatesStayUnknown()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { TriangleAlphaOutcome.Unknown },
                 new[] { TriangleAlphaOutcome.Unknown },
@@ -1165,7 +1167,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [Test]
         public void UnanimousStatesAgreeTrianglewise()
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[]
                 {
@@ -1205,7 +1207,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [TestCase(2, 1)]
         public void AnyDisagreementCollapsesToUnknown(int left, int right)
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { Outcomes[left] },
                 new[] { Outcomes[right] },
@@ -1227,7 +1229,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         [TestCase(2, 1, 0)]
         public void ConsensusDoesNotDependOnStateOrder(int a, int b, int c)
         {
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(new[]
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(new[]
             {
                 new[] { Outcomes[a] },
                 new[] { Outcomes[b] },
@@ -1252,7 +1254,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 TriangleAlphaOutcome.Unknown,
             };
 
-            var intersected = UnityRendererAlphaAnalysis.IntersectOutcomes(
+            var intersected = TriangleAlphaBatch.IntersectOutcomes(
                 new[] { only });
 
             Assert.That(intersected, Is.EqualTo(only));
@@ -1305,7 +1307,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 TextureFilterMode.Point, TextureWrapMode.Clamp),
             mapping, 0);
 
-        var outcomes = UnityRendererAlphaAnalysis.Classify(
+        var outcomes = TriangleAlphaBatch.Classify(
             indices, positions, uv0, resolution, extra);
 
         Assert.That(
@@ -1358,12 +1360,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                         "_MainTex", true, assignment),
                 },
                 new[] { texture });
-            var captured = new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
-                evidence,
-                default(Alrauna.Amuse.Editor.Semantics.Poiyomi
-                    .PoiyomiSourceEvidence),
-                null);
+            var captured = new UnsupportedAlphaMaterial(
+                evidence);
 
             var mesh = Track(new Mesh());
             mesh.vertices = new[]
@@ -1463,12 +1461,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                         "_MainTex", true, assignment),
                 },
                 new[] { texture });
-            var captured = new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
-                evidence,
-                default(Alrauna.Amuse.Editor.Semantics.Poiyomi
-                    .PoiyomiSourceEvidence),
-                null);
+            var captured = new UnsupportedAlphaMaterial(
+                evidence);
 
             var mesh = Track(new Mesh());
             mesh.vertices = new[]
@@ -1699,12 +1693,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                         "_MainTex", true, assignment),
                 },
                 new[] { texture });
-            return new CapturedAlphaMaterial(
-                CapturedAlphaMaterialFamily.Unsupported,
-                evidence,
-                default(Alrauna.Amuse.Editor.Semantics.Poiyomi
-                    .PoiyomiSourceEvidence),
-                null);
+            return new UnsupportedAlphaMaterial(
+                evidence);
         }
     }
 }

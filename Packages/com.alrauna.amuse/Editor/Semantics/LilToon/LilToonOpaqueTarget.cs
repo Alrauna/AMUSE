@@ -2,7 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
@@ -179,7 +180,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// <para>
         /// The clone, write, verify, destroy lifecycle lives on the shared
         /// skeleton in
-        /// <see cref="Alrauna.Amuse.Editor.Semantics.CanonicalOpaqueVerification"/>.
+        /// <see cref="Alrauna.Amuse.Editor.ShaderSupport.CanonicalOpaqueVerification"/>.
         /// The family contribution is the name clear, the Multi branch or
         /// the regular keyword disables, the <c>_TransparentMode</c> scan,
         /// and the shader-identity sentence.
@@ -221,7 +222,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// </remarks>
         internal static Material PrepareCanonicalOpaqueClone(
             Material source,
-            Shader attestedTarget)
+            Shader attestedTarget,
+            Func<Material, MaterialEvidenceRequest, CapturedMaterialEvidence> capture)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (attestedTarget == null)
@@ -269,7 +271,9 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     if (attestedTarget == source.shader)
                     {
                         clone.SetFloat(LilToonProperties.TransparentMode, 0f);
-                        WriteMultiModeZeroKeywordSet(clone);
+                        var cloneEvidence = capture(
+                            clone, LilToonMultiResolution.MultiEvidenceRequest);
+                        WriteMultiModeZeroKeywordSet(clone, cloneEvidence);
                     }
                     else
                     {
@@ -317,13 +321,10 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// falsifies the assumption that AMUSE can write this material's
         /// state, so the failure throws instead of silently passing.
         /// </exception>
-        private static void WriteMultiModeZeroKeywordSet(Material clone)
+        private static void WriteMultiModeZeroKeywordSet(
+            Material clone,
+            CapturedMaterialEvidence cloneEvidence)
         {
-            var cloneEvidence = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    clone, LilToonMultiResolution.MultiEvidenceRequest),
-            })[0];
             var written = LilToonMultiModeGate.DeriveKeywordSet(
                 cloneEvidence, LilToonMultiModeGate.OpaqueMode);
             clone.shaderKeywords = written;
@@ -370,7 +371,8 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// </summary>
         internal static Material PrepareCanonicalOpaqueClone(
             Material source,
-            CapturedMaterialEvidence evidence)
+            CapturedMaterialEvidence evidence,
+            Func<Material, MaterialEvidenceRequest, CapturedMaterialEvidence> capture)
         {
             if (source == null) throw new ArgumentNullException(nameof(source));
             if (evidence == null) throw new ArgumentNullException(nameof(evidence));
@@ -402,7 +404,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     "attestation: " + diagnostic?.Detail);
             }
 
-            return PrepareCanonicalOpaqueClone(source, target);
+            return PrepareCanonicalOpaqueClone(source, target, capture);
         }
     }
 }

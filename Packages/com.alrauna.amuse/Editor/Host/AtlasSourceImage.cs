@@ -2,15 +2,15 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace Alrauna.Amuse.Editor.Host
 {
     /// <summary>
     /// The acquired evidence of one atlas source texture: the raw
     /// bytes of its protected mip levels and the decoded level 0
-    /// texels. The levels come from the readable clone of the source
-    /// import, so they hold the effective imported texels of every
-    /// protected level.
+    /// texels. The levels come from resident raw data or an isolated
+    /// readable clone of the source import.
     /// <para>
     /// The image holds numbers and managed arrays only. It never holds
     /// a live texture, so a later pass can compose pages from it after
@@ -19,6 +19,46 @@ namespace Alrauna.Amuse.Editor.Host
     /// </summary>
     internal sealed class AtlasSourceImage
     {
+        // Borrow resident data without importing assets. Imports can cause Unity
+        // to reapply property drawers to unrelated source materials mid-build.
+        internal static bool ReadResident(Texture2D source, int levels, out AtlasSourceImage image)
+        {
+            image = null;
+            if (!SystemInfo.supportsAsyncGPUReadback || source.activeMipmapLimit != 0 ||
+                source.streamingMipmaps && source.loadedMipmapLevel != 0 || source.mipmapCount < levels) return false;
+            // D3D exposes RGB24 as raw packed triples even though it can't be a ReadPixels target.
+            bool packedRgb = source.format == TextureFormat.RGB24 &&
+                (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 ||
+                 SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D12);
+#if UNITY_6000_0_OR_NEWER
+            if (!packedRgb && !SystemInfo.IsFormatSupported(source.graphicsFormat, GraphicsFormatUsage.ReadPixels)) return false;
+#else
+            if (!packedRgb && !SystemInfo.IsFormatSupported(source.graphicsFormat, FormatUsage.ReadPixels)) return false;
+#endif
+            var raw = new byte[levels][];
+            for (int mip = 0; mip < levels; mip++)
+            {
+                var read = AsyncGPUReadback.Request(source, mip);
+                read.WaitForCompletion();
+                if (!read.done || read.hasError || read.layerCount != 1 || read.width != Math.Max(1, source.width >> mip) ||
+                    read.height != Math.Max(1, source.height >> mip)) return false;
+                var data = read.GetData<byte>();
+                if (data.Length != LevelBytes(read.width, read.height, source.graphicsFormat)) return false;
+                if (source.isReadable && !data.AsReadOnlySpan().SequenceEqual(source.GetPixelData<byte>(mip).AsReadOnlySpan()))
+                    return false;
+                raw[mip] = data.ToArray();
+            }
+            var decoded = new Texture2D(source.width, source.height, source.format, false, !source.isDataSRGB);
+            try
+            {
+                if (decoded.graphicsFormat != source.graphicsFormat) return false;
+                decoded.LoadRawTextureData(raw[0]);
+                image = new AtlasSourceImage(source.width, source.height, source.graphicsFormat, source.mipmapCount,
+                    raw, decoded.GetPixels32());
+                return true;
+            }
+            finally { UnityEngine.Object.DestroyImmediate(decoded); }
+        }
         internal int Width { get; }
 
         internal int Height { get; }

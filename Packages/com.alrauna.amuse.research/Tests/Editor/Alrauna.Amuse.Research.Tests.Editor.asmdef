@@ -2,9 +2,12 @@
     "name": "Alrauna.Amuse.Research.Tests.Editor",
     "rootNamespace": "Alrauna.Amuse.Research.Tests.Editor",
     "references": [
+        "Alrauna.Amuse.Core",
         "Alrauna.Amuse.Research.Census",
         "Alrauna.Amuse.Research.Editor",
-        "Alrauna.Amuse.Editor"
+        "Alrauna.Amuse.Host",
+        "Alrauna.Amuse.LilToon",
+        "Alrauna.Amuse.Poiyomi"
     ],
     "includePlatforms": [
         "Editor"

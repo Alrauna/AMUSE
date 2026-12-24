@@ -3,8 +3,8 @@ using static Alrauna.Amuse.Tests.Editor.Host.MeshCloneFinalizationCharacterizati
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using nadena.dev.ndmf;

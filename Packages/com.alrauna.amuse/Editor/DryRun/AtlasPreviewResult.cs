@@ -19,8 +19,10 @@ namespace Alrauna.Amuse.Editor.DryRun
             int slotCount,
             int atlasedSlotCount,
             IReadOnlyList<AtlasPageSet> pageSets,
-            IReadOnlyList<AtlasUseRefusalRecord> refusals)
+            IReadOnlyList<AtlasUseRefusalRecord> refusals, long addedBytes = 0, long editorPeak = 0)
         {
+            AddedBytes = addedBytes;
+            EditorPeak = editorPeak;
             BannerSentence = bannerSentence;
             Errored = errored;
             SlotCount = slotCount;
@@ -72,11 +74,14 @@ namespace Alrauna.Amuse.Editor.DryRun
                 Array.Empty<AtlasUseRefusalRecord>());
         }
 
+        internal long AddedBytes { get; }
+        internal long EditorPeak { get; }
+
         internal static AtlasPreviewResult Computed(
             int slotCount,
             int atlasedSlotCount,
             IReadOnlyList<AtlasPageSet> pageSets,
-            IReadOnlyList<AtlasUseRefusalRecord> refusals)
+            IReadOnlyList<AtlasUseRefusalRecord> refusals, long addedBytes, long editorPeak)
         {
             return new AtlasPreviewResult(
                 null,
@@ -84,7 +89,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 slotCount,
                 atlasedSlotCount,
                 pageSets,
-                refusals);
+                refusals, addedBytes, editorPeak);
         }
     }
 }

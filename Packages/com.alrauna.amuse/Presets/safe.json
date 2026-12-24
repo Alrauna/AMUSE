@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "Safe",
-  "description": "Keeps every unproven triangle on its original material. It accepts no anisotropy difference, and it allows no slot or depth-test exception.",
+  "description": "Keeps every unproven triangle on its original material. It accepts no anisotropy difference, and it allows no slot or depth-test exception. Requires exact lighting.",
   "features": {
     "alphaSeparator": true,
     "cutoutSeparator": true,
@@ -24,7 +24,7 @@
     "acceptDesktopAnisotropyDifferences": false,
     "acceptMobileAnisotropyDifferences": false,
     "extraMemoryMegabytes": 0,
-    "allowAddedShaderWork": false,
+    "normalizationQuality": 0,
     "allowDrawOrderChange": false
   }
 }

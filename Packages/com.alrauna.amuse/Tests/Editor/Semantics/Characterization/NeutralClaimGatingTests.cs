@@ -1,5 +1,3 @@
-using Alrauna.Amuse.Editor.Semantics.LilToon;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
@@ -104,9 +102,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Characterization
             var material = NewTransparentFixtureMaterial();
             material.SetFloat(gate, 1f);
 
-            var result = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedTransparent(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(
                 result.Semantics.Alpha.IsComplete,
@@ -121,9 +117,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Characterization
             var material = NewTransparentFixtureMaterial();
             material.SetFloat("_UseMain2ndTex", 1f);
 
-            var result = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedTransparent(material, ColorSpace.Linear, AllFeatures);
 
             // The layers compose onto the declared-default constant of the
             // unassigned white main texture (design 2026-09-26), so the

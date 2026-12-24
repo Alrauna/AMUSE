@@ -5,8 +5,8 @@ namespace Alrauna.Amuse.Tests.Editor
 {
     public sealed class PresetParserTests
     {
-        private const string ValidJson = @"{
-  ""schemaVersion"": 6,
+        private static readonly string ValidJson = @"{
+  ""schemaVersion"": 7,
   ""name"": ""Safe"",
   ""description"": ""Shipped defaults."",
   ""features"": { ""alphaSeparator"": true, ""cutoutSeparator"": true, ""transparentSeparator"": true },
@@ -23,14 +23,14 @@ namespace Alrauna.Amuse.Tests.Editor
     ""cutoutMinimumOpaqueCoveragePercent"": 25,
     ""cutoutMinimumOpaqueCoverageToPreservePercent"": 0,
     ""extraMemoryMegabytes"": 0,
-    ""allowAddedShaderWork"": false,
+    ""normalizationQuality"": 0,
     ""allowDrawOrderChange"": true,
     ""allowDepthTestChange"": true,
     ""ignoreOutOfRangeMaterialSlots"": true,
     ""acceptDesktopAnisotropyDifferences"": false,
     ""acceptMobileAnisotropyDifferences"": false
   }
-}";
+}".Replace("\r\n", "\n");
 
         private static string WithSettings(string find, string replace)
         {
@@ -42,7 +42,7 @@ namespace Alrauna.Amuse.Tests.Editor
         private static string LegacyVersionTwoBody()
         {
             return WithSettings(
-                    "\"schemaVersion\": 6", "\"schemaVersion\": 2")
+                    "\"schemaVersion\": 7", "\"schemaVersion\": 2")
                 .Replace(
                     "    \"minimumOpaqueCoverageToPreservePercent\": 0,\n",
                     "")
@@ -60,7 +60,7 @@ namespace Alrauna.Amuse.Tests.Editor
         private static string LegacyVersionOneBody()
         {
             return WithSettings(
-                    "\"schemaVersion\": 6", "\"schemaVersion\": 1")
+                    "\"schemaVersion\": 7", "\"schemaVersion\": 1")
                 .Replace(
                     "    \"minimumOpaqueCoverageToPreservePercent\": 0,\n",
                     "")
@@ -82,7 +82,7 @@ namespace Alrauna.Amuse.Tests.Editor
         private static string LegacyVersionThreeBody()
         {
             return WithSettings(
-                    "\"schemaVersion\": 6", "\"schemaVersion\": 3")
+                    "\"schemaVersion\": 7", "\"schemaVersion\": 3")
                 .Replace(
                     "    \"cutoutPreserveTransparencyMaxMipLevel\": 3,\n" +
                     "    \"cutoutPreserveTransparencyMinTextureSize\": 128,\n" +
@@ -94,7 +94,8 @@ namespace Alrauna.Amuse.Tests.Editor
         private static void Refuses(string json, PresetLoadRefusal expected)
         {
             Assert.That(PresetParser.TryParse(
-                json, out _, out var refusal), Is.False);
+                json, out var preset, out var refusal), Is.False);
+            Assert.That(preset, Is.Null);
             Assert.That(refusal, Is.EqualTo(expected));
         }
 
@@ -132,7 +133,7 @@ namespace Alrauna.Amuse.Tests.Editor
             Assert.That(preset.AcceptDesktopAnisotropyDifferences, Is.False);
             Assert.That(preset.AcceptMobileAnisotropyDifferences, Is.False);
             Assert.That(preset.ExtraMemoryMegabytes, Is.EqualTo(0));
-            Assert.That(preset.AllowAddedShaderWork, Is.False);
+            Assert.That(preset.NormalizationQuality, Is.Zero);
             Assert.That(preset.AllowDrawOrderChange, Is.True);
         }
 
@@ -143,29 +144,67 @@ namespace Alrauna.Amuse.Tests.Editor
         public void ASchemaFiveFileRefusesWithTheSchemaVersionRefusal()
         {
             var json = WithSettings(
-                    "\"schemaVersion\": 6", "\"schemaVersion\": 5")
+                    "\"schemaVersion\": 7", "\"schemaVersion\": 5")
                 .Replace("\"extraMemoryMegabytes\": 0,", "")
-                .Replace("\"allowAddedShaderWork\": false,", "")
+                .Replace("\"normalizationQuality\": 0,", "")
                 .Replace("\"allowDrawOrderChange\": true,", "");
             Assert.That(json, Does.Not.Contain("extraMemoryMegabytes"));
             Refuses(json, PresetLoadRefusal.UnknownSchemaVersion);
         }
 
         [Test]
-        public void ASchemaSixFileReadsTheThreeMergeSettings()
+        public void SchemaSixRefusesBeforeReadingTheFormerShaderWorkSetting()
+        {
+            var json = WithSettings("\"schemaVersion\": 7", "\"schemaVersion\": 6")
+                .Replace("\"normalizationQuality\": 0", "\"allowAddedShaderWork\": true");
+            Refuses(json, PresetLoadRefusal.UnknownSchemaVersion);
+        }
+
+        [TestCase("normalizeExact", "true")]
+        [TestCase("bakeNativeTextures", "true")]
+        [TestCase("approximateLighting", "true")]
+        [TestCase("lightingToleranceSteps", "8")]
+        [TestCase("allowAddedShaderWork", "false")]
+        [TestCase("allowNativeShaderWork", "true")]
+        public void NativeConsentAndObsoleteSettingsAreNotPresetFields(string key, string value)
+        {
+            var json = WithSettings("\"settings\": {",
+                "\"settings\": {\"" + key + "\": " + value + ",");
+            Refuses(json, PresetLoadRefusal.UnknownField);
+        }
+
+        [Test]
+        public void NormalizationQualityIsRequiredAndMustBeAnIntegerInRange()
+        {
+            const string field = "\"normalizationQuality\": ";
+            Refuses(WithSettings(field + "0,", ""), PresetLoadRefusal.MissingField);
+            foreach (var value in new[] { "false", "1.0", "\"2\"" })
+            {
+                Refuses(WithSettings(field + "0", field + value),
+                    PresetLoadRefusal.WrongValueType);
+            }
+            foreach (var value in new[] { "-1", "3", "3000000000" })
+            {
+                Refuses(WithSettings(field + "0", field + value),
+                    PresetLoadRefusal.ValueOutOfRange);
+            }
+        }
+
+        [Test]
+        public void SchemaSevenReadsQualityBudgetAndDrawOrder()
         {
             var json = WithSettings(
                     "\"extraMemoryMegabytes\": 0",
                     "\"extraMemoryMegabytes\": 12")
-                .Replace("\"allowAddedShaderWork\": false",
-                    "\"allowAddedShaderWork\": true")
+                .Replace("\"normalizationQuality\": 0",
+                    "\"normalizationQuality\": 2")
                 .Replace("\"allowDrawOrderChange\": true",
                     "\"allowDrawOrderChange\": false");
             Assert.That(PresetParser.TryParse(
                 json, out var preset, out var refusal),
                 Is.True, refusal.ToString());
             Assert.That(preset.ExtraMemoryMegabytes, Is.EqualTo(12));
-            Assert.That(preset.AllowAddedShaderWork, Is.True);
+            Assert.That(preset.NormalizationQuality, Is.EqualTo(2));
             Assert.That(preset.AllowDrawOrderChange, Is.False);
         }
 
@@ -199,8 +238,8 @@ namespace Alrauna.Amuse.Tests.Editor
         public void ANonBooleanMergeSettingRefuses()
         {
             Refuses(WithSettings(
-                    "\"allowAddedShaderWork\": false",
-                    "\"allowAddedShaderWork\": 0"),
+                    "\"allowDrawOrderChange\": true",
+                    "\"allowDrawOrderChange\": 0"),
                 PresetLoadRefusal.WrongValueType);
         }
 
@@ -213,7 +252,7 @@ namespace Alrauna.Amuse.Tests.Editor
             var safe = System.Linq.Enumerable.Single(
                 presets, p => p.Name == "Safe");
             Assert.That(safe.ExtraMemoryMegabytes, Is.EqualTo(0));
-            Assert.That(safe.AllowAddedShaderWork, Is.False);
+            Assert.That(safe.NormalizationQuality, Is.Zero);
             Assert.That(safe.AllowDrawOrderChange, Is.False);
         }
 
@@ -229,6 +268,8 @@ namespace Alrauna.Amuse.Tests.Editor
                 presets, p => p.Name == "Aggressive");
             Assert.That(normal.ExtraMemoryMegabytes, Is.EqualTo(8));
             Assert.That(aggressive.ExtraMemoryMegabytes, Is.EqualTo(64));
+            Assert.That(normal.NormalizationQuality, Is.EqualTo(1));
+            Assert.That(aggressive.NormalizationQuality, Is.EqualTo(2));
         }
 
         private static string WithExtraMemory(int value)
@@ -267,7 +308,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void WrongSchemaVersionRefuses()
         {
             var json = WithSettings(
-                "\"schemaVersion\": 6", "\"schemaVersion\": 7");
+                "\"schemaVersion\": 7", "\"schemaVersion\": 8");
             Refuses(json, PresetLoadRefusal.UnknownSchemaVersion);
         }
 
@@ -308,11 +349,11 @@ namespace Alrauna.Amuse.Tests.Editor
         [Test]
         public void SchemaVersionFourRefusesAsUnknown()
         {
-            // The parser knows only schema 6. A file that declares
+            // The parser knows only schema 7. A file that declares
             // schema 4 refuses with UnknownSchemaVersion, and nothing
             // invents its missing separator values.
             var json = WithSettings(
-                "\"schemaVersion\": 6", "\"schemaVersion\": 4");
+                "\"schemaVersion\": 7", "\"schemaVersion\": 4");
             Refuses(json, PresetLoadRefusal.UnknownSchemaVersion);
         }
 
@@ -338,7 +379,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void UnknownTopLevelFieldRefuses()
         {
             var json = WithSettings(
-                "\"schemaVersion\": 6", "\"schemaVersion\": 6, \"extra\": 1");
+                "\"schemaVersion\": 7", "\"schemaVersion\": 7, \"extra\": 1");
             Refuses(json, PresetLoadRefusal.UnknownField);
         }
 
@@ -372,7 +413,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void WrongValueTypeForSchemaVersionRefuses()
         {
             var json = WithSettings(
-                "\"schemaVersion\": 6", "\"schemaVersion\": \"5\"");
+                "\"schemaVersion\": 7", "\"schemaVersion\": \"5\"");
             Refuses(json, PresetLoadRefusal.WrongValueType);
         }
 
@@ -516,7 +557,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void IntegerBeyondIntRangeRefusesValueOutOfRange()
         {
             Refuses(WithSettings(
-                    "\"schemaVersion\": 6",
+                    "\"schemaVersion\": 7",
                     "\"schemaVersion\": 3000000000"),
                 PresetLoadRefusal.ValueOutOfRange);
         }
@@ -525,7 +566,7 @@ namespace Alrauna.Amuse.Tests.Editor
         public void IntegerBeyondLongRangeRefusesValueOutOfRange()
         {
             Refuses(WithSettings(
-                    "\"schemaVersion\": 6",
+                    "\"schemaVersion\": 7",
                     "\"schemaVersion\": 99999999999999999999"),
                 PresetLoadRefusal.ValueOutOfRange);
         }

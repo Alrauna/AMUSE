@@ -1,4 +1,5 @@
 using System;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon

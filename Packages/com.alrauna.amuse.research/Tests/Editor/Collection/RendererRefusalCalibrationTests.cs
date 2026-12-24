@@ -1,7 +1,7 @@
 using Alrauna.Amuse.Research.Census;
 using Alrauna.Amuse.Research.Collection;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -108,7 +108,7 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
                 material =>
                 {
                     observedCutoff = material.GetFloat("_Cutoff");
-                    return EvidenceGates.AllUnknown();
+                    return MaterialSemantics.AllUnknown();
                 });
 
             Assert.That(observed.Refusal, Is.EqualTo(RendererRefusal.None));

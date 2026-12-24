@@ -1,7 +1,7 @@
 using System;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.AtlasRouteValues;
+using static Alrauna.Amuse.Editor.ShaderSupport.AtlasRouteValues;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {

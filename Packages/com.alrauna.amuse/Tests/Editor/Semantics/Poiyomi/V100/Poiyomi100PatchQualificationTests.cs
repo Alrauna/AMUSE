@@ -1,8 +1,6 @@
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
-using Alrauna.Amuse.Tests.Editor.Build;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -17,8 +15,6 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         [TestCase(true)]
         public void TheMeasuredPatchUsesTenZeroAlphaAndLiveAtlasValues(bool twoPass)
         {
-            VendorOptInGate.Require(VendorOptInGate.Poiyomi10032,
-                "Install Poiyomi Toon 10.0.32 in a disposable clone to qualify it.");
             var shader = Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(twoPass);
             var material = Track(new Material(shader));
             var captured = UnityMaterialSemantics.CaptureAlphaMaterials(new[] { material })[0];
@@ -27,7 +23,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(analysis.AlphaUnknownReason, Is.Null);
             Assert.That(AtlasUseCapture.AttestRow(material, out _, out var table),
                 Is.EqualTo(AtlasUseRefusal.None));
-            Assert.That(table, Is.SameAs(AtlasRouteTable.Poiyomi100ReviewedMainColor));
+            Assert.That(table, Is.SameAs(Poiyomi100AtlasTables.ReviewedMainColor));
             Assert.That(table.LiveValues, Is.SameAs(Poiyomi100LiveValues.Model));
 
             // P10-LV-212: G2 changes the fresh default, not liveness.

@@ -79,6 +79,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void RetainedSelectionPreservesAnOwnedMeshHeldOutsideTheRenderer()
+        {
+            var state = NewWriteFixture(out var output, out _);
+            state.AmuseOwnedObjects.Add(output.Mesh);
+            var collider = output.AvatarRoot.AddComponent<MeshCollider>();
+            collider.sharedMesh = output.Mesh;
+            AtlasWrite.Apply(state, new[] { output }, Array.Empty<UnityEngine.Object>());
+            Assert.That(collider.sharedMesh != null, Is.True);
+            Assert.That(collider.sharedMesh, Is.SameAs(output.Mesh));
+        }
+
+        [Test]
+        public void RetainedSelectionKeepsOwnedMeshInACyclicManagedReference()
+        {
+            var state = NewWriteFixture(out var output, out _);
+            state.AmuseOwnedObjects.Add(output.Mesh);
+            var holder = output.AvatarRoot.AddComponent<RetainedMeshHolder>();
+            holder.Keep(output.Mesh);
+            AtlasWrite.Apply(state, new[] { output }, Array.Empty<UnityEngine.Object>());
+            Assert.That(holder.Head.Next.Mesh != null, Is.True);
+            Assert.That(holder.Head.Next.Mesh, Is.SameAs(output.Mesh));
+        }
+
+        [Test]
         public void CurveReferencedOwnedCloneSurvivesCleanup()
         {
             var state = NewWriteFixture(
@@ -108,6 +132,24 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(clone == null, Is.True,
                 "an owned object nothing references must be destroyed" +
                 " by the cleanup");
+        }
+    }
+
+    internal sealed class RetainedMeshHolder : MonoBehaviour
+    {
+        [Serializable]
+        internal sealed class Entry
+        {
+            [SerializeReference] internal Entry Next;
+            [SerializeField] internal Mesh Mesh;
+        }
+
+        [SerializeReference] internal Entry Head;
+
+        internal void Keep(Mesh mesh)
+        {
+            Head = new Entry();
+            Head.Next = new Entry { Next = Head, Mesh = mesh };
         }
     }
 }

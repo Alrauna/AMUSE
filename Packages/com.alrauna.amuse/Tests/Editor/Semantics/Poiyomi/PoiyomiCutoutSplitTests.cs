@@ -1,9 +1,9 @@
 using System;
 using System.IO;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using NUnit.Framework;
@@ -246,8 +246,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // must refuse instead of reading those bytes as exact ones.
             var leaked = Capture(material, productionPredicate: false);
             var leakedResult =
-                PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                    material, ColorSpace.Linear, leaked);
+                PoiyomiMaterialSemantics.InterpretVerifiedMaterial(leaked, ColorSpace.Linear);
             Assert.That(
                 leakedResult.Semantics.Alpha.IsComplete, Is.False,
                 "a cutoff-binarized field answers no exact-one claim");
@@ -279,7 +278,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             // No-op guard: a present, valid cutoff admits the cutout
             // material's claim.
             Assert.That(
-                PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
+                Interpret(
                     CutoutMaterial(
                         UniformTexture("cutout_valid_cutoff", ByteAtOne),
                         0.5f),
@@ -431,7 +430,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             bool productionPredicate)
         {
             var predicate = productionPredicate
-                ? PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                ? UnityAlphaMaterialCapture.PoiyomiPredicate(
                     material, false)
                 : PoiyomiMaterialSemantics.AlphaEvidenceRequest;
             return UnityMaterialEvidenceCapture.Capture(new[]
@@ -507,8 +506,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             Assert.That(
                 alpha.IsComplete, Is.True,
                 "the cutout equation completes. Diagnostics: " +
-                Describe(PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                    material, ColorSpace.Linear, evidence)));
+                Describe(PoiyomiMaterialSemantics.InterpretVerifiedMaterial(evidence, ColorSpace.Linear)));
             // The split route's verdict is the binarized chain's local
             // predicate, so the footprint must not answer first.
             var resolution = AlphaSemanticsResolver.Resolve(
@@ -522,8 +520,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
         {
             var evidence = Capture(material, productionPredicate: true);
             var result =
-                PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                    material, ColorSpace.Linear, evidence);
+                PoiyomiMaterialSemantics.InterpretVerifiedMaterial(evidence, ColorSpace.Linear);
             Assert.That(
                 result.Semantics.Alpha.IsComplete, Is.False,
                 "a cutout material without a usable cutoff stays unknown");

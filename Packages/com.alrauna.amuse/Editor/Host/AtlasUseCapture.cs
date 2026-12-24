@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Text;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -46,6 +47,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// the use was admitted or when the cause has no detail.
         /// </summary>
         internal string Detail { get; }
+        internal string Cohort { get; }
 
         internal AtlasUseOutcome(
             Renderer renderer,
@@ -54,7 +56,7 @@ namespace Alrauna.Amuse.Editor.Host
             AtlasUseRefusal refusal,
             Material material,
             Texture memberTexture,
-            string detail)
+            string detail, string cohort = null)
         {
             Renderer = renderer;
             SlotIndex = slotIndex;
@@ -63,6 +65,7 @@ namespace Alrauna.Amuse.Editor.Host
             Material = material;
             MemberTexture = memberTexture;
             Detail = detail ?? string.Empty;
+            Cohort = cohort;
         }
     }
 
@@ -154,8 +157,9 @@ namespace Alrauna.Amuse.Editor.Host
                 var renderer = renderers[rendererIndex];
                 var slots = renderer.sharedMaterials;
                 var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+                var nested = graphReady && RendererAnimationFacts.HasNestedController(renderer.transform, avatarRoot.transform);
                 var animation = RendererAnimationFacts.Of(
-                    avatarRoot, renderer, observations);
+                    avatarRoot, renderer, observations, atlas: true);
                 for (var slotIndex = 0;
                     slotIndex < slots.Length;
                     slotIndex++)
@@ -168,6 +172,11 @@ namespace Alrauna.Amuse.Editor.Host
                     {
                         refusal =
                             AtlasUseRefusal.AnimationGraphUnavailable;
+                    }
+                    else if (nested)
+                    {
+                        refusal = AtlasUseRefusal.Layout;
+                        detail = "A nested Animator can switch materials using controller-relative paths.";
                     }
                     else
                     {
@@ -187,19 +196,56 @@ namespace Alrauna.Amuse.Editor.Host
                             out detail);
                     }
 
-                    outcomes.Add(new AtlasUseOutcome(
+                    string cohort = null;
+                    if (use != null)
+                    {
+                        // Do not tie a hidden or independently switched branch to
+                        // another renderer's streaming and visibility lifetime.
+                        var key = new StringBuilder();
+                        if (animation.VisibilityAnimated || !renderer.enabled ||
+                            !renderer.gameObject.activeInHierarchy || renderer.forceRenderingOff)
+                            key.Append(rendererIndex);
+                        var compatible = AppendStreaming(key, (Texture2D)memberTexture);
+                        foreach (var companion in use.Companions)
+                            compatible &= AppendStreaming(key, (Texture2D)slots[slotIndex].GetTexture(companion.Property));
+                        if (!compatible)
+                        {
+                            refusal = AtlasUseRefusal.Layout;
+                            detail = "The current mip limit, streaming priority or mip group cannot be preserved.";
+                            use = null;
+                        }
+                        else cohort = key.ToString();
+                    }
+
+                    var outcome = new AtlasUseOutcome(
                         renderer,
                         slotIndex,
                         use,
                         refusal,
                         slots[slotIndex],
                         memberTexture,
-                        detail));
+                        detail, cohort);
+                    if (use != null && IsToonStandardFallback(outcome.Material))
+                    {
+                        var unmapped = MaterialKeyWalker.UnmappedFallback(outcome);
+                        if (unmapped != null)
+                            outcome = new AtlasUseOutcome(renderer, slotIndex, null, AtlasUseRefusal.Layout,
+                                outcome.Material, memberTexture, "Unverified fallback UV binding: " + unmapped + ".");
+                    }
+                    outcomes.Add(outcome);
                     captureOrder++;
                 }
             }
 
             return outcomes;
+        }
+
+        private static bool AppendStreaming(StringBuilder key, Texture2D texture)
+        {
+            key.Append(texture.streamingMipmaps ? ":stream" : ":resident");
+            return texture.activeMipmapLimit == 0 && !texture.ignoreMipmapLimit &&
+                   string.IsNullOrEmpty(texture.mipmapLimitGroup) &&
+                   (!texture.streamingMipmaps || texture.streamingMipmapsPriority == 0);
         }
 
         private static void CaptureSlot(
@@ -237,6 +283,19 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 refusal = AtlasUseRefusal.MissingMesh;
                 detail = AtlasRefusalDetail.MissingMesh(mesh);
+                return;
+            }
+
+            if (!mesh.isReadable)
+            {
+                refusal = AtlasUseRefusal.Layout;
+                detail = "The mesh UVs and index buffers cannot be read.";
+                return;
+            }
+            if (renderer is MeshRenderer mr && mr.additionalVertexStreams != null)
+            {
+                refusal = AtlasUseRefusal.Layout;
+                detail = "Additional vertex streams can override the mesh UVs.";
                 return;
             }
 
@@ -339,8 +398,8 @@ namespace Alrauna.Amuse.Editor.Host
             var toonStandardFallback = IsToonStandardFallback(material);
             var skipStaleSavedNames = liveValues != null && !toonStandardFallback;
             var hasBlock = renderer.HasPropertyBlock();
-            var switchIsDynamic = hasBlock || skipStaleSavedNames
-                ? SwitchIsDynamicOf(renderer, slotIndex, animation)
+            var switchIsDynamic = hasBlock || skipStaleSavedNames || animation.TextureWriters != null
+                ? SwitchIsDynamicOf(renderer, slotIndex, animation.AnimatedMaterialPropertyNames)
                 : null;
             if (skipStaleSavedNames)
             {
@@ -349,7 +408,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             var outlineRow = table.HasOutlinePass(shaderRowName);
-            var unassignedRoutes = hasBlock ? new List<string>() : null;
+            var unassignedRoutes = hasBlock || animation.TextureWriters != null ? new List<string>() : null;
             var resolution = ResolveRouteTextures(
                 material, table, outlineRow, deadProperties,
                 unassignedRoutes, switchIsDynamic, meshChannelReads);
@@ -375,8 +434,29 @@ namespace Alrauna.Amuse.Editor.Host
 
             var conditions = new List<string>(table.ConditionProperties);
             conditions.AddRange(resolution.ConditionProperties);
+            conditions.AddRange(resolution.AliasProperties);
+            // A UV0 route in the active shader does not prove that the
+            // fallback selects the same UVs. Check even selectors declared
+            // only by the fallback, including property blocks and curves.
+            foreach (var pending in resolution.PendingUv0)
+            {
+                string selector = null;
+                switch (pending.Route.Property)
+                {
+                    case "_EmissionMap" when toonStandardFallback: selector = "_EmissionUV"; break;
+                    case "_DetailAlbedoMap":
+                    case "_DetailNormalMap": selector = toonStandardFallback ? "_DetailUV" : "_UVSec"; break;
+                    case "_AudioLinkMask" when toonStandardFallback: selector = "_ALMaskUVChannel"; break;
+                }
+                if (selector == null) continue;
+                conditions.Add(selector);
+                if (MaterialKeyWalker.UsesDefaultUv(material, selector)) continue;
+                refusal = AtlasUseRefusal.Layout;
+                detail = "Fallback selector " + selector + " must use UV0 for " + pending.Route.Property + ".";
+                return;
+            }
 
-            if (unassignedRoutes != null)
+            if (hasBlock)
             {
                 var blockProperty = PropertyBlockRouteProperty(
                     renderer,
@@ -393,6 +473,13 @@ namespace Alrauna.Amuse.Editor.Host
                     return;
                 }
             }
+
+            // An object curve can introduce the only texture on an empty
+            // live route. A float writer alone cannot introduce a texture.
+            if (animation.TextureWriters != null)
+                foreach (var property in animation.TextureWriters)
+                    if (unassignedRoutes.Contains(property) || MaterialKeyWalker.FallbackPropertyNames.Contains(property))
+                        conditions.Add(property);
 
             var animatedProperty = AnimatedRouteProperty(
                 animation, table.MemberProperty, conditions);
@@ -482,7 +569,7 @@ namespace Alrauna.Amuse.Editor.Host
 
             var channel = new List<Vector2>();
             mesh.GetUVs(0, channel);
-            if (channel.Count == 0)
+            if (channel.Count == 0 || mesh.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord0) < 2)
             {
                 refusal = AtlasUseRefusal.MissingRouteChannel;
                 detail = AtlasRefusalDetail.MissingRouteChannel(mesh);
@@ -977,9 +1064,9 @@ namespace Alrauna.Amuse.Editor.Host
             out AtlasRouteTable table)
         {
             table = null;
-            if (TryAttestPoiyomi(material, out var row))
+            if (PoiyomiSourceAttestation.TryAttestMaterial(material, out var row))
             {
-                table = PoiyomiTableOf(row);
+                table = PoiyomiAtlasTables.ForRow(row);
                 if (table == null)
                 {
                     shaderRowName = null;
@@ -1012,14 +1099,7 @@ namespace Alrauna.Amuse.Editor.Host
                 LilToonSourceAttestation.TryVerifyExactRowIdentity(lilToon))
             {
                 shaderRowName = shader.name;
-                // The companion review read the 2.4.1 source only, so
-                // an older admitted version keeps the plain route.
-                table = string.Equals(
-                        lilToon.PackageVersion,
-                        LilToonSourceAttestation.PackageVersion,
-                        StringComparison.Ordinal)
-                    ? AtlasRouteTable.LilToonReviewedMainColor
-                    : AtlasRouteTable.LilToonMainColor;
+                table = LilToonAtlasTables.ForVersion(lilToon.PackageVersion);
                 return AtlasUseRefusal.None;
             }
 
@@ -1061,110 +1141,6 @@ namespace Alrauna.Amuse.Editor.Host
                        out _) &&
                    LilToonSourceAttestation.TryVerifyMultiContainer(
                        source, profile, out _);
-        }
-
-        /// <summary>
-        /// The route table of one attested Poiyomi row, or null when the
-        /// row has no reviewed route table. The keyword review of
-        /// 2026-11-23 read the two bundled 9.3 rows only, so a 9.3
-        /// release row keeps the plain route until a review reads its
-        /// source. A 10.0 row never gets a 9.3 table, because no 9.3
-        /// rule applies to 10.0 by inheritance (2026-12-17 Poiyomi 10.0
-        /// row measurement, docs/decisions.md "Attestation"). The
-        /// 2026-12-18 atlas review and 2026-12-19 Poiyomi 10.0.32 admission
-        /// cover only flagged rows (P10-AT-083). They take the 10.0 table.
-        /// Every other 10.0 row refuses with NoRouteTable. The seam
-        /// mirrors the lilToon version gate above.
-        /// </summary>
-        internal static AtlasRouteTable PoiyomiTableOf(
-            PoiyomiAdmittedSource row)
-        {
-            if (row.Generation == PoiyomiShaderGeneration.V100)
-            {
-                return row.AtlasRouteReviewed
-                    ? AtlasRouteTable.Poiyomi100ReviewedMainColor
-                    : null;
-            }
-
-            if (row.Generation != PoiyomiShaderGeneration.V93)
-            {
-                return null;
-            }
-
-            return row.AtlasRouteReviewed
-                ? AtlasRouteTable.PoiyomiReviewedMainColor
-                : AtlasRouteTable.PoiyomiMainColor;
-        }
-
-        /// <summary>
-        /// The Poiyomi row gate: the name classifies, some row with this
-        /// name holds this GUID, and the normalized source digest matches
-        /// that same row. One row must hold all three values together.
-        /// </summary>
-        private static bool TryAttestPoiyomi(
-            Material material,
-            out PoiyomiAdmittedSource row)
-        {
-            row = default;
-            var shader = material.shader;
-            if (shader == null ||
-                !PoiyomiSourceAttestation.TryClassifyShaderName(
-                    shader.name, out _))
-            {
-                return false;
-            }
-
-            var assetPath = AssetDatabase.GetAssetPath(shader);
-            if (string.IsNullOrEmpty(assetPath) ||
-                !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
-                    shader, out var guid, out long _))
-            {
-                return false;
-            }
-
-            var assetGuid = guid == null ? null : guid.ToLowerInvariant();
-            if (string.IsNullOrEmpty(assetGuid) ||
-                !RowHoldsNameAndGuid(shader.name, assetGuid))
-            {
-                return false;
-            }
-
-            try
-            {
-                return File.Exists(assetPath) &&
-                    PoiyomiSourceAttestation
-                        .TryReadNormalizedSourceHashCached(
-                            assetPath, out var hash) &&
-                    PoiyomiSourceAttestation.TryMatchAdmittedSource(
-                        shader.name, assetGuid, hash, out row);
-            }
-            catch (IOException)
-            {
-                return false;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return false;
-            }
-        }
-
-        private static bool RowHoldsNameAndGuid(
-            string shaderName,
-            string assetGuid)
-        {
-            foreach (var row in PoiyomiSourceAttestation.AdmittedSources())
-            {
-                if (string.Equals(
-                        row.ShaderName, shaderName,
-                        StringComparison.Ordinal) &&
-                    string.Equals(
-                        row.AssetGuid, assetGuid, StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
 
         /// <summary>
@@ -1593,7 +1569,7 @@ namespace Alrauna.Amuse.Editor.Host
         {
             return block.HasTexture(propertyName) ||
                    block.HasVector(propertyName) ||
-                   block.HasFloat(propertyName);
+                   block.HasFloat(propertyName) || block.HasInteger(propertyName);
         }
 
         /// <summary>
@@ -1605,7 +1581,7 @@ namespace Alrauna.Amuse.Editor.Host
         internal static Func<string, bool> SwitchIsDynamicOf(
             Renderer renderer,
             int slotIndex,
-            RendererAnimationFacts animation)
+            IReadOnlyList<string> animatedPropertyNames)
         {
             // The blocks are read on the first query only, so a row
             // whose families are all on never pays for them.
@@ -1623,8 +1599,7 @@ namespace Alrauna.Amuse.Editor.Host
                     factsRead = true;
                 }
 
-                foreach (var animated in animation
-                    .AnimatedMaterialPropertyNames)
+                foreach (var animated in animatedPropertyNames)
                 {
                     if (animated.StartsWith(
                             switchProperty,

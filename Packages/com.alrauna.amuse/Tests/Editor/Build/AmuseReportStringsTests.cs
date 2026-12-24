@@ -4,10 +4,12 @@ using System.Linq;
 using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEngine;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Tests.Editor.Build
 {
@@ -158,7 +160,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 new[]
                 {
                     new MergeUseRefusalRecord(
-                        null, 2, null, MergeUseRefusal.TableLimit, ""),
+                        null, 2, null, MergeUseRefusal.MaterialValuesDiffer, ""),
                 }));
 
             Assert.That(message, Does.Contain(
@@ -167,12 +169,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 "AMUSE built 0 merge groups. The groups add 0.0 MB" +
                 " (0 bytes) of memory."));
             Assert.That(message, Does.Contain(
-                "Merged slots that save a draw call only when d4rk " +
-                "merges their meshes: 3."));
+                "Slots participating in cross-renderer groups: 3."));
+            Assert.That(message, Does.Contain("Direct slot reduction: 0. Additional slots conditional on d4rk: 0."));
             Assert.That(message, Does.Contain(
                 "- 1: " + AmuseReportStrings.Get(
                     AmuseReportStrings.MergeUseKey(
-                        MergeUseRefusal.TableLimit) + ":short")));
+                        MergeUseRefusal.MaterialValuesDiffer) + ":short")));
             Assert.That(message, Does.Not.Contain("{"));
         }
 
@@ -188,14 +190,14 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var message = OnlyMessage(() => AmuseReports.MergeUseLine(
                 new MergeUseRefusalRecord(
                     null, 4, null,
-                    MergeUseRefusal.FallbackValueDiffers, detail)));
+                    MergeUseRefusal.MaterialValuesDiffer, detail)));
 
             Assert.That(message, Does.Contain(
                 "AMUSE did not merge material slot 4"));
             Assert.That(message, Does.EndWith(
                 "The cause: " + AmuseReportStrings.Get(
                     AmuseReportStrings.MergeUseKey(
-                        MergeUseRefusal.FallbackValueDiffers) + ":short") +
+                        MergeUseRefusal.MaterialValuesDiffer) + ":short") +
                 ". The slot keeps its material. " + detail));
         }
 
@@ -209,7 +211,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var message = OnlyMessage(() => AmuseReports.MergeUseLine(
                 new MergeUseRefusalRecord(
                     null, 0, null, MergeUseRefusal.ExtraMemoryBudget,
-                    MergeBudget.RefusalDetail(9_437_184, 8_388_608))));
+                    AmuseReports.MergeBudgetRefusalDetail(9_437_184, 8_388_608))));
 
             Assert.That(message, Does.Contain(
                 "With this merge the merged slots would add 9.0 MB" +
@@ -238,7 +240,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         /// <summary>
         /// Catches a group hint that promises unchanged pixels under
         /// Allow Draw Order Change, and a footprint line that hides the
-        /// texture arrays a merge adds. The changed texts stay simple
+        /// texture arrays an avatar uses. The changed texts stay simple
         /// English.
         /// </summary>
         [Test]

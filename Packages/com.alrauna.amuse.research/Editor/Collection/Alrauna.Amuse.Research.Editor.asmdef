@@ -3,7 +3,10 @@
     "rootNamespace": "Alrauna.Amuse.Research.Collection",
     "references": [
         "Alrauna.Amuse.Research.Census",
-        "Alrauna.Amuse.Editor"
+        "Alrauna.Amuse.Core",
+        "Alrauna.Amuse.Host",
+        "Alrauna.Amuse.LilToon",
+        "Alrauna.Amuse.Poiyomi"
     ],
     "includePlatforms": [
         "Editor"

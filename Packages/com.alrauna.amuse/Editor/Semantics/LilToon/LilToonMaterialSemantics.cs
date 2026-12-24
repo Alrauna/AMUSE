@@ -1,10 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Linq;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using UnityEngine;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
+using static Alrauna.Amuse.Editor.Core.Semantics.EvidenceGates;
 using static Alrauna.Amuse.Editor.Semantics.LilToon.LilToonUnknownRecord;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
@@ -114,7 +114,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     /// <summary>
     /// Conservative Editor-only interpreter for the canonical generated lilToon
     /// 2.3.4 base opaque shader. It attests source identity, then maps one
-    /// supplied base <see cref="Material"/> into the immutable
+    /// captured base material into the immutable
     /// <see cref="MaterialSemantics"/> vocabulary. Behavior the attested source
     /// cannot prove is returned as an <c>Unknown</c> output with a deterministic
     /// diagnostic; it is never guessed, and additional uncertainty never widens
@@ -122,65 +122,16 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     /// </summary>
     internal static class LilToonMaterialSemantics
     {
-        /// <summary>
-        /// Analyzes the current values of one supplied base material. It does
-        /// not assert that later animation, material swaps, modifier
-        /// processing, or renderer overrides leave that state effective.
-        /// </summary>
-        internal static LilToonSemanticResult AnalyzeBaseMaterial(Material material)
+        internal static LilToonSemanticResult AnalyzeBaseMaterial(
+            CapturedMaterialEvidence captured,
+            in LilToonSourceEvidence source)
         {
-            RequireAnalyzableMaterial(material);
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material, AlphaEvidenceRequest),
-            })[0];
-            var evidence = LilToonSourceAttestation.GatherSourceEvidence(
-                material.shader, captured);
-            if (!LilToonSourceAttestation.TryVerifyLilToonIdentity(
-                    evidence, out var diagnostic))
+            if (!LilToonSourceAttestation.TryVerifyLilToonIdentity(source, out var diagnostic))
             {
                 return Unsupported(diagnostic);
             }
 
-            return InterpretVerifiedMaterial(
-                material,
-                QualitySettings.activeColorSpace,
-                evidence.CompiledFeatures,
-                captured);
-        }
-
-        /// <summary>
-        /// Narrow friend-test seam. The caller must already have established
-        /// that the material's source identity is attested. The explicit color
-        /// space and compiled-feature set are accepted for seam parity only;
-        /// the alpha verdict is a function of the captured runtime gates, so
-        /// deterministic tests can vary both and observe an identical alpha
-        /// output without an installed lilToon package or a project-wide
-        /// color-space change.
-        /// </summary>
-        internal static LilToonSemanticResult InterpretVerifiedMaterial(
-            Material material,
-            ColorSpace activeColorSpace,
-            IReadOnlyCollection<string> compiledFeatures)
-        {
-            RequireAnalyzableMaterial(material);
-            if (compiledFeatures == null)
-            {
-                throw new ArgumentNullException(nameof(compiledFeatures));
-            }
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material, AlphaEvidenceRequest),
-            })[0];
-            return InterpretVerifiedMaterial(
-                material,
-                activeColorSpace,
-                compiledFeatures,
-                captured);
+            return InterpretVerifiedMaterial(captured);
         }
 
         /// <summary>
@@ -191,7 +142,23 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         /// captured read the evidence cannot answer refuses with a diagnostic
         /// that names the property.
         /// </summary>
-        internal static LilToonSemanticResult InterpretVerifiedMaterialFromEvidence(
+        internal static LilToonSemanticResult InterpretVerifiedMaterial(
+            CapturedMaterialEvidence captured,
+            ColorSpace activeColorSpace,
+            IReadOnlyCollection<string> compiledFeatures)
+        {
+            // Alpha depends on the captured runtime gates, not the working
+            // color space or the set of compiled features.
+            _ = activeColorSpace;
+            if (compiledFeatures == null)
+            {
+                throw new ArgumentNullException(nameof(compiledFeatures));
+            }
+
+            return InterpretVerifiedMaterial(captured);
+        }
+
+        private static LilToonSemanticResult InterpretVerifiedMaterial(
             CapturedMaterialEvidence captured)
         {
             if (captured == null)
@@ -210,23 +177,6 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 true,
                 new MaterialSemantics(alpha),
                 diagnostics);
-        }
-
-        private static LilToonSemanticResult InterpretVerifiedMaterial(
-            Material material,
-            ColorSpace activeColorSpace,
-            IReadOnlyCollection<string> compiledFeatures,
-            CapturedMaterialEvidence captured)
-        {
-            // material is the capture's source. The interpreters read only the
-            // captured snapshot, so a later mutation of the live material
-            // cannot change an already-captured answer. activeColorSpace and
-            // compiledFeatures are accepted for seam parity only; the alpha
-            // verdict never reads either fact.
-            _ = material;
-            _ = activeColorSpace;
-            _ = compiledFeatures;
-            return InterpretVerifiedMaterialFromEvidence(captured);
         }
 
         // On LIL_RENDER 0 the alpha value is forced to exactly one after every
@@ -419,7 +369,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         {
             return new LilToonSemanticResult(
                 false,
-                AllUnknown(),
+                MaterialSemantics.AllUnknown(),
                 new[] { diagnostic });
         }
     }

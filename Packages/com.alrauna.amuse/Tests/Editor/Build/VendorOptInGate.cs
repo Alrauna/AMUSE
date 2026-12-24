@@ -14,9 +14,6 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     internal static class VendorOptInGate
     {
         internal const string RealThryLock = "AMUSE_REAL_THRY_LOCK";
-        internal const string Poiyomi10032 = "AMUSE_POIYOMI_10_0_32";
-        internal static bool QualifyPoiyomi10032 =>
-            Environment.GetEnvironmentVariable(Poiyomi10032) == "1";
         internal const string DaoIntegration = "AMUSE_DAO_INTEGRATION";
         internal const string ProductionOrderDispatch =
             "AMUSE_PRODUCTION_ORDER_DISPATCH";

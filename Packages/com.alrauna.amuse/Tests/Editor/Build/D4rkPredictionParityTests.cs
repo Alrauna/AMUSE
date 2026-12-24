@@ -2,8 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf;
@@ -137,14 +137,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         /// <summary>
-        /// R17 against d4rk itself. AMUSE writes material IDs on renderer
-        /// A, which widens its UV0, and pads renderer B, whose material
-        /// it does not merge. d4rk merges only renderers whose UV0 uses
-        /// zw alike, so its own merge search must still put A and B in
-        /// one group after the AMUSE passes. Spec section 6.8.
+        /// AMUSE merges only A's slots. d4rk's search compares UV0.zw use,
+        /// so both renderers must retain their original two-component UV0.
         /// </summary>
         [Test]
-        public void D4rkStillMergesTwoRenderersAfterAmuseWidensTheUv0OfOne()
+        public void D4rkStillMergesTwoRenderersAfterAmuseMergesTheSlotsOfOne()
         {
             MergeDaoIntegrationTests.RequireDaoIntegration();
             var d4rkType = Type.GetType(D4rkComponentTypeName);
@@ -161,20 +158,30 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             GameObject root = null;
             try
             {
-                root = MergeDaoIntegrationTests.NewAvatar(_built, "AMUSE d4rk widened pair");
-                var red = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
-                    _built, "widened red", new Color(0.9f, 0.1f, 0.1f, 1f));
-                var blue = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
-                    _built, "widened blue", new Color(0.1f, 0.2f, 0.9f, 1f));
+                root = MergeDaoIntegrationTests.NewAvatar(_built, "AMUSE d4rk stock pair");
+                var first = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
+                    _built, "stock first", Color.red);
+                var second = MergeDaoIntegrationTests.NewHiddenFallbackLilToon(
+                    _built, "stock second", Color.red);
+                second.SetFloat("_Main2ndTexAngle", 0.5f);
                 var unlit = _built.Track(new Material(Shader.Find("Unlit/Color")));
-                var a = MergeDaoIntegrationTests.AddSkinnedHalf(_built, root, "A", false, 2, red, blue);
+                var a = MergeDaoIntegrationTests.AddSkinnedHalf(_built, root, "A", false, 2, first, second);
                 var b = MergeDaoIntegrationTests.AddSkinnedHalf(_built, root, "B", true, 1, unlit);
                 var sources = new MergeDaoIntegrationTests.Sources { A = a, B = b };
                 sources.Meshes.Add(a.sharedMesh);
                 sources.Meshes.Add(b.sharedMesh);
-                sources.Materials.Add(red);
-                sources.Materials.Add(blue);
+                sources.Materials.Add(first);
+                sources.Materials.Add(second);
                 sources.Materials.Add(unlit);
+                // NDMF recalculates UV metrics on temporary meshes at build end.
+                // Give both originals the same ownership as imported source assets.
+                foreach (var mesh in sources.Meshes)
+                {
+                    AssetDatabase.CreateAsset(mesh, AssetDatabase.GenerateUniqueAssetPath(
+                        "Assets/AmuseParity" + mesh.name + ".asset"));
+                    Assert.That(EditorUtility.IsPersistent(mesh), Is.True);
+                }
+
                 var digests = sources.Digests();
 
                 var context = AvatarProcessor.ProcessAvatar(root, AmbientPlatform.DefaultPlatform);
@@ -182,15 +189,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(context.Successful, Is.True,
                     "fixture precondition: the NDMF build must complete");
                 Assert.That(a.sharedMaterials, Has.Length.EqualTo(1),
-                    "fixture precondition: AMUSE merges the slots of A with material IDs");
-                Assert.That(
-                    a.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
-                    Is.EqualTo(4),
-                    "fixture precondition: AMUSE widens UV0 of A");
-                Assert.That(
-                    b.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0),
-                    Is.EqualTo(4),
-                    "AMUSE pads UV0 of B");
+                    "fixture precondition: AMUSE merges the slots of A");
+                Assert.That(a.sharedMaterial.shader, Is.SameAs(first.shader));
+                Assert.That(a.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(2));
+                Assert.That(b.sharedMesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(2));
 
                 // NDMF may strip editor-only components. d4rk's merge
                 // search reads only its own settings, so a new component

@@ -14,6 +14,8 @@ namespace Alrauna.Amuse.Editor.Build
             GraphicsFormat format,
             int mipCount,
             int regionCount,
+            bool compact,
+            bool exactTail,
             string routeProperty = null,
             int mainPageIndex = 0)
         {
@@ -22,9 +24,14 @@ namespace Alrauna.Amuse.Editor.Build
             Format = format;
             MipCount = mipCount;
             RegionCount = regionCount;
+            Compact = compact;
+            ExactTail = exactTail;
             RouteProperty = routeProperty;
             MainPageIndex = mainPageIndex;
         }
+
+        internal bool Compact { get; }
+        internal bool ExactTail { get; }
 
         internal int Width { get; }
 

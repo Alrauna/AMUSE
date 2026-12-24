@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Merge;
 
 namespace Alrauna.Amuse.Editor.DryRun
 {
@@ -361,17 +361,14 @@ namespace Alrauna.Amuse.Editor.DryRun
 
         internal static string MergeDisclosureSentence()
         {
-            return "This view runs the merge analysis of a build on the "
-                + "avatar in the scene. A build can differ, because other "
-                + "tools and the earlier AMUSE steps change the avatar "
-                + "first. The d4rkAvatarOptimizer "
-                + "settings of a build can also differ. The build console "
-                + "lists the final merge results.";
+            return "Native transformations can run without merging. This preview uses scene inputs. "
+                + "The build rechecks the avatar after alpha separation and other tools. "
+                + "See the build report for final results. Strict fallback is required.";
         }
 
         internal static string MergeOffSentence()
         {
-            return "Material Merging is off. Turn it on to see results.";
+            return "Material Merging and native transformations are off. See Merge Settings for independent options.";
         }
 
         internal static string MergePlayModeSentence()
@@ -406,34 +403,11 @@ namespace Alrauna.Amuse.Editor.DryRun
                 case MergeGroupMode.WithinRenderer:
                     return "AMUSE joins the slots into one part of their mesh.";
                 case MergeGroupMode.SharedForD4rk:
-                    return "The slots share one material, and "
-                        + "d4rkAvatarOptimizer merges their meshes.";
+                    return "The slots share a material. Further consolidation depends on d4rkAvatarOptimizer.";
                 default:
                     throw new ArgumentOutOfRangeException(
                         nameof(mode), mode, null);
             }
-        }
-
-        /// <summary>The stage of a planned group, in the present tense.</summary>
-        internal static string MergeStageSentence(MergeStage stage)
-        {
-            switch (stage)
-            {
-                case MergeStage.Canonical:
-                    return "Their materials render alike, so the group uses "
-                        + "one of them unchanged.";
-                case MergeStage.Generated:
-                    return "A generated shader reads the values of each ID.";
-                default:
-                    throw new ArgumentOutOfRangeException(
-                        nameof(stage), stage, null);
-            }
-        }
-
-        internal static string MergeD4rkDependentSentence()
-        {
-            return "This group saves draw calls only when "
-                + "d4rkAvatarOptimizer merges the meshes.";
         }
 
         internal static string MergeNotMergedHeader(int count)

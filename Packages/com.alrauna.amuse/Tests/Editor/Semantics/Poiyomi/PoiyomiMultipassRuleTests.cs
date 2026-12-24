@@ -1,6 +1,7 @@
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -40,7 +41,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 new MaterialEvidenceCaptureInput(
                     material,
                     PoiyomiMaterialSemantics.AlphaEvidenceRequest,
-                    PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                    UnityAlphaMaterialCapture.PoiyomiPredicate(
                         material, false)),
             };
             var evidence = UnityMaterialEvidenceCapture.Capture(inputs);

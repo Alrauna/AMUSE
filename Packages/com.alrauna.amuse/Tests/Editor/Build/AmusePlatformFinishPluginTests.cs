@@ -1,3 +1,6 @@
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using System.Collections.Generic;
 using System.Linq;
@@ -6524,9 +6527,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     resolved.Refusal == RendererAnalysisRefusal.None
                         ? (RendererAnalysisRefusal.None,
                             RuntimeStateResolution.ClassifyRuntimeStates(
-                                snapshot, resolved.SlotResults,
-                                UnityRendererAlphaAnalysis.TriangleClassifier,
-                                UnityRendererAlphaAnalysis.OutcomeIntersector)
+                                snapshot, resolved.SlotResults)
                                 .OpaqueTriangleCount)
                         : (resolved.Refusal, 0);
 
@@ -6603,9 +6604,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     resolved.Refusal == RendererAnalysisRefusal.None
                         ? (RendererAnalysisRefusal.None,
                             RuntimeStateResolution.ClassifyRuntimeStates(
-                                extraction.Snapshot, resolved.SlotResults,
-                                UnityRendererAlphaAnalysis.TriangleClassifier,
-                                UnityRendererAlphaAnalysis.OutcomeIntersector)
+                                extraction.Snapshot, resolved.SlotResults)
                                 .OpaqueTriangleCount)
                         : (resolved.Refusal, 0);
 
@@ -9404,9 +9403,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return resolved.Refusal == RendererAnalysisRefusal.None
                 ? (RendererAnalysisRefusal.None,
                     RuntimeStateResolution.ClassifyRuntimeStates(
-                        snapshot, resolved.SlotResults,
-                        UnityRendererAlphaAnalysis.TriangleClassifier,
-                        UnityRendererAlphaAnalysis.OutcomeIntersector)
+                        snapshot, resolved.SlotResults)
                         .OpaqueTriangleCount,
                     resolved.SlotResults)
                 : (resolved.Refusal, 0, resolved.SlotResults);

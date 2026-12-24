@@ -1,8 +1,9 @@
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -811,18 +812,15 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 sourceEvidence,
                 LilToonMultiResolutionTests.MatchingProfile(containerName),
                 keywordsRequested: true,
-                out var family,
+                out var variant,
                 out _,
                 out var refusal);
             Assert.That(resolved, Is.True, refusal.ToString());
-            Assert.That(
-                family,
-                Is.EqualTo(CapturedAlphaMaterialFamily.LilToonTransparent));
+            Assert.That(variant, Is.EqualTo(LilToonAlphaVariant.Transparent));
 
-            var captured = new CapturedAlphaMaterial(
-                family,
+            var captured = new CapturedLilToonMaterial(
+                CapturedLilToonMaterial.FamilyFor(variant),
                 evidence,
-                default(PoiyomiSourceEvidence),
                 sourceEvidence,
                 multiResolution: LilToonMultiResolutionRecord.Admitted(
                     sourceEvidence));

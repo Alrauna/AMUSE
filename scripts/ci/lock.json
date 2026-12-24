@@ -12,45 +12,45 @@
   "licensingClientSubject": "CN=Unity Technologies SF, O=Unity Technologies SF, L=San Francisco, S=California, C=US, SERIALNUMBER=3183233, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=California, OID.1.3.6.1.4.1.311.60.2.1.3=US",
   "packages": {
     "nadena.dev.ndmf": {
-      "version": "1.15.1",
-      "sha256": "09a7c0a7bb2d1a938ce1a66d9ac0813c0c89d1f00aec46b10265bdea7f21a905"
+      "version": "1.15.4",
+      "sha256": "fcb6c4c4a7ab9730e10906caebd7b91df81311e4da5939be9983a15aa41ee521"
     },
     "com.vrchat.base": {
-      "version": "3.11.0-beta.2",
-      "sha256": "dff8b185278ae78dbb9350cbc6a076c6c726c807df9f45cb2fed79ce8a8c1c81"
+      "version": "3.11.0-beta.3",
+      "sha256": "ceb2022c252ec011dd6d6693e77d4e17734356eca806390e4554b6ee5da24a00"
     },
     "com.vrchat.avatars": {
-      "version": "3.11.0-beta.2",
-      "sha256": "b407f6066709ee775d9e6d03d3ddac8fe869258925a3e5f21a8873b313d46c81"
+      "version": "3.11.0-beta.3",
+      "sha256": "508ed5f247401415eb12791382ccea8778d9909e8f1f6182466ac944eb6dfc73"
     },
     "d4rkpl4y3r.d4rkavataroptimizer": {
-      "version": "4.7.5",
-      "sha256": "166b30263f88c342c7f1c979276a7e97656ff88717b99829bff368e3aebd31b9"
+      "version": "4.7.6",
+      "sha256": "bb955ffcb6e069c6d71e8c362f2b6fb72b1c82764362a4f299b3b9b4c65b8dff"
     },
     "jp.lilxyzw.liltoon": {
       "version": "2.4.1",
       "sha256": "90f8bed7cdd7435f4904bca3d885a81a1811bd25036d712f21942c531d940247"
     },
     "com.anatawa12.avatar-optimizer": {
-      "version": "1.9.22",
-      "sha256": "4472eddb48b75682fa9f7545f0877651b66b6d5d287a9a29482e429351f22692"
+      "version": "1.9.26",
+      "sha256": "bb29e5d3bf337421f5a23f14a52e1e66bc2567fb69a18abf06b716775305ac01"
     },
     "com.vrcfury.vrcfury": {
-      "version": "1.1470.0",
+      "version": "1.1564.0",
       "sha256": null,
       "unhashedReason": "no hash route"
     },
     "nadena.dev.modular-avatar": {
-      "version": "1.19.0",
-      "sha256": "f9f8504f88f42356cc820584eb3e2477868694e898964c4d9849a6e80ddd5da8"
+      "version": "1.20.1",
+      "sha256": "ea6610f7599ee9a6466effa35c99acf6519e96af045c2afc7eee9e220e287732"
     },
     "red.sim.lightvolumes": {
       "version": "3.0.1",
       "sha256": "8e74519c4b0ef103fe6af2342a26625dff0cb92191f59d99ff3e89c10a69a09b"
     },
     "com.poiyomi.toon": {
-      "version": "10.0.29",
-      "sha256": "99e2d6e893687e0ebd54680e03039ca7a1e5a24a08f713584ab9160cfbda063e"
+      "version": "10.0.32",
+      "sha256": "e6cafd6d0f4dc43573874e38874d1caa211e8043ce0b6720efa08cbeaf506b60"
     },
     "at.pimaker.ltcgi": {
       "version": "1.7.4",

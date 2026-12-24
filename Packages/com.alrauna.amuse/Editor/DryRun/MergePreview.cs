@@ -1,10 +1,9 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Runtime;
-using nadena.dev.ndmf.animator;
 using UnityEditor;
 
 namespace Alrauna.Amuse.Editor.DryRun
@@ -30,26 +29,17 @@ namespace Alrauna.Amuse.Editor.DryRun
             AmuseAvatarOptimizer optimizer,
             BuildTarget target)
         {
-            return string.Join(
-                "\u001f",
-                optimizer.AmuseDisabled.ToString(),
-                optimizer.MaterialMergingEnabled.ToString(),
-                optimizer.ExtraMemoryMegabytes.ToString(
-                    CultureInfo.InvariantCulture),
-                optimizer.AllowDrawOrderChange.ToString(),
-                optimizer.AllowAddedShaderWork.ToString(),
-                optimizer.MaximumAtlasPageSize.ToString(
-                    CultureInfo.InvariantCulture),
-                optimizer.ProtectedMipLevelCount.ToString(
-                    CultureInfo.InvariantCulture),
-                target.ToString(),
-                (optimizer.transform.parent == null).ToString());
+            return ArtistPolicyCapture.PreviewFingerprint(optimizer, target);
         }
 
         internal static MergePreviewResult Compute(
             AmuseAvatarOptimizer optimizer,
-            BuildTarget target)
+            BuildTarget target) => Compute(optimizer, target, out _);
+
+        internal static MergePreviewResult Compute(AmuseAvatarOptimizer optimizer, BuildTarget target,
+            out NativePlan native)
         {
+            native = null;
             if (optimizer == null)
             {
                 throw new ArgumentNullException(nameof(optimizer));
@@ -73,7 +63,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                     RowText.BannerSentence(BannerKind.AmuseOff));
             }
 
-            if (!optimizer.MaterialMergingEnabled)
+            if (!optimizer.MaterialMergingEnabled && !MergePass.NativeEnabled(optimizer))
             {
                 return MergePreviewResult.Banner(RowText.MergeOffSentence());
             }
@@ -85,7 +75,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
 
             var root = optimizer.gameObject;
-            var bindings = VRChatPlatformAnimatorBindings.Instance;
+            var bindings = PreviewAnimatorBindings.Instance;
             var graph = CommittedControllerGraph.Enumerate(root, bindings);
             if (graph == null || graph.Refusal != AvatarAnimationRefusal.None)
             {
@@ -93,10 +83,49 @@ namespace Alrauna.Amuse.Editor.DryRun
                     MergeAvatarRefusal.AnimationGraphUnavailable);
             }
 
+            AtlasAnalysisResult atlas = null;
+            HashSet<int> reserved = null;
+            Dictionary<int, string> pages = null;
+            if (optimizer.AtlasingEnabled && AtlasPass.AvatarGate(optimizer, target) == AtlasUseRefusal.None)
+            {
+                atlas = AtlasAnalysis.Analyze(root, graph, bindings, optimizer.MaximumAtlasPageSize,
+                    optimizer.ProtectedMipLevelCount, AtlasBudgetLimits.Provider());
+                pages = new Dictionary<int, string>();
+                for (var g = 0; g < atlas.Plans.Count; g++)
+                {
+                    if (atlas.Verdicts[g].Refusal != AtlasUseRefusal.None) continue;
+                    AtlasSelection.AddPageKeys(pages, g, atlas.Plans[g], atlas.Uses);
+                }
+                reserved = new HashSet<int>(pages.Keys);
+            }
+            var spent = atlas?.AddedBytes ?? 0;
+            native = MergePass.NativeEnabled(optimizer)
+                ? MergePass.NativeOf(optimizer, graph, bindings, spent: spent, reserved: reserved, existingPages: pages) : null;
+            if (!optimizer.MaterialMergingEnabled)
+                return MergePreviewResult.Computed(native.Projected.Count, 0,
+                    Array.Empty<MergeGroupRecord>(), Array.Empty<MergeUseRefusalRecord>(), native);
+
             var d4rk = MergePass.CaptureD4rk(
                 root, bindings, AmuseBuildPath.NonPlayNdmfBuild);
+            var projected = native?.Projected;
+            HashSet<UnityEngine.Renderer> pageCopies = null;
+            if (reserved != null && reserved.Count != 0)
+            {
+                var slots = new List<MergeUseOutcome>(projected ?? MergeUseCapture.Capture(root, graph, bindings));
+                pageCopies = new HashSet<UnityEngine.Renderer>();
+                foreach (var pair in pages)
+                {
+                    var old = slots[pair.Key];
+                    pageCopies.Add(old.Renderer);
+                    if (old.Use != null && !old.Use.Swapped)
+                        slots[pair.Key] = new MergeUseOutcome(old.Renderer, old.SlotIndex, old.Use.WithLiveValueKey(pair.Value),
+                            old.Refusal, old.Material, old.Detail);
+                }
+                projected = slots;
+            }
             var analysis = MergeAnalysis.Analyze(
-                root, graph, bindings, MergePass.SettingsOf(optimizer), d4rk);
+                root, graph, bindings, MergePass.SettingsOf(optimizer, spent + (native?.AddedBytes ?? 0)),
+                d4rk, projected, pageCopies: pageCopies);
             var groups = MergeGroupRecord.RecordsOf(
                 analysis, analysis.Plan.Groups);
             var merged = 0;
@@ -106,7 +135,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
 
             return MergePreviewResult.Computed(
-                analysis.Outcomes.Count, merged, groups, analysis.Refusals);
+                analysis.Outcomes.Count, merged, groups, analysis.Refusals, native);
         }
 
         private static MergePreviewResult AvatarRefusalBanner(

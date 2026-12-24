@@ -30,31 +30,22 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(entry.Note, Is.Null);
         }
 
-        // --- Falsifier 8: accepting either measured release under the patch gate. ---
-        [TestCase("10.0.29", "10.0.32", true)]
-        [TestCase("10.0.29", "10.0.29", false)]
-        [TestCase("10.0.29", "10.0.33", false)]
-        [TestCase("10.0.29", null, false)]
-        [TestCase("10.0.32", "10.0.32", false)]
-        public void PatchQualificationRequiresExactlyTheOtherRelease(
-            string locked, string installed, bool qualifies)
+        // --- Falsifier 8: a measured release is not a substitute for the locked one. ---
+        [TestCase("10.0.29", "10.0.32", VendorVersionState.Mismatch)]
+        [TestCase("10.0.29", "10.0.29", VendorVersionState.Match)]
+        [TestCase("10.0.29", "10.0.33", VendorVersionState.Mismatch)]
+        [TestCase("10.0.29", null, VendorVersionState.Absent)]
+        [TestCase("10.0.32", "10.0.32", VendorVersionState.Match)]
+        [TestCase("10.0.32", "10.0.29", VendorVersionState.Mismatch)]
+        public void InstalledPoiyomiMustMatchTheLock(
+            string locked, string installed, object expected)
         {
             const string package = "com.poiyomi.toon";
             var actual = installed == null
                 ? new Dictionary<string, string>()
                 : SingleEntryMap(package, installed);
             var pin = SingleEntryMap(package, locked);
-            var entry = VendorEnvironmentCheck.Evaluate(
-                actual, pin, qualifyPoiyomi10032: true)[0];
-            Assert.That(entry.State, Is.EqualTo(qualifies
-                ? VendorVersionState.PoiyomiQualification
-                : VendorVersionState.Mismatch));
-            if (qualifies)
-            {
-                Assert.That(VendorEnvironmentCheck.Evaluate(actual, pin)[0].State,
-                    Is.EqualTo(VendorVersionState.Mismatch),
-                    "ordinary qualification must still refuse this install");
-            }
+            Assert.That(EvaluateSingleEntry(actual, pin).State, Is.EqualTo(expected));
         }
 
         [Test]

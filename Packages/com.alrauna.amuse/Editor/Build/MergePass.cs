@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
@@ -26,6 +27,36 @@ namespace Alrauna.Amuse.Editor.Build
     {
         internal const string PassName = "AMUSE merge";
 
+        internal static bool NativeEnabled(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer) =>
+            optimizer.NormalizeExact || optimizer.BakeNativeTextures || optimizer.ApproximateLighting || Limits(optimizer).Enabled ||
+            optimizer._generateParameterMaps || optimizer._packNativeChannels || optimizer._foldStaticLayers ||
+            optimizer._simplifyStaticEffects;
+
+        private static SemanticLimits Limits(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer settings) =>
+            new SemanticLimits(settings.ApproximateLighting ? settings.LightingToleranceSteps : 0,
+                settings._maskToleranceSteps, settings._roughnessToleranceSteps, settings._displayToleranceSteps,
+                settings._hdrIntensitySteps, settings._hdrChromaSteps, settings._normalToleranceDegrees);
+
+        internal static NativePlan NativeOf(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer,
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, ArtistPolicyCapture artist = null,
+            long spent = 0, IReadOnlyList<SelectionCandidate> atlas = null,
+            ISet<int> reserved = null, long pageLimit = long.MaxValue,
+            IReadOnlyDictionary<int, string> existingPages = null, bool practicalStudy = false)
+        {
+            artist ??= new ArtistPolicyCapture();
+            var budget = MaterialSelection.Budget(optimizer, graph, SettingsOf(optimizer, spent).ExtraMemoryBytes, pageLimit);
+            return NativePlan.Analyze(optimizer.gameObject, graph, bindings, optimizer.NormalizeExact,
+                optimizer.BakeNativeTextures, Limits(optimizer),
+                new NativeTextureOptions(optimizer._allowResampling, optimizer._allowDownscaling,
+                    optimizer._allowRecompression, optimizer._allowStreamingLoss),
+                budget, current => artist.Capture(optimizer.gameObject, current),
+                (slots, offers, policies) => MaterialSelection.Choose(optimizer, graph, bindings, artist,
+                    budget, slots, offers, policies, existingPages), atlas, reserved, practicalStudy,
+                new NativeMapOptions(optimizer._generateParameterMaps, optimizer._allowNativeShaderWork,
+                    optimizer._packNativeChannels, optimizer._foldStaticLayers, optimizer._simplifyStaticEffects,
+                    optimizer._allowApproximateRemoval));
+        }
+
         internal static void Execute(BuildContext context)
         {
             if (context == null)
@@ -41,6 +72,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             state.HasMergeExecuted = true;
+            if (state.AtlasFailed) return;
 
             // The barrier owns every shared report. This pass runs
             // only behind it, so a missing lifecycle verdict is a
@@ -72,7 +104,7 @@ namespace Alrauna.Amuse.Editor.Build
             AmusePlatformFinishState state,
             Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
         {
-            if (!optimizer.MaterialMergingEnabled)
+            if (!optimizer.MaterialMergingEnabled && !NativeEnabled(optimizer))
             {
                 return;
             }
@@ -126,11 +158,32 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
-            var settings = SettingsOf(optimizer);
+            if (NativeEnabled(optimizer))
+            {
+                var consent = MaterialSelection.Inputs(optimizer);
+                var native = NativeOf(optimizer, graph, bindings, state.ArtistPolicy, state.AtlasAddedBytes,
+                    reserved: state.AtlasedSlots);
+                native.Apply(avatarRoot, bindings, state.AmuseOwnedObjects,
+                    () => optimizer != null && consent == MaterialSelection.Inputs(optimizer));
+                state.NativeAddedBytes = native.AddedBytes;
+                foreach (var line in native.Lines) AmuseReports.NativeLine(avatarRoot, line);
+                if (!optimizer.MaterialMergingEnabled)
+                {
+                    if (native.ChangeCount != 0) AmuseReports.NativeLine(avatarRoot,
+                        "Material Merging is off. Direct slot reduction: 0. Additional slots conditional on d4rk: 0.");
+                    return;
+                }
+                for (int i = 0; native.Policies.HasOverrides && i < native.Projected.Count; i++)
+                {
+                    var slot = native.Projected[i];
+                    state.ArtistPolicy.RememberGroup(slot.Renderer, slot.SlotIndex, native.Policies[i]);
+                }
+            }
             var d4rk = CaptureD4rk(avatarRoot, bindings, state.Lifecycle.BuildPath);
             state.D4rkSharingLimit = SharingLimitOf(d4rk.Presence);
+            var settings = SettingsOf(optimizer, state.AtlasAddedBytes + state.NativeAddedBytes);
             var analysis = MergeAnalysis.Analyze(
-                avatarRoot, graph, bindings, settings, d4rk);
+                avatarRoot, graph, bindings, settings, d4rk, artist: state.ArtistPolicy);
             state.MergeSlotCount = analysis.Outcomes.Count;
             foreach (var refusal in analysis.Refusals)
             {
@@ -185,20 +238,30 @@ namespace Alrauna.Amuse.Editor.Build
             AmusePlatformFinishState state)
         {
             var before = state.FootprintBefore;
-            if (before == null)
+            // After a close-time binding loss, assigned slots alone cannot
+            // be compared with the original graph-inclusive footprint.
+            if (before == null || state.AnimatorBindings == null)
             {
                 return;
             }
 
-            var after = AvatarFootprint.Capture(context.AvatarRootObject);
-            if (after.MaterialSlotCount == before.MaterialSlotCount &&
-                after.TextureBytes == before.TextureBytes)
+            var finalGraph = CommittedControllerGraph.Enumerate(context.AvatarRootObject, state.AnimatorBindings);
+            var after = AvatarFootprint.Capture(context.AvatarRootObject, finalGraph);
+            if (state.NativeAddedBytes == 0 && state.AtlasAddedBytes == 0 && state.MergeAddedBytes == 0 &&
+                after.MaterialSlotCount == before.MaterialSlotCount &&
+                after.TextureBytes == before.TextureBytes &&
+                after.SwapOnlyBytes == before.SwapOnlyBytes &&
+                after.MeshBytes == before.MeshBytes &&
+                after.SwapCoverageKnown == before.SwapCoverageKnown &&
+                after.UnknownTextureCount == before.UnknownTextureCount &&
+                after.StreamingEligibleBytes == before.StreamingEligibleBytes)
             {
                 return;
             }
 
             AmuseReports.FootprintLine(
-                context.AvatarRootObject, before, after);
+                context.AvatarRootObject, before, after, state.AtlasTemporaryPeak,
+                checked(state.AtlasAddedBytes + state.NativeAddedBytes + state.MergeAddedBytes));
         }
 
         /// <summary>
@@ -207,14 +270,11 @@ namespace Alrauna.Amuse.Editor.Build
         /// the same settings.
         /// </summary>
         internal static MergePlanSettings SettingsOf(
-            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer, long spent = 0)
         {
             return new MergePlanSettings(
-                optimizer.ExtraMemoryMegabytes * 1_048_576L,
-                optimizer.AllowDrawOrderChange,
-                optimizer.AllowAddedShaderWork,
-                optimizer.MaximumAtlasPageSize,
-                optimizer.ProtectedMipLevelCount);
+                checked(optimizer.ExtraMemoryMegabytes * 1_048_576L - spent),
+                optimizer.AllowDrawOrderChange);
         }
 
         /// <summary>
@@ -286,6 +346,7 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 return MergeAvatarRefusal.ExtraMemoryOutOfRange;
             }
+            if (!MaterialSelection.Valid(optimizer)) return MergeAvatarRefusal.SelectionOutOfRange;
 
             if (target != PlatformAlphaSamplingPolicy.DesktopTarget)
             {

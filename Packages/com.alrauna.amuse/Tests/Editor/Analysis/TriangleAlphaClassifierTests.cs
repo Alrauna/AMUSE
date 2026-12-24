@@ -3,10 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using BigInteger = System.Numerics.BigInteger;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Semantics;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using Alrauna.Amuse.Tests.Editor.ReferenceFixtures;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis

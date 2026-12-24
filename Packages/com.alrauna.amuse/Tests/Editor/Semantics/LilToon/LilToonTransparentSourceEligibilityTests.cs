@@ -1,8 +1,9 @@
 using System;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using UnityEngine;

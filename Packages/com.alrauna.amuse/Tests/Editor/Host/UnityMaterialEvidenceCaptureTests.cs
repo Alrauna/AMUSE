@@ -1,3 +1,5 @@
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Tests.Editor.Build;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using System;
@@ -7,10 +9,9 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
@@ -1010,7 +1011,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "the lilToon transparent family's own request declares " +
                 "no cutoff");
             Assert.That(
-                captured.Captured[2].MultiResolution.IsResolved,
+                ((CapturedLilToonMaterial)captured.Captured[2]).Identity.MultiResolution.IsResolved,
                 Is.True,
                 "the mode-1 container must resolve to prove the row is " +
                 "a resolved Multi record");
@@ -1024,7 +1025,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 "the resolved mode-1 membership rides the cutout " +
                 "family's own declaration");
             Assert.That(
-                captured.Captured[3].MultiResolution.IsResolved,
+                ((CapturedLilToonMaterial)captured.Captured[3]).Identity.MultiResolution.IsResolved,
                 Is.True,
                 "the mode-2 container must resolve to prove the row is " +
                 "a resolved Multi record");

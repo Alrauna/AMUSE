@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Runtime;
-using nadena.dev.ndmf.animator;
 using UnityEditor;
 
 namespace Alrauna.Amuse.Editor.DryRun
@@ -28,16 +26,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             AmuseAvatarOptimizer optimizer,
             BuildTarget target)
         {
-            return string.Join(
-                "\u001f",
-                optimizer.AmuseDisabled.ToString(),
-                optimizer.AtlasingEnabled.ToString(),
-                optimizer.MaximumAtlasPageSize.ToString(
-                    CultureInfo.InvariantCulture),
-                optimizer.ProtectedMipLevelCount.ToString(
-                    CultureInfo.InvariantCulture),
-                target.ToString(),
-                (optimizer.transform.parent == null).ToString());
+            return ArtistPolicyCapture.PreviewFingerprint(optimizer, target);
         }
 
         internal static AtlasPreviewResult Compute(
@@ -84,11 +73,11 @@ namespace Alrauna.Amuse.Editor.DryRun
 
             var root = optimizer.gameObject;
             var graph = CommittedControllerGraph.Enumerate(
-                root, VRChatPlatformAnimatorBindings.Instance);
+                root, PreviewAnimatorBindings.Instance);
             var analysis = AtlasAnalysis.Analyze(
                 root,
                 graph,
-                VRChatPlatformAnimatorBindings.Instance,
+                PreviewAnimatorBindings.Instance,
                 optimizer.MaximumAtlasPageSize,
                 optimizer.ProtectedMipLevelCount,
                 limits);
@@ -114,7 +103,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 analysis.Outcomes.Count,
                 atlased,
                 pageSets,
-                analysis.Refusals);
+                analysis.Refusals, analysis.AddedBytes, analysis.EditorPeak);
         }
     }
 }

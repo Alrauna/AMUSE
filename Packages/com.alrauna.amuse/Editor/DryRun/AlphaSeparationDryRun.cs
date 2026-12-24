@@ -5,14 +5,13 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi;
-using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Runtime;
-using nadena.dev.ndmf.animator;
 using UnityEditor;
 using UnityEditor.Animations;
 using UnityEngine;
@@ -251,7 +250,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
 
             _graph = CommittedControllerGraph.Enumerate(
-                _avatarRoot, VRChatPlatformAnimatorBindings.Instance);
+                _avatarRoot, PreviewAnimatorBindings.Instance);
             if (_graph.Refusal != AvatarAnimationRefusal.None)
             {
                 EmitStructuralRow();
@@ -323,7 +322,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         {
             var paths = new HashSet<string>(StringComparer.Ordinal);
             var seen = new HashSet<Object>();
-            foreach (var entry in VRChatPlatformAnimatorBindings.Instance
+            foreach (var entry in PreviewAnimatorBindings.Instance
                          .GetInnateControllers(_avatarRoot))
             {
                 if (!(entry.Item2 is AnimatorController controller) ||
@@ -779,11 +778,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             _inFlightRefreshOnly = refreshOnly;
 
             _inFlightTask = Task.Run(
-                () => RuntimeStateResolution.ClassifyRuntimeStates(
-                    snapshot, slotResults,
-                    UnityRendererAlphaAnalysis.TriangleClassifier,
-                    UnityRendererAlphaAnalysis.OutcomeIntersector,
-                    token),
+                () => RuntimeStateResolution.ClassifyRuntimeStates(snapshot, slotResults, token),
                 token);
             // Side continuation owning disposal: it runs exactly when the
             // task completes, even if cancellation abandoned the task and
@@ -849,7 +844,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             try
             {
                 var plan = _inFlightTask.Result;
-                var alreadyOpaqueBySlot = DeriveAlreadyOpaqueBySlot(
+                var alreadyOpaqueBySlot = AlphaConversionPreview.DeriveAlreadyOpaqueBySlot(
                     _inFlightResolved,
                     _inFlightEvidence,
                     _inFlightAdmittedLive,
@@ -944,7 +939,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                     rendererPath,
                     currentSlots,
                     _graph,
-                    VRChatPlatformAnimatorBindings.Instance,
+                    PreviewAnimatorBindings.Instance,
                     _bounds,
                     out admittedLive,
                     capturer,
@@ -962,7 +957,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 currentSlots,
                 null,
                 _graph,
-                VRChatPlatformAnimatorBindings.Instance,
+                PreviewAnimatorBindings.Instance,
                 _bounds,
                 _selectRequest,
                 capturer,
@@ -1245,14 +1240,12 @@ namespace Alrauna.Amuse.Editor.DryRun
                     }
                 }
 
-                if (AlignedFactsOf(pair.Key, out var source, out _) !=
-                    LockedFactOutcome.Aligned)
+                if (!(LockedMaterialProof.ForPreview(pair.Key) is LockedMaterialProof proof))
                 {
                     continue;
                 }
 
-                var refusal = LockedMaterialAdmission.Decide(
-                    source, anyHolderBlock, bindingNames);
+                var refusal = proof.DecideAdmission(anyHolderBlock, bindingNames);
                 if (refusal != AlphaSeparationSlotRefusal.None)
                 {
                     refusals.Add(pair.Key, refusal);
@@ -1404,39 +1397,10 @@ namespace Alrauna.Amuse.Editor.DryRun
                 return "null" + BodySeparator + "null";
             }
 
-            var original = LockedOriginalShaderOf(material);
+            var original = LockedMaterialProof.OriginalShaderOf(material);
             return AssetIdentity(material.shader)
                 + BodySeparator
                 + (original != null ? AssetIdentity(original) : "null");
-        }
-
-        /// <summary>
-        /// Resolves the recorded original shader of one locked material
-        /// through its recorded GUID tag (A8.5). Null when the tag is
-        /// missing or the GUID resolves to no shader asset. The read is
-        /// read-only.
-        /// </summary>
-        private static Shader LockedOriginalShaderOf(Material material)
-        {
-            if (material == null)
-            {
-                return null;
-            }
-
-            var recordedGuid = material.GetTag(
-                LockedMaterialIdentity.OriginalShaderGuidTagName,
-                true,
-                null);
-            if (string.IsNullOrEmpty(recordedGuid))
-            {
-                return null;
-            }
-
-            var originalPath =
-                AssetDatabase.GUIDToAssetPath(recordedGuid);
-            return string.IsNullOrEmpty(originalPath)
-                ? null
-                : AssetDatabase.LoadAssetAtPath<Shader>(originalPath);
         }
 
         /// <summary>
@@ -1455,102 +1419,13 @@ namespace Alrauna.Amuse.Editor.DryRun
             Material material,
             Action<NoteKind> noteOnce)
         {
-            var outcome = AlignedFactsOf(
-                material, out var aligned, out var properties);
-            if (outcome == LockedFactOutcome.Unavailable)
+            if (!LockedMaterialProof.PreviewRefuses(material))
             {
-                // No recorded original resolves, so the mirror has no
-                // pair to check. The display-only arm keeps its answer.
                 return false;
             }
 
-            if (outcome == LockedFactOutcome.Refused)
-            {
-                return RefuseMirror(noteOnce);
-            }
-
-            var lockedView = new UnityLockedMaterialValues(material);
-            var reproduction = LockedSourceReproduction.Build(
-                aligned, properties, lockedView);
-            if (!reproduction.Succeeded)
-            {
-                return RefuseMirror(noteOnce);
-            }
-
-            var consistency = LockedSourceReproduction.CheckConsistency(
-                aligned,
-                properties,
-                new LockedPlanView(lockedView, reproduction.Plan));
-            return consistency != null
-                ? RefuseMirror(noteOnce)
-                : false;
-        }
-
-        private static bool RefuseMirror(Action<NoteKind> noteOnce)
-        {
             noteOnce?.Invoke(NoteKind.LockedMaterialNotReproducible);
             return true;
-        }
-
-        /// <summary>
-        /// The outcome of one locked pair resolution through the session
-        /// memo (A8.4). <see cref="LockedFactOutcome.Unavailable"/> means
-        /// no recorded original resolves, so there is no pair to check.
-        /// <see cref="LockedFactOutcome.Refused"/> means the pair exists
-        /// but refuses: a generated shader that does not compile (A2.3),
-        /// an unreadable text, or an alignment refusal.
-        /// </summary>
-        private enum LockedFactOutcome
-        {
-            Unavailable,
-            Refused,
-            Aligned,
-        }
-
-        private static LockedFactOutcome AlignedFactsOf(
-            Material material,
-            out AlignedLockedSource source,
-            out IReadOnlyList<LockedSourceProperty> properties)
-        {
-            source = null;
-            properties = null;
-            if (material == null || material.shader == null)
-            {
-                return LockedFactOutcome.Unavailable;
-            }
-
-            var original = LockedOriginalShaderOf(material);
-            if (original == null)
-            {
-                return LockedFactOutcome.Unavailable;
-            }
-
-            if (ShaderUtil.ShaderHasError(material.shader))
-            {
-                return LockedFactOutcome.Refused;
-            }
-
-            var generatedText = LockedMaterialIdentity.ReadOriginalText(
-                material.shader);
-            var originalText = LockedMaterialIdentity.ReadOriginalText(
-                original);
-            if (generatedText == null || originalText == null)
-            {
-                return LockedFactOutcome.Refused;
-            }
-
-            properties = LockedSourceAlignmentMemo.PropertiesOf(
-                original, originalText);
-            var aligned = LockedSourceAlignmentMemo.GetOrAlign(
-                material.shader, original, properties);
-            if (!aligned.Succeeded)
-            {
-                properties = null;
-                return LockedFactOutcome.Refused;
-            }
-
-            source = aligned.Source;
-            return LockedFactOutcome.Aligned;
         }
 
         /// <summary>
@@ -1614,7 +1489,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             // not here (A9, A10.1).
             if (LockedMaterialIdentity.RecognizedLockedIdentity(material) &&
                 (LockedMaterialIdentity.OriginalShaderAttested(material) ||
-                 IsAttestedOriginalShader(material)))
+                 LockedMaterialProof.AdmittedPreviewTags(material)))
             {
                 if (LockedMirrorRefuses(material, noteOnce))
                 {
@@ -1637,27 +1512,6 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
 
             return false;
-        }
-
-        /// <summary>
-        /// Checks whether the original shader tags name an admitted locked
-        /// original. The check reads the admitted rows (K8.4,
-        /// docs/superpowers/specs/2026-10-23-poiyomi-per-shader-
-        /// attestation-design.md), so the dry run cannot promise a
-        /// recovery the build refuses. The GUID tag decides together with
-        /// the name tag, because the Poiyomi 10.0 main shader shares its
-        /// name with the 9.3.64 release row (2026-12-17 Poiyomi 10.0 row
-        /// measurement, docs/decisions.md "Attestation").
-        /// </summary>
-        private static bool IsAttestedOriginalShader(Material material)
-        {
-            return PoiyomiSourceAttestation.IsLockedOriginalAdmittedIdentity(
-                material.GetTag(
-                    LockedMaterialIdentity.OriginalShaderTagName, true, null),
-                material.GetTag(
-                    LockedMaterialIdentity.OriginalShaderGuidTagName,
-                    true,
-                    null));
         }
 
         private static bool HasUnreadableAlphaStreamingTexture(Material material)
@@ -1771,8 +1625,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             {
                 var slot = group.Key;
                 var materials = _inFlightResolved.Slots[slot];
-                if (!materials.AdmittedMaterialIndices.Any(index =>
-                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(_inFlightEvidence.AdmittedMaterials[index])))
+                if (!AlphaConversionPreview.RequiresSlotMapping(materials, _inFlightEvidence))
                     continue;
                 var split = group.Any(entry => entry.Disposition == SubmeshSeparationDisposition.Split) &&
                     !SlotTransformDecision.PreserveSlotQualifies(group.ToList(), preserve[slot]);
@@ -1783,134 +1636,6 @@ namespace Alrauna.Amuse.Editor.DryRun
                 unsupported[slot] = true;
             }
             return unsupported;
-        }
-
-        /// <summary>
-        /// The per-slot already-opaque flags, read only, through the same
-        /// per-family eligibility entries the conversion path consults:
-        /// the opaque lilToon frontend maps to itself, and a Poiyomi
-        /// material classifies AlreadyOpaque when its effective render
-        /// state carries every canonical opacity fact. Every other family
-        /// keeps the verdict ladder's own answer.
-        /// </summary>
-        internal static bool[] DeriveAlreadyOpaqueBySlot(
-            RuntimeStateResolution.ResolvedRuntimeStates resolved,
-            CapturedAnimationEvidence evidence,
-            IReadOnlyList<Material> admittedLive,
-            IReadOnlyList<BlockStateEntry> blockState,
-            string rendererPath,
-            string rendererTypeName,
-            bool allowDepthTestChange)
-        {
-            var flags = new bool[resolved.CurrentMaterials.Count];
-            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> nineThreeBindings = null;
-            IReadOnlyList<(CapturedFloatBinding, AnimatedPropertyRef)> tenZeroBindings = null;
-            for (var slot = 0; slot < flags.Length; slot++)
-            {
-                var captured = resolved.CurrentMaterials[slot];
-                if (captured == null)
-                {
-                    continue;
-                }
-
-                if (captured.Family == CapturedAlphaMaterialFamily.LilToon)
-                {
-                    flags[slot] = true;
-                    continue;
-                }
-
-                // The 9.3 opaque rule reads only a record that passed the
-                // 9.3 gate. A measured 10.0 record keeps the family but
-                // never takes the 9.3 verdict: an admitted 10.0 record
-                // takes the 10.0 verdict, and any other one takes none
-                // (2026-12-18 Poiyomi 10.0 alpha review).
-                if (captured.Family != CapturedAlphaMaterialFamily.Poiyomi)
-                {
-                    continue;
-                }
-
-                var tenZero =
-                    UnityMaterialSemantics.IsPoiyomiTenZeroAlphaRecord(captured);
-                if (!tenZero &&
-                    UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(
-                        captured))
-                {
-                    continue;
-                }
-
-                var liveIndex = slot < evidence.CurrentMaterialIndices.Count
-                    ? evidence.CurrentMaterialIndices[slot]
-                    : -1;
-                var live = liveIndex >= 0 && liveIndex < admittedLive.Count
-                    ? admittedLive[liveIndex]
-                    : null;
-                if (live == null)
-                {
-                    continue;
-                }
-
-                var conversionBindings = tenZero
-                    ? (tenZeroBindings ??= ConversionBindingsFor(evidence, rendererPath,
-                        Poiyomi100OpaqueConversion.WriteRequest, rendererTypeName))
-                    : (nineThreeBindings ??= ConversionBindingsFor(evidence, rendererPath,
-                        PoiyomiOpaqueConversion.ConversionEvidenceRequest, rendererTypeName));
-                if (!AnimatedPropertyAdmission.TryAdmitDerivedEvidence(
-                        captured,
-                        conversionBindings,
-                        tenZero
-                            ? Poiyomi100OpaqueConversion.ConversionEvidenceRequest
-                            : PoiyomiOpaqueConversion.ConversionEvidenceRequest,
-                        out var derived,
-                        out _,
-                        UnityAnimationEvidenceCapture.TextureScaleOffsetSuffix,
-                        RuntimeStateResolution.FilterBlockEntriesForSlot(
-                            blockState, slot),
-                        evidence.AdmittedMaterials))
-                {
-                    continue;
-                }
-
-                EffectiveRenderState.ReadEffectiveRenderState(
-                    live, out var queue, out var renderType);
-                var eligibility = tenZero
-                    ? Poiyomi100OpaqueConversion.EvaluateVerifiedEligibility(
-                        derived, queue, renderType, allowDepthTestChange)
-                    : PoiyomiOpaqueConversion.EvaluateVerifiedEligibility(
-                        derived, queue, renderType, allowDepthTestChange);
-                flags[slot] = eligibility.Outcome ==
-                    PoiyomiOpaqueConversionOutcome.AlreadyOpaque;
-            }
-
-            return flags;
-        }
-
-        private static IReadOnlyList<(CapturedFloatBinding Binding,
-            AnimatedPropertyRef Reference)> ConversionBindingsFor(
-            CapturedAnimationEvidence evidence,
-            string rendererPath,
-            MaterialEvidenceRequest relevance,
-            string rendererTypeName)
-        {
-            var bindings =
-                new List<(CapturedFloatBinding, AnimatedPropertyRef)>();
-            foreach (var clip in evidence.Clips)
-            {
-                foreach (var binding in clip.FloatBindings)
-                {
-                    if (UnityAnimationEvidenceCapture.ResolveProofRelevant(
-                            binding,
-                            rendererPath,
-                            relevance,
-                            out var reference,
-                            rendererTypeName) ==
-                        ProofRelevantBindingResolution.RendererWide)
-                    {
-                        bindings.Add((binding, reference));
-                    }
-                }
-            }
-
-            return bindings;
         }
 
         private void AddBanner(BannerKind kind)
@@ -1946,7 +1671,7 @@ namespace Alrauna.Amuse.Editor.DryRun
         {
             var parts = new List<string>();
             var seen = new HashSet<Object>();
-            foreach (var entry in VRChatPlatformAnimatorBindings.Instance
+            foreach (var entry in PreviewAnimatorBindings.Instance
                          .GetInnateControllers(_avatarRoot))
             {
                 if (entry.Item2 == null || !seen.Add(entry.Item2))

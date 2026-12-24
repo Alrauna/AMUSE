@@ -3,9 +3,7 @@ namespace Alrauna.Amuse.Editor.Build
     /// <summary>
     /// Why the shared-material mode for d4rk is off for this avatar.
     /// Each member disables the shared-material mode. The
-    /// within-renderer mode still runs. Every member also disables
-    /// stage 2, because a material ID in UV0.zw could break the merged
-    /// look or one of d4rk's merges, so only canonical groups run.
+    /// within-renderer mode still runs on the original shader.
     /// <see cref="None"/> means no limit applies. Spec sections 6.2
     /// and 6.8.
     /// </summary>
@@ -22,12 +20,11 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>AMUSE could not read a d4rk setting that the prediction needs.</summary>
         SettingsUnknown,
 
-        /// <summary>d4rk writes the channel that holds the material ID.</summary>
+        /// <summary>d4rk uses its own material ID channel.</summary>
         UsesIdChannel,
 
         /// <summary>
-        /// d4rk writes material properties as static values, so it
-        /// rewrites every shader, the generated merge shaders too.
+        /// d4rk rewrites shaders with static material properties.
         /// </summary>
         RewritesShaders,
     }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf;
 using UnityEditor;
@@ -58,6 +60,12 @@ namespace Alrauna.Amuse.Editor.Build
             int protectedMipLevelCount,
             out AtlasSourceImage image)
         {
+            // Do not trust a residency observation for streaming inputs. Non-streaming
+            // uncompressed levels can be copied directly, without an import roundtrip.
+            if (!source.streamingMipmaps && (source.format == TextureFormat.RGB24 || source.format == TextureFormat.RGBA32) &&
+                AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(source)) is TextureImporter importer &&
+                !EditorUtility.IsDirty(importer) && AtlasSourceImage.ReadResident(source, protectedMipLevelCount, out image))
+                return true;
             return UnityStreamingTextureEvidence.TryAcquireAtlasSource(
                 source, protectedMipLevelCount, out image, out _);
         }
@@ -128,7 +136,26 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             state.ReachedAtlasAnalysis = true;
-            Run(context, state, optimizer);
+            var pending = new List<UnityEngine.Object>();
+            try
+            {
+                Run(context, state, optimizer, pending);
+            }
+            catch
+            {
+                state.AtlasFailed = true;
+                foreach (var item in pending)
+                {
+                    state.AmuseOwnedObjects.Remove(item);
+                    UnityEngine.Object.DestroyImmediate(item);
+                }
+                if (state.AtlasAdmittedUseCount == 0)
+                {
+                    state.AtlasPageSets.Clear();
+                    state.AtlasPageCount = 0;
+                }
+                throw;
+            }
             Report(context, state);
         }
 
@@ -159,6 +186,8 @@ namespace Alrauna.Amuse.Editor.Build
                 return AtlasUseRefusal.ProtectedMipLevelCountOutOfRange;
             }
 
+            if (!MaterialSelection.Valid(optimizer)) return AtlasUseRefusal.SelectionOutOfRange;
+
             if (target != PlatformAlphaSamplingPolicy.DesktopTarget)
             {
                 return AtlasUseRefusal.UnsupportedBuildTarget;
@@ -176,9 +205,21 @@ namespace Alrauna.Amuse.Editor.Build
         private static void Run(
             BuildContext context,
             AmusePlatformFinishState state,
-            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer)
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer, List<UnityEngine.Object> pending)
         {
-            var avatarRoot = context.AvatarRootObject;
+            var outputs = Prepare(context.AvatarRootObject, state, optimizer, pending, AcquireSource, out var liveGraph);
+            if (outputs == null) return;
+            pending.Clear(); // From here the outputs may be live on the avatar.
+            AtlasWrite.Apply(state, outputs, ReplacedObjectCleanup.CurveReferencedObjects(liveGraph));
+        }
+
+        // Interactive inspection supplies a read-only acquisition path and
+        // consumes only one selected page set. Only Run may commit outputs.
+        internal static List<AtlasRendererOutput> Prepare(GameObject avatarRoot, AmusePlatformFinishState state,
+            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer, List<UnityEngine.Object> pending,
+            AtlasSourceAcquisition acquire, out CommittedControllerGraphResult liveGraph, int onlyGroup = -1)
+        {
+            liveGraph = null;
 
             // E1: the graph is enumerated again after the animator
             // scope closed, exactly as the window close does, because
@@ -189,28 +230,27 @@ namespace Alrauna.Amuse.Editor.Build
                 ? null
                 : CommittedControllerGraph.Enumerate(avatarRoot, bindings);
 
-            var analysis = AtlasAnalysis.Analyze(
+            var inputs = MaterialSelection.Inputs(optimizer);
+            var pageSize = optimizer.MaximumAtlasPageSize;
+            var mipCount = optimizer.ProtectedMipLevelCount;
+            var select = AtlasAnalysis.Capture(
                 avatarRoot,
                 graph,
                 bindings,
-                optimizer.MaximumAtlasPageSize,
-                optimizer.ProtectedMipLevelCount,
+                pageSize,
+                mipCount,
                 AtlasBudgetLimits.Provider());
+            var analysis = select(null);
             state.AtlasSlotCount = analysis.Outcomes.Count;
-            foreach (var refusal in analysis.Refusals)
+            if (analysis.AddedBytes == 0)
             {
-                state.RecordAtlasUseRefusal(refusal);
-            }
-
-            if (analysis.Uses.Count == 0)
-            {
-                return;
+                foreach (var refusal in analysis.Refusals) state.RecordAtlasUseRefusal(refusal);
+                return null;
             }
 
             var uses = analysis.Uses;
             var admittedOutcomes = analysis.AdmittedOutcomes;
             var plans = analysis.Plans;
-            var verdicts = analysis.Verdicts;
 
             // The first live outcome of each distinct source resolves
             // the source texture at acquisition time: the member
@@ -260,45 +300,121 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             var pageMaterialByUse = new Dictionary<int, Material>();
-            var placementByUse =
-                new Dictionary<int, AtlasPlacement>();
-            var pageByUse =
-                new Dictionary<int, AtlasPagePlanEntry>();
-            for (var group = 0; group < plans.Count; group++)
+            var remapByUse = new Dictionary<int, AtlasSubmeshRemap>();
+            var guard = new AtlasInputGuard(analysis);
+            var prepared = new Dictionary<int, List<UnityEngine.Object>>();
+            var failures = new Dictionary<(Renderer, int), AtlasUseRefusalRecord>();
+            var withdrawn = new HashSet<int>();
+            while (true)
             {
-                if (verdicts[group].Refusal != AtlasUseRefusal.None)
+                bool retry = false;
+                for (int group = 0; group < plans.Count; group++)
                 {
-                    continue;
+                    if (analysis.Verdicts[group].Refusal != AtlasUseRefusal.None || prepared.ContainsKey(group) ||
+                        onlyGroup >= 0 && group != onlyGroup || plans[group].AdmittedUseIndices.Count == 0) continue;
+                    var built = BuildGroup(state, acquire, analysis, mainSourceById, companionSourceById,
+                        group, mipCount, pageMaterialByUse, remapByUse, failures);
+                    if (built != null)
+                    {
+                        prepared.Add(group, built);
+                        pending.AddRange(built);
+                    }
+                    else if (onlyGroup < 0)
+                    {
+                        // Each retry permanently removes at least one proposal.
+                        withdrawn.Add(group);
+                        retry = true;
+                    }
                 }
+                if (!retry) break;
+                analysis = select(withdrawn);
+                // The best surviving combination need not include every earlier winner.
+                for (int group = 0; group < plans.Count; group++)
+                {
+                    if (analysis.Verdicts[group].Refusal == AtlasUseRefusal.None ||
+                        !prepared.TryGetValue(group, out var built)) continue;
+                    foreach (var item in built)
+                    {
+                        pending.Remove(item);
+                        state.AmuseOwnedObjects.Remove(item);
+                        UnityEngine.Object.DestroyImmediate(item);
+                    }
+                    foreach (int index in plans[group].AdmittedUseIndices)
+                    {
+                        pageMaterialByUse.Remove(index);
+                        remapByUse.Remove(index);
+                    }
+                    state.AtlasPageCount -= plans[group].Pages.Count;
+                    prepared.Remove(group);
+                }
+            }
+            for (int group = 0; group < plans.Count; group++)
+                if (prepared.ContainsKey(group)) state.AtlasPageSets.Add(AtlasAnalysis.PageSetOf(analysis, group));
+            foreach (var refusal in analysis.Refusals)
+                state.RecordAtlasUseRefusal(failures.TryGetValue((refusal.Renderer, refusal.Slot), out var failed)
+                    ? failed : refusal);
 
-                BuildGroup(
-                    state,
-                    analysis,
-                    mainSourceById,
-                    companionSourceById,
-                    group,
-                    optimizer.ProtectedMipLevelCount,
-                    pageMaterialByUse,
-                    placementByUse,
-                    pageByUse);
+            if (pageMaterialByUse.Count == 0) return null;
+            for (int i = 0; i < analysis.Outcomes.Count; i++)
+            {
+                var outcome = analysis.Outcomes[i];
+                if (!analysis.Policies[i].Allows(Exclusion.Atlas) &&
+                    outputsByRenderer.TryGetValue(outcome.Renderer, out var output))
+                    output.KeepOriginalIndices = true;
             }
 
+            if (optimizer == null || optimizer.AmuseDisabled || !optimizer.AtlasingEnabled ||
+                inputs != MaterialSelection.Inputs(optimizer))
+                throw new InvalidOperationException("Atlas permissions changed during preparation.");
+            liveGraph = CommittedControllerGraph.Enumerate(avatarRoot, bindings);
+            if (liveGraph.Refusal != AvatarAnimationRefusal.None)
+                throw new InvalidOperationException("The atlas animation graph changed during preparation.");
+            VerifySlotOrder(avatarRoot, analysis.Outcomes);
+            analysis.Policies.Revalidate(state.ArtistPolicy.Capture(avatarRoot, liveGraph));
+            guard.Verify(avatarRoot, liveGraph, bindings, mipCount, analysis, pageMaterialByUse.Keys);
             foreach (var output in outputs)
             {
-                AssembleOutput(
-                    state,
-                    uses,
-                    output,
-                    pageMaterialByUse,
-                    placementByUse,
-                    pageByUse);
+                AssembleOutput(state, uses, output, pageMaterialByUse, remapByUse);
+                if (output.NewMesh != null) pending.Add(output.NewMesh);
             }
-
+            state.AtlasedSlots = new HashSet<int>();
+            foreach (var index in pageMaterialByUse.Keys)
+            {
+                var use = uses[index];
+                state.AtlasedSlots.Add(use.CaptureOrder);
+                state.ArtistPolicy.RememberGroup(admittedOutcomes[index].Renderer, use.SlotIndex,
+                    analysis.Policies[use.CaptureOrder]);
+            }
+            // A withdrawn page set consumes no budget. Charge only the
+            // surviving pages and one actual mesh per changed renderer.
+            long retained = 0;
+            foreach (var set in state.AtlasPageSets) retained = checked(retained + set.PageBytes);
+            foreach (var output in outputs)
+                if (output.NewMesh != null) retained = checked(retained + MeshStorage.Bytes(output.NewMesh));
+            if (retained > analysis.AddedBytes)
+                throw new InvalidOperationException("Prepared atlas storage exceeded the selected budget.");
+            state.AtlasAddedBytes = retained;
+            state.AtlasTemporaryPeak = analysis.EditorPeak;
             state.AtlasAdmittedUseCount = pageMaterialByUse.Count;
-            AtlasWrite.Apply(
-                state,
-                outputs,
-                ReplacedObjectCleanup.CurveReferencedObjects(graph));
+            return outputs;
+        }
+
+        // Equal ordinal policy values cannot establish which renderer will
+        // receive the prepared mesh after a hierarchy change.
+        private static void VerifySlotOrder(GameObject root, IReadOnlyList<AtlasUseOutcome> captured)
+        {
+            const string changed = "The atlas renderer or slot order changed during preparation.";
+            var materials = new List<Material>();
+            var index = 0;
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                renderer.GetSharedMaterials(materials);
+                for (var slot = 0; slot < materials.Count; slot++, index++)
+                    if (index >= captured.Count || captured[index].Renderer != renderer ||
+                        captured[index].SlotIndex != slot || captured[index].Material != materials[slot])
+                        throw new InvalidOperationException(changed);
+            }
+            if (index != captured.Count) throw new InvalidOperationException(changed);
         }
 
         /// <summary>
@@ -316,8 +432,8 @@ namespace Alrauna.Amuse.Editor.Build
         /// away. A build or check failure destroys the pages of the
         /// group and rethrows.
         /// </summary>
-        private static void BuildGroup(
-            AmusePlatformFinishState state,
+        private static List<UnityEngine.Object> BuildGroup(
+            AmusePlatformFinishState state, AtlasSourceAcquisition acquire,
             AtlasAnalysisResult analysis,
             Dictionary<int, (AtlasUseOutcome Outcome, string Property)>
                 mainSourceById,
@@ -326,20 +442,17 @@ namespace Alrauna.Amuse.Editor.Build
             int groupIndex,
             int protectedMipLevelCount,
             Dictionary<int, Material> pageMaterialByUse,
-            Dictionary<int, AtlasPlacement> placementByUse,
-            Dictionary<int, AtlasPagePlanEntry> pageByUse)
+            Dictionary<int, AtlasSubmeshRemap> remapByUse,
+            Dictionary<(Renderer, int), AtlasUseRefusalRecord> failures)
         {
             var plan = analysis.Plans[groupIndex];
             var uses = analysis.Uses;
             var admittedOutcomes = analysis.AdmittedOutcomes;
 
-            // A group whose every placement refused has no page and
-            // no admitted use. Its refusals are already recorded, so
-            // the build simply moves on.
             if (plan.Pages.Count == 0 ||
                 plan.AdmittedUseIndices.Count == 0)
             {
-                return;
+                throw new InvalidOperationException("An empty atlas plan was selected.");
             }
 
             var built = new List<UnityEngine.Object>();
@@ -368,7 +481,7 @@ namespace Alrauna.Amuse.Editor.Build
                     var pageName =
                         "AMUSE atlas page " + groupIndex + "-" + pageIndex;
                     if (!TryBuildPage(
-                            state,
+                            state, acquire,
                             page,
                             plan.Key.Sampler,
                             mainSourceById,
@@ -381,23 +494,22 @@ namespace Alrauna.Amuse.Editor.Build
                             built,
                             out var texture,
                             out var failedTexture,
-                            out var changed))
+                            out var changed, out var invalidMip))
                     {
                         WithdrawGroup(
-                            state,
+                            state, failures,
                             plan,
                             admittedOutcomes,
                             built,
                             pagesBuilt,
                             pageMaterialByUse,
-                            placementByUse,
-                            pageByUse,
-                            changed
+                            remapByUse,
+                            invalidMip ? "Unverified main page mip or filtering result." : changed
                                 ? AtlasRefusalDetail.SourceChanged()
                                 : AtlasRefusalDetail.SourceReadFailed(
                                     failedTexture),
-                            failedTexture);
-                        return;
+                            failedTexture, invalidMip);
+                        return null;
                     }
 
                     var routePages = new List<(string Property, Texture2D Page)>();
@@ -409,7 +521,7 @@ namespace Alrauna.Amuse.Editor.Build
                         }
 
                         if (!TryBuildPage(
-                                state,
+                                state, acquire,
                                 companionPage.Entry,
                                 companionPage.Sampler,
                                 companionSourceById,
@@ -422,23 +534,22 @@ namespace Alrauna.Amuse.Editor.Build
                                 built,
                                 out var routeTexture,
                                 out failedTexture,
-                                out changed))
+                                out changed, out invalidMip))
                         {
                             WithdrawGroup(
-                                state,
+                                state, failures,
                                 plan,
                                 admittedOutcomes,
                                 built,
                                 pagesBuilt,
                                 pageMaterialByUse,
-                                placementByUse,
-                                pageByUse,
-                                changed
+                                remapByUse,
+                                invalidMip ? companionPage.Property + ": unverified mip or filtering result." : changed
                                     ? AtlasRefusalDetail.SourceChanged()
                                     : AtlasRefusalDetail.SourceReadFailed(
                                         failedTexture),
-                                failedTexture);
-                            return;
+                                failedTexture, invalidMip);
+                            return null;
                         }
 
                         routePages.Add((companionPage.Property, routeTexture));
@@ -448,11 +559,10 @@ namespace Alrauna.Amuse.Editor.Build
                         firstMaterial,
                         texture,
                         uses[firstIndex].PageAliasProperties,
-                        routePages);
+                        routePages, built);
                     pageMaterial.name =
                         "AMUSE atlas material " + groupIndex + "-" +
                         pageIndex;
-                    built.Add(pageMaterial);
                     state.AmuseOwnedObjects.Add(pageMaterial);
                     state.AtlasPageCount++;
                     pagesBuilt++;
@@ -461,14 +571,18 @@ namespace Alrauna.Amuse.Editor.Build
                         foreach (var useIndex in placement.UseIndices)
                         {
                             pageMaterialByUse[useIndex] = pageMaterial;
-                            placementByUse[useIndex] = placement;
-                            pageByUse[useIndex] = page;
+                            var use = uses[useIndex];
+                            var remap = new AtlasSubmeshRemap(use.SubmeshIndex, use.SourceWidth, use.SourceHeight,
+                                placement.SourceX, placement.SourceY, placement.PageX, placement.PageY,
+                                page.Width, page.Height);
+                            if (!remapByUse.TryGetValue(useIndex, out var map))
+                                remapByUse.Add(useIndex, map = remap);
+                            if (placement.Island != null) map.AddIsland(placement.Island.Vertices, remap);
                         }
                     }
                 }
 
-                state.AtlasPageSets.Add(
-                    AtlasAnalysis.PageSetOf(analysis, groupIndex));
+                return built;
             }
             catch
             {
@@ -493,9 +607,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// images that a later page of <paramref name="order"/> reuses.
         /// </summary>
         private static bool TryBuildPage(
-            AmusePlatformFinishState state,
+            AmusePlatformFinishState state, AtlasSourceAcquisition acquire,
             AtlasPagePlanEntry page,
-            Semantics.AtlasSamplerFacts sampler,
+            AtlasSamplerFacts sampler,
             Dictionary<int, (AtlasUseOutcome Outcome, string Property)>
                 sourceById,
             IReadOnlyList<CapturedAtlasUse> uses,
@@ -507,7 +621,7 @@ namespace Alrauna.Amuse.Editor.Build
             List<UnityEngine.Object> built,
             out Texture2D texture,
             out Texture2D failedTexture,
-            out bool changed)
+            out bool changed, out bool invalidMip)
         {
             if (!ReferenceEquals(order[orderIndex], page))
             {
@@ -516,14 +630,16 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             texture = null;
+            invalidMip = false;
             var ledger = new AtlasByteLedger(
                 AtlasBudget.PredictOrderedPagePeakBytes(
+                    UnityTextureFormats.Instance,
                     order, orderIndex, uses, protectedMipLevelCount));
             var sources = new Dictionary<int, AtlasSourceImage>();
             try
             {
                 if (!TryAcquirePageSources(
-                        page,
+                        page, acquire,
                         sourceById,
                         protectedMipLevelCount,
                         carried,
@@ -544,18 +660,48 @@ namespace Alrauna.Amuse.Editor.Build
                     }
                 }
 
+                uint? tail = null;
+                bool streaming = false;
+                foreach (var pair in sources)
+                {
+                    var (slot, property) = sourceById[pair.Key];
+                    var source = slot.Material.GetTexture(property) as Texture2D;
+                    if (source == null || source.GetInstanceID() != pair.Key)
+                    {
+                        changed = true;
+                        return false;
+                    }
+                    streaming = source.streamingMipmaps;
+                    if (page.ExactTail && !AtlasIslandLayout.ReadTail(source, protectedMipLevelCount, ref tail, pair.Value))
+                    {
+                        invalidMip = true;
+                        failedTexture = source;
+                        return false;
+                    }
+                }
+
                 texture = AtlasPageBuilder.Build(
                     page,
                     sampler,
                     sources,
                     protectedMipLevelCount,
-                    ledger);
+                    ledger, streaming, tail);
                 texture.name = name;
                 built.Add(texture);
                 state.AmuseOwnedObjects.Add(texture);
+                var revision = texture.updateCount;
                 PageCheck(
                     texture, page, sources,
                     protectedMipLevelCount, ledger);
+                if (texture.streamingMipmaps != streaming || texture.filterMode != sampler.Filter ||
+                    texture.wrapModeU != sampler.WrapU || texture.wrapModeV != sampler.WrapV ||
+                    texture.anisoLevel != sampler.AnisoLevel || texture.mipMapBias != sampler.MipBias ||
+                    page.ExactTail && (texture.updateCount != revision ||
+                        !AtlasIslandLayout.VerifyPage(texture, protectedMipLevelCount, tail.Value)))
+                {
+                    invalidMip = true;
+                    return false;
+                }
                 texture.Apply(false, true);
 
                 var later = AtlasBudget.SourceIdsOf(
@@ -601,9 +747,11 @@ namespace Alrauna.Amuse.Editor.Build
             Material firstMaterial,
             Texture2D texture,
             IReadOnlyList<string> aliasProperties,
-            IReadOnlyList<(string Property, Texture2D Page)> routePages)
+            IReadOnlyList<(string Property, Texture2D Page)> routePages,
+            List<UnityEngine.Object> built)
         {
             var pageMaterial = new Material(firstMaterial);
+            built.Add(pageMaterial);
             pageMaterial.shaderKeywords = firstMaterial.shaderKeywords;
             pageMaterial.SetTexture(MemberProperty, texture);
             foreach (var alias in aliasProperties)
@@ -619,10 +767,7 @@ namespace Alrauna.Amuse.Editor.Build
             var sourceKeywords = new HashSet<string>(
                 firstMaterial.shaderKeywords,
                 StringComparer.Ordinal);
-            var pageKeywords = new HashSet<string>(
-                pageMaterial.shaderKeywords,
-                StringComparer.Ordinal);
-            if (!sourceKeywords.SetEquals(pageKeywords))
+            if (!sourceKeywords.SetEquals(pageMaterial.shaderKeywords))
             {
                 throw new InvalidOperationException(
                     "The page material of an atlas page carries a" +
@@ -640,15 +785,15 @@ namespace Alrauna.Amuse.Editor.Build
         /// </summary>
         private static void WithdrawGroup(
             AmusePlatformFinishState state,
+            Dictionary<(Renderer, int), AtlasUseRefusalRecord> failures,
             AtlasGroupPlan plan,
             IReadOnlyList<AtlasUseOutcome> admittedOutcomes,
             List<UnityEngine.Object> built,
             int pagesBuilt,
             Dictionary<int, Material> pageMaterialByUse,
-            Dictionary<int, AtlasPlacement> placementByUse,
-            Dictionary<int, AtlasPagePlanEntry> pageByUse,
+            Dictionary<int, AtlasSubmeshRemap> remapByUse,
             string detail,
-            Texture failedTexture)
+            Texture failedTexture, bool invalidMip)
         {
             foreach (var owned in built)
             {
@@ -660,16 +805,15 @@ namespace Alrauna.Amuse.Editor.Build
             foreach (var useIndex in plan.AdmittedUseIndices)
             {
                 pageMaterialByUse.Remove(useIndex);
-                placementByUse.Remove(useIndex);
-                pageByUse.Remove(useIndex);
+                remapByUse.Remove(useIndex);
                 var outcome = admittedOutcomes[useIndex];
-                state.RecordAtlasUseRefusal(new AtlasUseRefusalRecord(
+                failures[(outcome.Renderer, outcome.SlotIndex)] = new AtlasUseRefusalRecord(
                     outcome.Renderer,
                     outcome.SlotIndex,
-                    AtlasUseRefusal.SourceAcquisitionFailed,
+                    invalidMip ? AtlasUseRefusal.Layout : AtlasUseRefusal.SourceAcquisitionFailed,
                     outcome.Material,
                     failedTexture,
-                    detail));
+                    detail);
             }
         }
 
@@ -684,7 +828,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// holds the texture that could not be read otherwise.
         /// </summary>
         private static bool TryAcquirePageSources(
-            AtlasPagePlanEntry page,
+            AtlasPagePlanEntry page, AtlasSourceAcquisition acquire,
             Dictionary<int, (AtlasUseOutcome Outcome, string Property)>
                 sourceById,
             int protectedMipLevelCount,
@@ -723,7 +867,7 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                if (!AcquireSource(
+                if (!acquire(
                         texture, protectedMipLevelCount, out var image))
                 {
                     failedTexture = texture;
@@ -747,8 +891,7 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<CapturedAtlasUse> uses,
             AtlasRendererOutput output,
             Dictionary<int, Material> pageMaterialByUse,
-            Dictionary<int, AtlasPlacement> placementByUse,
-            Dictionary<int, AtlasPagePlanEntry> pageByUse)
+            Dictionary<int, AtlasSubmeshRemap> remapByUse)
         {
             var newSlots = (Material[])output.Slots.Clone();
             var remaps = new List<AtlasSubmeshRemap>();
@@ -761,19 +904,8 @@ namespace Alrauna.Amuse.Editor.Build
                 }
 
                 var use = uses[useIndex];
-                var placement = placementByUse[useIndex];
-                var page = pageByUse[useIndex];
                 newSlots[use.SlotIndex] = pageMaterial;
-                remaps.Add(new AtlasSubmeshRemap(
-                    use.SubmeshIndex,
-                    use.SourceWidth,
-                    use.SourceHeight,
-                    placement.SourceX,
-                    placement.SourceY,
-                    placement.PageX,
-                    placement.PageY,
-                    page.Width,
-                    page.Height));
+                remaps.Add(remapByUse[useIndex]);
             }
 
             if (remaps.Count == 0)
@@ -782,7 +914,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             output.NewSlots = newSlots;
-            output.NewMesh = AtlasMeshBuilder.Build(output.Mesh, remaps);
+            output.NewMesh = AtlasMeshBuilder.Build(output.Mesh, remaps, output.KeepOriginalIndices);
             state.AmuseOwnedObjects.Add(output.NewMesh);
         }
 

@@ -16,22 +16,26 @@ namespace Alrauna.Amuse.Editor.Build
     {
         [SerializeField] private GameObject[] roots;
         [SerializeField] private string[] keys;
+        [SerializeField] private string[] policies;
 
         /// <summary>
         /// Retains the constructed arrays without copying them. Throws when
-        /// either array is null or the lengths differ.
+        /// an array is null or the lengths differ.
         /// </summary>
-        internal void Initialize(GameObject[] rootArray, string[] keyArray)
+        internal void Initialize(GameObject[] rootArray, string[] keyArray, string[] policyArray)
         {
             if (rootArray == null)
                 throw new ArgumentNullException(nameof(rootArray));
             if (keyArray == null)
                 throw new ArgumentNullException(nameof(keyArray));
-            if (rootArray.Length != keyArray.Length)
+            if (policyArray == null)
+                throw new ArgumentNullException(nameof(policyArray));
+            if (rootArray.Length != keyArray.Length || rootArray.Length != policyArray.Length)
                 throw new ArgumentException(
-                    "root and key arrays differ in length");
+                    "root, key and policy arrays differ in length");
             roots = rootArray;
             keys = keyArray;
+            policies = policyArray;
         }
 
         /// <summary>
@@ -40,15 +44,19 @@ namespace Alrauna.Amuse.Editor.Build
         /// before the native comparison, so a destroyed capture can never
         /// alias a recycled native handle.
         /// </summary>
-        internal string KeyFor(GameObject root)
+        internal string KeyFor(GameObject root) => Lookup(root, keys) ?? string.Empty;
+
+        internal string PolicyFor(GameObject root) => Lookup(root, policies);
+
+        private string Lookup(GameObject root, string[] values)
         {
-            if (root == null || roots == null || keys == null) return string.Empty;
+            if (root == null || roots == null || values == null) return null;
             for (var index = 0; index < roots.Length; index++)
             {
                 if (roots[index] == null) continue;
-                if (roots[index] == root) return keys[index];
+                if (roots[index] == root) return values[index];
             }
-            return string.Empty;
+            return null;
         }
     }
 }

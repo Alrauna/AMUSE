@@ -1,6 +1,6 @@
 using System;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using NUnit.Framework;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis

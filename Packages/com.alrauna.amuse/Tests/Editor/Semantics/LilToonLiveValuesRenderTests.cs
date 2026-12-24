@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -423,7 +423,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             }
 
             Assert.That(
-                AtlasRouteTable.LilToonReviewedMainColor
+                LilToonAtlasTables.ReviewedMainColor
                     .UnheldRequiredValue(material, new AtlasMeshChannelReads()),
                 Is.Null,
                 "fixture precondition: the case material must hold " +
@@ -775,7 +775,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
             {
                 PinMain2ndShape(probe);
                 SetSwitchOn(probe, name);
-                return AtlasRouteTable.LilToonReviewedMainColor
+                return LilToonAtlasTables.ReviewedMainColor
                     .UnheldRequiredValue(probe, new AtlasMeshChannelReads()) == null;
             }
             finally

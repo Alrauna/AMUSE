@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -31,7 +31,7 @@ namespace Alrauna.Amuse.Editor.Build
             AtlasSamplerFacts sampler,
             IReadOnlyDictionary<int, AtlasSourceImage> sources,
             int protectedMipLevelCount,
-            AtlasByteLedger ledger)
+            AtlasByteLedger ledger, bool streaming = true, uint? islandTail = null)
         {
             if (page == null)
             {
@@ -75,9 +75,9 @@ namespace Alrauna.Amuse.Editor.Build
             var composeFormat = srgb
                 ? GraphicsFormat.R8G8B8A8_SRGB
                 : GraphicsFormat.R8G8B8A8_UNorm;
-            var composeBytes = AtlasBudget.TextureBytes(
+            var composeBytes = UnityTextureFormats.Instance.TextureBytes(
                 page.Width, page.Height, composeFormat, page.MipCount);
-            var pageBytes = AtlasBudget.TextureBytes(
+            var pageBytes = UnityTextureFormats.Instance.TextureBytes(
                 page.Width, page.Height, page.Format, page.MipCount);
             var bufferBytes = 4L * page.Width * page.Height;
 
@@ -135,6 +135,9 @@ namespace Alrauna.Amuse.Editor.Build
 
                 OverwriteProtectedLevels(
                     pageTexture, page, sources, protectedMipLevelCount);
+                if (islandTail.HasValue)
+                    for (int m = protectedMipLevelCount; m < page.MipCount; m++)
+                        pageTexture.GetPixelData<uint>(m).AsSpan().Fill(islandTail.Value);
                 pageTexture.Apply(false, false);
 
                 pageTexture.filterMode = sampler.Filter;
@@ -149,7 +152,7 @@ namespace Alrauna.Amuse.Editor.Build
                 using (var serialized = new SerializedObject(pageTexture))
                 {
                     serialized.FindProperty("m_StreamingMipmaps")
-                        .boolValue = true;
+                        .boolValue = streaming;
                     serialized.ApplyModifiedPropertiesWithoutUndo();
                 }
 

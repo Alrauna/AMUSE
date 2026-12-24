@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf.animator;

@@ -1,8 +1,11 @@
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Tests.Editor.Shared;
+using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine.Rendering;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -252,7 +255,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                     inputs.Add(new MaterialEvidenceCaptureInput(
                         effectiveSlots[slot],
                         PoiyomiMaterialSemantics.AlphaEvidenceRequest,
-                        PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                        UnityAlphaMaterialCapture.PoiyomiPredicate(
                             effectiveSlots[slot], false)));
                     slotIndices.Add(slot);
                 }
@@ -283,11 +286,8 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                         }
                     }
 
-                    var material = new CapturedAlphaMaterial(
-                        CapturedAlphaMaterialFamily.Unsupported,
-                        evidence,
-                        default(PoiyomiSourceEvidence),
-                        null);
+                    var material = new UnsupportedAlphaMaterial(
+                        evidence);
                     materials[slotIndices[index]] = material;
                     verified.Add(material);
                 }
@@ -751,8 +751,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
 
             var result = UnityRendererAlphaAnalysis.Analyze(
                 renderer,
-                value => PoiyomiMaterialSemantics.InterpretVerifiedMaterial(
-                    value, ColorSpace.Linear).Semantics);
+                value => PoiyomiFixtureTestBase.Interpret(value).Semantics);
 
             Assert.That(
                 result.Submeshes[0].Failure,

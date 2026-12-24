@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -172,7 +173,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             foreach (var (property, value) in ExpectedCanonicalTuple)
             {
@@ -209,7 +210,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 "lilToon main shader");
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(AssetDatabase.Contains(clone), Is.False);
             Assert.That(AssetDatabase.GetAssetPath(clone), Is.Empty);
@@ -242,7 +243,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var materialsBefore = LoadedMaterialCount();
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(
                 LoadedMaterialCount(),
@@ -287,7 +288,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 $"Fixture shader '{OpaqueConversionShaderName}' must import.");
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(clone.IsKeywordEnabled("UNITY_UI_ALPHACLIP"), Is.False);
             Assert.That(clone.IsKeywordEnabled("UNITY_UI_CLIP_RECT"), Is.False);
@@ -323,7 +324,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 $"Fixture shader '{OpaqueConversionShaderName}' must import.");
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(clone.shaderKeywords, Does.Contain("_NORMALMAP"));
             Assert.That(clone.shaderKeywords, Does.Contain("_EMISSION"));
@@ -342,7 +343,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var shaderBefore = source.shader;
 
             Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, source.shader));
+                source, source.shader, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             PropertySnapshot.AssertUnchanged(source, before, queueBefore, tagBefore);
             for (var index = 0; index < ExpectedCanonicalTuple.Length; index++)
@@ -437,7 +438,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             foreach (var (property, value) in ExpectedCanonicalTuple)
             {
@@ -491,7 +492,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             foreach (var (property, value) in ExpectedCanonicalTuple)
             {
@@ -541,7 +542,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(
                 clone.shaderKeywords, Is.Empty,
@@ -575,7 +576,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             var cloneEvidence = UnityMaterialEvidenceCapture.Capture(new[]
             {
@@ -615,7 +616,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var target = source.shader;
 
             var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                source, target));
+                source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
             Assert.That(
                 clone.GetFloat("_TransparentMode"),
@@ -792,7 +793,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
                 Assert.Throws<InvalidOperationException>(
                     () => LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                        source, target));
+                        source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
                 Assert.That(
                     LoadedMaterialCount(),
@@ -905,7 +906,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
                 var thrown = Assert.Throws<InvalidOperationException>(
                     () => LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                        source, target));
+                        source, target, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
                 Assert.That(
                     thrown.Message,
@@ -1002,7 +1003,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
                 Assert.Throws<InvalidOperationException>(
                     () => LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                        source, captured));
+                        source, captured, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
                 Assert.That(
                     LoadedMaterialCount(),
@@ -1058,7 +1059,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
             Assert.Throws<ArgumentNullException>(
                 () => LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                    source, (Shader)null));
+                    source, (Shader)null, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
         }
 
         [Test]
@@ -1088,7 +1089,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                         LilToonTransparentSourceEligibility.ConversionEvidenceRequest),
                 })[0];
 
-                var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(source, captured));
+                var clone = Track(LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
+                    source, captured, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
                 Assert.That(clone, Is.Not.Null);
                 Assert.That(clone.shader, Is.SameAs(targetShader));
@@ -1127,7 +1129,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
                 var clone = Track(
                     LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
-                        source, captured));
+                        source, captured, UnityMaterialEvidenceCapture.CaptureWithoutPredicate));
 
                 Assert.That(clone, Is.Not.Null);
                 Assert.That(clone.shader, Is.SameAs(vendorTarget));
@@ -1154,7 +1156,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
                 var ex = Assert.Throws<InvalidOperationException>(() =>
                 {
-                    LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(source, captured);
+                    LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
+                        source, captured, UnityMaterialEvidenceCapture.CaptureWithoutPredicate);
                 });
 
                 Assert.That(

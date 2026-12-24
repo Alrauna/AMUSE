@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using NUnit.Framework;
 using UnityEditor;
@@ -462,9 +463,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("nonidentity_st");
             material.SetTextureScale(MainTextureProperty, new Vector2(2f, 1f));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
             var alphaDiagnostics = DiagnosticsFor(
                 result, LilToonSemanticOutput.Alpha)
                 .Where(d => d.Code == LilToonSemanticDiagnosticCode.UnsupportedUv)
@@ -503,9 +502,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 Is.True,
                 "the fixture must sit inside Unity's approximate-equality ball");
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
             var alphaDiagnostics = DiagnosticsFor(
                 result, LilToonSemanticOutput.Alpha)
                 .Where(d => d.Code == LilToonSemanticDiagnosticCode.UnsupportedUv)
@@ -581,9 +578,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("multiplier_nan");
             material.SetColor(ColorProperty, new Color(1f, 1f, 1f, alphaValue));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: relying on the resolver's uniform-transparent `< 1`
             // fallthrough for non-finite multipliers — the interpretation's
@@ -621,9 +616,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("cutoff_high");
             material.SetFloat(CutoffProperty, cutoff);
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: plain-clip semantics that would still prove every
             // fully covered fragment — at c > 0.9999 no triangle is provable
@@ -637,9 +630,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("cutoff_nan");
             material.SetFloat(CutoffProperty, float.NaN);
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: NaN-falls-through implementations (NaN fails `<=`
             // silently and could slip past a bare bound check).
@@ -672,9 +663,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("gate_" + property);
             material.SetFloat(property, value);
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: gating on ScanCompiledFeatures alone, and omitting
             // _UDIMDiscardMode or _IDMaskControlsDissolve from the runtime
@@ -739,9 +728,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
 
         private static LilToonSemanticResult InterpretCutout(Material material)
         {
-            return LilToonCutoutMaterialSemantics
-                .InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            return InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
         }
 
         private static AlphaUnknownReason InterpretCutoutWithReason(
@@ -1260,9 +1247,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 material.SetFloat("_IDMask" + index, 0f);
             }
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: compiled-feature-only gating — with
             // _IDMaskControlsDissolve set and the vendor prior byte non-zero,
@@ -1296,9 +1281,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             material.SetVector(
                 DissolveParamsProperty, new Vector4(1f, 0f, 0.5f, 0.1f));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: treating _DissolveParams as RGB-only or reading the
             // rounded mode — the proof needs the exact captured component.
@@ -1337,9 +1320,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("scroll");
             material.SetVector(ScrollRotateProperty, new Vector4(x, y, z, w));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: treating scroll/rotate as an RGB-only effect — any
             // nonzero component, including w, moves the sampling coordinate.
@@ -1374,9 +1355,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                     "near_zero_scroll_" + index);
                 material.SetVector(ScrollRotateProperty, scrollRotate);
 
-                var result =
-                    LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                        material, ColorSpace.Linear, AllFeatures);
+                var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
                 var alphaDiagnostics = DiagnosticsFor(
                         result, LilToonSemanticOutput.Alpha)
                     .Where(d => d.Detail == ScrollRotateProperty)
@@ -1576,9 +1555,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 "capture admits Point/Bilinear/Trilinear x Clamp/Repeat " +
                 "only, so mirror wrap arrives as missing sampling evidence");
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: defaulting unsupported sampling to a supported mode.
             // Written for GREEN behavior: the sample construction refuses
@@ -1629,9 +1606,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 Is.False,
                 "mismatched wrapU/wrapV arrive as missing sampling evidence");
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: reading only wrapMode and ignoring a U/V mismatch —
             // the sampler is not expressible in the closed vocabulary.
@@ -1666,9 +1641,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 Is.False,
                 "a runtime texture has no stable project identity");
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             // Falsifies: fabricating identity from instance id or path — a
             // texture whose source cannot be resolved is refused, never
@@ -1694,22 +1667,18 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewGateOffMaterialWithOpaqueTexture("invariance");
 
             var withAllFeatures =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures).Semantics.Alpha;
+                InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures).Semantics.Alpha;
             var unrelatedSuperset = new string[AllFeatures.Length + 1];
             Array.Copy(
                 AllFeatures, unrelatedSuperset, AllFeatures.Length);
             unrelatedSuperset[AllFeatures.Length] =
                 "LIL_FEATURE_UNRELATED_SUPERSET_MEMBER";
             var withSuperset =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, unrelatedSuperset).Semantics.Alpha;
+                InterpretVerifiedCutout(material, ColorSpace.Linear, unrelatedSuperset).Semantics.Alpha;
             var withEmptySet =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, Array.Empty<string>()).Semantics.Alpha;
+                InterpretVerifiedCutout(material, ColorSpace.Linear, Array.Empty<string>()).Semantics.Alpha;
             var withGamma =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Gamma, AllFeatures).Semantics.Alpha;
+                InterpretVerifiedCutout(material, ColorSpace.Gamma, AllFeatures).Semantics.Alpha;
 
             // Falsifies callback-100 and color-conversion dependence: the
             // verdict is a function of captured runtime alpha gates, never
@@ -1771,9 +1740,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             // sampler, so the declared-default arm must refuse it with the
             // sampling code, not prove through borrowed facts. Before the
             // arm exists this fails with UnsupportedFeature instead.
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
             Assert.That(
@@ -1820,9 +1787,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             material.SetFloat("_AlphaMaskMode", 2f);
             material.SetTexture("_AlphaMask", ImportTexture("fold_sat_mask"));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
             AssertSingleDiagnostic(
@@ -1845,9 +1810,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             material.SetTexture("_AlphaMask", ImportTexture(
                 "fold_unassigned_mask"));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
             AssertSingleDiagnostic(
@@ -1870,9 +1833,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             material.SetTexture(
                 MainTextureProperty, Track(new Texture2D(2, 2)));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
             AssertSingleDiagnostic(
@@ -1892,9 +1853,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             material.SetFloat("_AlphaMaskMode", 2f);
             material.SetTexture("_AlphaMask", Track(new Texture2D(2, 2)));
 
-            var result =
-                LilToonCutoutMaterialSemantics.InterpretVerifiedCutoutMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            var result = InterpretVerifiedCutout(material, ColorSpace.Linear, AllFeatures);
 
             Assert.That(result.Semantics.Alpha.IsComplete, Is.False);
             AssertSingleDiagnostic(

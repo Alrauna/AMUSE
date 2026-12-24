@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using Alrauna.Amuse.Editor.Host;
+using UnityEngine;
 using Alrauna.Amuse.Editor.Build;
 
 namespace Alrauna.Amuse.Editor.DryRun
@@ -19,8 +21,20 @@ namespace Alrauna.Amuse.Editor.DryRun
             int slotCount,
             int mergedSlotCount,
             IReadOnlyList<MergeGroupRecord> groups,
-            IReadOnlyList<MergeUseRefusalRecord> refusals)
+            IReadOnlyList<MergeUseRefusalRecord> refusals,
+            NativePlan native = null)
         {
+            NativeLines = native?.Lines ?? Array.Empty<string>();
+            NativeSlots = native?.ChangedSlots() ?? Array.Empty<(Renderer, int, Material)>();
+            NativeBytes = native?.AddedBytes ?? 0;
+            FirstChange = native?.FirstChange ?? 0;
+            ChangeCount = native?.ChangeCount ?? 0;
+            foreach (var group in groups)
+            {
+                DirectSlots += group.DirectSlotReduction;
+                ConditionalSlots += group.ConditionalSlotReduction;
+                MeshBytes += group.AddedBytes;
+            }
             BannerSentence = bannerSentence;
             Errored = errored;
             SlotCount = slotCount;
@@ -35,6 +49,10 @@ namespace Alrauna.Amuse.Editor.DryRun
         internal string BannerSentence { get; }
 
         internal bool Errored { get; }
+
+        internal int FirstChange { get; }
+        internal int ChangeCount { get; }
+        internal IReadOnlyList<string> NativeLines { get; }
 
         internal int SlotCount { get; }
 
@@ -72,11 +90,18 @@ namespace Alrauna.Amuse.Editor.DryRun
                 Array.Empty<MergeUseRefusalRecord>());
         }
 
+        internal IReadOnlyList<(Renderer Renderer, int Slot, Material Material)> NativeSlots { get; }
+        internal long NativeBytes { get; }
+        internal long MeshBytes { get; }
+        internal int DirectSlots { get; }
+        internal int ConditionalSlots { get; }
+
         internal static MergePreviewResult Computed(
             int slotCount,
             int mergedSlotCount,
             IReadOnlyList<MergeGroupRecord> groups,
-            IReadOnlyList<MergeUseRefusalRecord> refusals)
+            IReadOnlyList<MergeUseRefusalRecord> refusals,
+            NativePlan native = null)
         {
             return new MergePreviewResult(
                 null,
@@ -84,7 +109,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 slotCount,
                 mergedSlotCount,
                 groups,
-                refusals);
+                refusals, native);
         }
     }
 }

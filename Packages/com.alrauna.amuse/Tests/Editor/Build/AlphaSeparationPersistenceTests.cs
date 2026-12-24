@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
@@ -672,7 +672,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         private static readonly (string File, string Anchor)[]
             AuditedProductionFiles =
             {
-                ("Build/AlphaSeparationRecords.cs",
+                ("Host/AlphaSeparationRecords.cs",
                     "enum AlphaSeparationSlotRefusal"),
                 ("Build/AlphaSeparationPreparation.cs",
                     "class AlphaSeparationPreparation"),
@@ -684,7 +684,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     "class LilToonCutoutMaterialSemantics"),
                 ("Semantics/LilToon/LilToonOpaqueConversionResult.cs",
                     "enum LilToonOpaqueConversionOutcome"),
-                ("Semantics/OpaqueConversionFactors.cs",
+                ("ShaderSupport/OpaqueConversionFactors.cs",
                     "class OpaqueConversionFactors"),
                 ("Semantics/LilToon/LilToonOpaqueTarget.cs",
                     "class LilToonOpaqueTarget"),

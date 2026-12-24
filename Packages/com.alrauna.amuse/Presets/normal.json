@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "Normal",
-  "description": "Accepts desktop and mobile anisotropy differences, slot exceptions, and depth-test changes. It flattens a nearly opaque material to save a draw call.",
+  "description": "Accepts desktop and mobile anisotropy differences, slot exceptions, and depth-test changes. It flattens a nearly opaque material to save a draw call. If lighting approximation is enabled, it uses up to half your tolerance.",
   "features": {
     "alphaSeparator": true,
     "cutoutSeparator": true,
@@ -24,7 +24,7 @@
     "acceptDesktopAnisotropyDifferences": true,
     "acceptMobileAnisotropyDifferences": true,
     "extraMemoryMegabytes": 8,
-    "allowAddedShaderWork": false,
+    "normalizationQuality": 1,
     "allowDrawOrderChange": true
   }
 }

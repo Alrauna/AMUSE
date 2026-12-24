@@ -1,13 +1,15 @@
 using System;
 using System.Collections.Generic;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using NUnit.Framework;
 using UnityEngine;
 
 // Required: UnityEngine also declares TextureWrapMode, so the semantic enum
 // must be named explicitly in this test file.
-using TextureWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using TextureWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis
 {

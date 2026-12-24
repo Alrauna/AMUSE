@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -11,6 +11,8 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
 {
     public sealed class AtlasBudgetTests
     {
+        private static readonly ITextureFormatQueries Formats = UnityTextureFormats.Instance;
+
         private static readonly AtlasSamplerFacts Sampler =
             new AtlasSamplerFacts(
                 FilterMode.Bilinear,
@@ -107,7 +109,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             const long expected = 5769096;
 
             Assert.That(
-                AtlasBudget.TextureBytes(
+                Formats.TextureBytes(
                     4160, 2080, GraphicsFormat.RGBA_DXT1_SRGB, 13),
                 Is.EqualTo(expected));
 
@@ -141,7 +143,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 0);
 
             Assert.That(
-                AtlasBudget.GroupRetainedBytes(plan),
+                AtlasBudget.GroupRetainedBytes(Formats, plan),
                 Is.EqualTo(82 + 81));
         }
 
@@ -170,11 +172,11 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 3);
 
             Assert.That(
-                AtlasBudget.SourceBytes(firstGroup, uses),
+                AtlasBudget.SourceBytes(Formats, firstGroup, uses),
                 Is.EqualTo(4 * 8 * 8 + 4 * 4 * 4),
                 "the first group counts each distinct source once");
             Assert.That(
-                AtlasBudget.SourceBytes(secondGroup, uses),
+                AtlasBudget.SourceBytes(Formats, secondGroup, uses),
                 Is.EqualTo(4 * 8 * 8),
                 "the shared source still counts in the second group");
         }
@@ -202,7 +204,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 PlacementOf(12, 0, 1));
 
             Assert.That(
-                AtlasBudget.PredictPagePeakBytes(page, uses, 1),
+                AtlasBudget.PredictPagePeakBytes(Formats, page, uses, 1),
                 Is.EqualTo(2112));
         }
 
@@ -218,7 +220,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
             var page = Page(format, 8, 8, 1, PlacementOf(21, 0, 0));
 
             Assert.That(
-                AtlasBudget.PredictPagePeakBytes(page, uses, 2),
+                AtlasBudget.PredictPagePeakBytes(Formats, page, uses, 2),
                 Is.EqualTo(1984));
         }
 
@@ -245,7 +247,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 1);
 
             Assert.That(
-                AtlasBudget.PredictPeakBytes(plan, uses, 1),
+                AtlasBudget.PredictPeakBytes(Formats, plan, uses, 1),
                 Is.EqualTo(1792));
         }
 
@@ -281,7 +283,7 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
                 2);
 
             Assert.That(
-                AtlasBudget.PredictPeakBytes(plan, uses, 1),
+                AtlasBudget.PredictPeakBytes(Formats, plan, uses, 1),
                 Is.EqualTo(2304));
         }
     }

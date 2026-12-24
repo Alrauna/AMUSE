@@ -1,4 +1,4 @@
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using UnityEditor;
 
 namespace Alrauna.Amuse.Editor.Build

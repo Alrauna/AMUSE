@@ -1,20 +1,17 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.IO;
-using System.Text;
-using Alrauna.Amuse.Editor.Host;
-using UnityEditor;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using UnityEngine;
-using UnityEngine.Rendering;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
+using static Alrauna.Amuse.Editor.Core.Semantics.EvidenceGates;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
     /// <summary>
     /// Conservative Editor-only interpreter for the canonical unlocked Poiyomi
     /// Toon Shader 9.3.64 source. It attests shader identity, then maps one
-    /// supplied base <see cref="Material"/> into the immutable
+    /// captured base material into the immutable
     /// <see cref="MaterialSemantics"/> vocabulary. Behavior that the pinned
     /// source cannot prove is returned as an <c>Unknown</c> output with a
     /// deterministic diagnostic; it is never guessed, and additional
@@ -48,7 +45,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         // read more properties; each is added here as its interpreter needs it,
         // so a material missing a consumed property fails identity rather than
         // throwing during interpretation.
-        private static readonly string[] RequiredSchemaProperties =
+        internal static IReadOnlyCollection<string> RequiredSchemaProperties { get; } = new[]
         {
             "shader_master_label",
             PoiyomiProperties.ShaderOptimizerEnabled,
@@ -91,7 +88,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         internal static MaterialEvidenceRequest PlainTwoPassAlphaEvidenceRequest =>
             PoiyomiAlphaInterpreter.PlainTwoPassAlphaEvidenceRequest;
-        private static MaterialEvidenceRequest FullMaterialEvidenceRequest { get; } =
+        internal static MaterialEvidenceRequest FullMaterialEvidenceRequest { get; } =
             MaterialEvidenceRequest.Combine(
                 AlphaEvidenceRequest,
                 new MaterialEvidenceRequest(
@@ -108,117 +105,30 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             FullTwoPassMaterialEvidenceRequest { get; } =
             PoiyomiAlphaInterpreter.CreateTwoPassAlphaEvidenceRequest(FullMaterialEvidenceRequest);
 
-        /// <summary>
-        /// Analyzes the current values of one supplied base material. It does
-        /// not assert that later animation, material swaps, modifier
-        /// processing, or renderer overrides leave that state effective.
-        /// </summary>
-        internal static PoiyomiSemanticResult AnalyzeBaseMaterial(Material material)
+        internal static PoiyomiSemanticResult AnalyzeBaseMaterial(
+            CapturedMaterialEvidence captured,
+            in PoiyomiSourceEvidence source,
+            bool twoPass)
         {
-            RequireAnalyzableMaterial(material);
-
-            // One name-routing predicate decides the Two Pass choice from
-            // the admitted row set (K3.2).
-            var isTwoPass = false;
-            if (material.shader != null)
-            {
-                PoiyomiSourceAttestation.TryClassifyShaderName(
-                    material.shader.name, out isTwoPass);
-            }
-
-            var request = isTwoPass
-                ? FullTwoPassMaterialEvidenceRequest
-                : FullMaterialEvidenceRequest;
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material,
-                    request,
-                    AlphaPredicateRequestFor(material, isTwoPass)),
-            })[0];
-            var evidence = PoiyomiSourceAttestation.GatherSourceEvidence(
-                material.shader, captured, RequiredSchemaProperties);
-            if (!PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(evidence, out var diagnostic))
+            if (!PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(source, out var diagnostic))
             {
                 return Unsupported(diagnostic);
             }
 
-            return InterpretVerifiedMaterial(
-                material,
-                QualitySettings.activeColorSpace,
-                captured,
-                isTwoPass);
+            return InterpretVerifiedMaterial(captured, twoPass);
         }
 
-        /// <summary>
-        /// Narrow friend-test seam. The caller must already have established
-        /// that the material exposes the pinned property contract. The explicit
-        /// color space is the resolved Unity fact required by the color
-        /// equations; it lets deterministic tests exercise linear-light
-        /// behavior without mutating the project's color-space setting.
-        /// </summary>
         internal static PoiyomiSemanticResult InterpretVerifiedMaterial(
-            Material material,
-            ColorSpace activeColorSpace)
-        {
-            RequireAnalyzableMaterial(material);
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material,
-                    AlphaEvidenceRequest,
-                    AlphaPredicateRequestFor(material, false)),
-            })[0];
-            return InterpretVerifiedMaterial(
-                material, activeColorSpace, captured, false);
-        }
-
-        /// <summary>
-        /// Narrow friend-test seam for the Two Pass family. Captures with the
-        /// Two Pass request, so the second-family scalars are gathered, and
-        /// interprets the alpha output the way the Two Pass family dispatch
-        /// does. The other outputs read the material directly and do not
-        /// depend on the request.
-        /// </summary>
-        internal static PoiyomiSemanticResult InterpretVerifiedTwoPassMaterial(
-            Material material,
-            ColorSpace activeColorSpace)
-        {
-            RequireAnalyzableMaterial(material);
-
-            var captured = UnityMaterialEvidenceCapture.Capture(new[]
-            {
-                new MaterialEvidenceCaptureInput(
-                    material,
-                    TwoPassAlphaEvidenceRequest,
-                    AlphaPredicateRequestFor(material, true)),
-            })[0];
-            return InterpretVerifiedMaterial(
-                material, activeColorSpace, captured, true);
-        }
-
-        /// <summary>
-        /// Narrow friend-test seam over an already captured evidence: the
-        /// caller owns the capture and its capture predicate, so the
-        /// interpretation and its diagnostics answer exactly the evidence
-        /// the caller hands in. The Two Pass family keeps its own entry
-        /// point; this one always interprets the plain family.
-        /// </summary>
-        internal static PoiyomiSemanticResult InterpretVerifiedMaterial(
-            Material material,
+            CapturedMaterialEvidence captured,
             ColorSpace activeColorSpace,
-            CapturedMaterialEvidence captured)
+            bool interpretSecondAlphaFamily = false)
         {
-            RequireAnalyzableMaterial(material);
-            return InterpretVerifiedMaterial(
-                material, activeColorSpace, captured, false);
+            // Alpha is independent of the working color space.
+            _ = activeColorSpace;
+            return InterpretVerifiedMaterial(captured, interpretSecondAlphaFamily);
         }
 
         private static PoiyomiSemanticResult InterpretVerifiedMaterial(
-            Material material,
-            ColorSpace activeColorSpace,
             CapturedMaterialEvidence captured,
             bool interpretSecondAlphaFamily)
         {
@@ -310,7 +220,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             return true;
         }
 
-        private static bool TryGetSupportedUvMapping(
+        internal static bool TryGetSupportedUvMapping(
             CapturedMaterialEvidence evidence,
             out UvMapping mapping)
         {
@@ -362,24 +272,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// interpretation re-reads the captured scalars, so the two sides
         /// agree by construction.
         /// </summary>
-        internal static bool DeclaresCutoutPreset(Material material)
-        {
-            return ReadsCutoutPreset(material, PoiyomiProperties.Mode) ||
-                ReadsCutoutPreset(material, PoiyomiProperties.TwoPassMode);
-        }
-
-        private static bool ReadsCutoutPreset(
-            Material material,
-            string modeProperty)
-        {
-            if (material == null || !material.HasProperty(modeProperty))
-            {
-                return false;
-            }
-
-            var mode = material.GetFloat(modeProperty);
-            return IsFinite(mode) && mode == 1f;
-        }
+        internal static bool IsCutoutPreset(float? mode) => mode == 1f;
 
         /// <summary>
         /// The capture predicate one Poiyomi material's own alpha capture
@@ -392,9 +285,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// capture fact, never a second family schema.
         /// </summary>
         internal static MaterialEvidenceRequest AlphaPredicateRequestFor(
-            Material material,
-            bool secondAlphaFamily) =>
-            PoiyomiAlphaInterpreter.AlphaPredicateRequestFor(material, secondAlphaFamily);
+            bool cutout,
+            bool secondAlphaFamily)
+        {
+            if (secondAlphaFamily)
+            {
+                return cutout
+                    ? TwoPassAlphaEvidenceRequest
+                    : PlainTwoPassAlphaEvidenceRequest;
+            }
+
+            return cutout
+                ? AlphaEvidenceRequest
+                : PlainAlphaEvidenceRequest;
+        }
 
         internal static SemanticOutput<ScalarSemanticValue> InterpretVerifiedAlpha(
             CapturedMaterialEvidence evidence,
@@ -434,83 +338,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 new PoiyomiSemanticDiagnostic(output, code, detail));
         }
 
-        // --- Texture evidence extraction (Task 3) ---------------------------
-
-        /// <summary>
-        /// Converts a texture property's UV channel and scale/offset into a
-        /// <see cref="UvMapping"/> when they fit the supported form: an exact
-        /// integer channel 0-3, exactly zero pan, and finite scale/offset.
-        /// </summary>
-        internal static bool TryGetSupportedUvMapping(
-            Material material,
-            string textureProperty,
-            string uvChannelProperty,
-            string panProperty,
-            out UvMapping mapping)
-        {
-            mapping = default;
-
-            if (!material.HasProperty(uvChannelProperty))
-            {
-                return false;
-            }
-
-            var rawChannel = material.GetFloat(uvChannelProperty);
-            if (!IsFinite(rawChannel))
-            {
-                return false;
-            }
-
-            var channel = Mathf.RoundToInt(rawChannel);
-            if (channel < 0 || channel > 3 || channel != rawChannel)
-            {
-                return false;
-            }
-
-            if (!material.HasProperty(panProperty))
-            {
-                return false;
-            }
-
-            var pan = material.GetVector(panProperty);
-            if (!IsFinite(pan) ||
-                pan.x != 0f || pan.y != 0f || pan.z != 0f || pan.w != 0f)
-            {
-                return false;
-            }
-
-            var scale = material.GetTextureScale(textureProperty);
-            var offset = material.GetTextureOffset(textureProperty);
-            if (!IsFinite(scale) || !IsFinite(offset))
-            {
-                return false;
-            }
-
-            mapping = new UvMapping(channel, scale, offset);
-            return true;
-        }
-
-
-        /// <summary>
-        /// Extracts the sampler declared by <c>_MainTex</c>, which the pinned
-        /// shader uses for every assigned sample. Supported only for Point or
-        /// Bilinear filtering with equal Clamp/Repeat wrap and no mipmapped,
-        /// mip-biased, or anisotropic sampling. A missing <c>_MainTex</c> yields
-        /// no sampler; the implicit white sampler is never promoted to a guess.
-        /// </summary>
-        internal static bool TryGetMainTextureSampling(
-            Material material,
-            out TextureSampling sampling)
-        {
-            // "The sampler always comes from _MainTex" is Poiyomi-specific
-            // knowledge and stays here; only the texture-level fact is shared.
-            var mainTexture = material.HasProperty(PoiyomiProperties.MainTex)
-                ? material.GetTexture(PoiyomiProperties.MainTex)
-                : null;
-            return UnityTextureEvidence.TryGetSampling(mainTexture, out sampling);
-        }
-
-
         internal static PoiyomiSemanticDiagnostic MaterialDiagnostic(
             PoiyomiSemanticDiagnosticCode code,
             string detail)
@@ -526,7 +353,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         {
             return new PoiyomiSemanticResult(
                 false,
-                AllUnknown(),
+                MaterialSemantics.AllUnknown(),
                 new[] { diagnostic });
         }
 

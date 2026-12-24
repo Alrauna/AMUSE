@@ -4,8 +4,8 @@ using System.Linq;
 using System.IO;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using nadena.dev.ndmf;
@@ -444,7 +444,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 foreach (var property in companionProperties)
                 {
-                    var route = AtlasRouteTable.PoiyomiReviewedMainColor
+                    var route = PoiyomiAtlasTables.ReviewedMainColor
                         .CompanionRoutes.Single(entry => entry.Property == property);
                     Assert.That(
                         route.UseOf(firstMaterial, false),
@@ -1398,7 +1398,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     material.EnableKeyword("_EMISSION");
                 }
 
-                var route = AtlasRouteTable.PoiyomiReviewedMainColor
+                var route = PoiyomiAtlasTables.ReviewedMainColor
                     .CompanionRoutes.Single(
                         entry => entry.Property == "_EmissionMap");
                 Assert.That(

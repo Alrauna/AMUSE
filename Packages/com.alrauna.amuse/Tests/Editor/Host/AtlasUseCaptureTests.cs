@@ -3,10 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using TextureWrapMode = UnityEngine.TextureWrapMode;
 using Alrauna.Amuse.Editor.Host;
-using AlphaUnknownKind = Alrauna.Amuse.Editor.Semantics.AlphaUnknownKind;
+using AlphaUnknownKind = Alrauna.Amuse.Editor.Core.Semantics.AlphaUnknownKind;
 using CapturedAlphaMaterialFamily =
     Alrauna.Amuse.Editor.Semantics.CapturedAlphaMaterialFamily;
 using RegisteredSourceIdentity =
@@ -15,6 +16,7 @@ using UnityMaterialSemantics =
     Alrauna.Amuse.Editor.Semantics.UnityMaterialSemantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using nadena.dev.ndmf.animator;
 using NUnit.Framework;
@@ -570,8 +572,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         private static void DisableKeywordsOutsideSets(Material material)
         {
             var setKeywords = new HashSet<string>(
-                Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
-                    .PoiyomiReviewedMainColor
+                PoiyomiAtlasTables.ReviewedMainColor
                     .PlaceholderFreeKeywordSets.SelectMany(set => set),
                 StringComparer.Ordinal);
             foreach (var keyword in AllowedKeywords)
@@ -941,6 +942,20 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         [Test]
+        public void AnimatedMainTextureObjectRefuses()
+        {
+            var fixture = NewDefaultFixture();
+            var clip = Track(new AnimationClip { name = "Texture" });
+            var binding = EditorCurveBinding.PPtrCurve("Body", typeof(SkinnedMeshRenderer), "material._MainTex");
+            AnimationUtility.SetObjectReferenceCurve(clip, binding, new[]
+            {
+                new ObjectReferenceKeyframe { time = 1, value = NewAdmittedMaterial("alternate").GetTexture("_MainTex") }
+            });
+            AssertRefused(SingleOutcome(CaptureUses(fixture.Root, GraphOf(fixture.Root, clip))),
+                AtlasUseRefusal.AnimatedRouteProperty);
+        }
+
+        [Test]
         public void AnimatedConditionPropertyRefuses()
         {
             var fixture = NewDefaultFixture();
@@ -1192,16 +1207,13 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 Is.EqualTo(AtlasUseRefusal.None));
             Assert.That(
                 table,
-                Is.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
-                    .Poiyomi100ReviewedMainColor));
+                Is.SameAs(Poiyomi100AtlasTables.ReviewedMainColor));
             Assert.That(
                 table,
-                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
-                    .PoiyomiMainColor));
+                Is.Not.SameAs(PoiyomiAtlasTables.MainColor));
             Assert.That(
                 table,
-                Is.Not.SameAs(Alrauna.Amuse.Editor.Semantics.AtlasRouteTable
-                    .PoiyomiReviewedMainColor));
+                Is.Not.SameAs(PoiyomiAtlasTables.ReviewedMainColor));
             AssertAdmitted(SingleOutcome(CaptureUses(root)));
         }
 
@@ -2755,6 +2767,50 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
             var outcome = CaptureLilToon(fixture);
 
             AssertRefused(outcome, AtlasUseRefusal.RouteSamplerMismatch);
+        }
+
+        [Test]
+        public void SavedToonStandardEmissionSelectorRejectsNonzeroFallbackUv()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetOverrideTag("VRCFallback", "toonstandard");
+            fixture.Material.SetFloat("_UseEmission", 1f);
+            fixture.Material.SetTexture("_EmissionMap", ImportRouteTexture("alternate", 64));
+            WriteStaleFloat(fixture.Material, "_EmissionUV", 1f);
+            var outcome = CaptureLilToon(fixture);
+            AssertRefused(outcome, AtlasUseRefusal.Layout);
+            Assert.That(outcome.Detail, Does.Contain("_EmissionUV"));
+        }
+
+        [Test]
+        public void AnimatedToonStandardEmissionSelectorBlocksOnlyItsCompanion()
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetOverrideTag("VRCFallback", "toonstandard");
+            var clip = Track(new AnimationClip { name = "EmissionUv" });
+            AnimateScalar(clip, "Body", "material._EmissionUV", 1f);
+            var graph = GraphOf(fixture.Root, clip);
+            AssertAdmitted(SingleOutcome(CaptureUses(fixture.Root, graph)));
+            fixture.Material.SetFloat("_UseEmission", 1f);
+            fixture.Material.SetTexture("_EmissionMap", ImportRouteTexture("emission", 64));
+            AssertRefused(SingleOutcome(CaptureUses(fixture.Root, graph)), AtlasUseRefusal.AnimatedRouteProperty);
+        }
+
+        [TestCase("_EmissionMap")]
+        [TestCase("_BaseMap")]
+        public void AnimatedTextureCanBeTheOnlyUvBinding(string property)
+        {
+            var fixture = NewLilToonFixture();
+            fixture.Material.SetFloat("_UseEmission", 1);
+            fixture.Material.SetTexture(property, null);
+            var clip = Track(new AnimationClip { name = "Texture" });
+            var binding = EditorCurveBinding.PPtrCurve("Body", typeof(SkinnedMeshRenderer), "material." + property);
+            AnimationUtility.SetObjectReferenceCurve(clip, binding, new[]
+            {
+                new ObjectReferenceKeyframe { time = 1, value = ImportRouteTexture("animated", 64) }
+            });
+            AssertRefused(SingleOutcome(CaptureUses(fixture.Root, GraphOf(fixture.Root, clip))),
+                AtlasUseRefusal.AnimatedRouteProperty);
         }
 
         [Test]

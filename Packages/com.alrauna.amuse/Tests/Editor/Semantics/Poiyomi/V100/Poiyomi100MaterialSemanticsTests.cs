@@ -1,8 +1,11 @@
 using System.Linq;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -24,9 +27,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Poiyomi100AlphaInterpreterTests.LoadTenZeroShader(twoPass)));
         }
 
-        private static CapturedAlphaMaterial CaptureOne(Material material)
+        private static CapturedPoiyomiMaterial CaptureOne(Material material)
         {
-            return UnityMaterialSemantics.CaptureAlphaMaterials(
+            return (CapturedPoiyomiMaterial)UnityMaterialSemantics.CaptureAlphaMaterials(
                 new[] { material })[0];
         }
 
@@ -108,14 +111,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             Assert.That(
                 PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                    captured.PoiyomiEvidence, out _),
+                    captured.Identity.Source, out _),
                 Is.False);
             Assert.That(
                 UnityMaterialSemantics.IsPoiyomiOutsideNineThreeRules(captured),
                 Is.True,
                 "the 9.3 readers keep skipping a 10.0 record");
             Assert.That(
-                PoiyomiMaterialSemantics.AnalyzeBaseMaterial(
+                UnityAlphaMaterialCapture.AnalyzePoiyomi(
                         TenZeroMaterial())
                     .IsSupportedMaterial,
                 Is.False);
@@ -141,7 +144,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 UnityMaterialSemantics.AlphaPredicateRequestFor(
                     material, family),
-                Is.SameAs(PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                Is.SameAs(UnityAlphaMaterialCapture.PoiyomiPredicate(
                     material, false)));
 
             var captured = CaptureOne(material);
@@ -150,7 +153,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 Is.False);
             Assert.That(
                 PoiyomiSourceAttestation.TryVerifyPoiyomiIdentity(
-                    captured.PoiyomiEvidence, out _),
+                    captured.Identity.Source, out _),
                 Is.True);
         }
 
@@ -226,7 +229,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
 
             Assert.That(
                 Poiyomi100MaterialSemantics.TryVerifyTenZeroAlphaIdentity(
-                    captured.PoiyomiEvidence, out var diagnostic),
+                    captured.Identity.Source, out var diagnostic),
                 Is.False);
             Assert.That(
                 diagnostic.Code,
@@ -239,6 +242,29 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 analysis.AlphaUnknownReason?.Kind,
                 Is.EqualTo(AlphaUnknownKind.UnattestedShader));
+        }
+
+        // --- Falsifier 5: only the first pass selects the cutoff field. ---
+        [TestCase(false)]
+        [TestCase(true)]
+        public void OnlyAnExactCutoutSelectorOnEitherPassDeclaresCutoff(bool tenZero)
+        {
+            var material = tenZero
+                ? TenZeroMaterial(twoPass: true)
+                : Track(RealPoiyomiMaterial.TwoPass());
+            Assert.That(material.HasProperty("_ModeTwoPass"), Is.True);
+            material.SetFloat("_Mode", float.NaN);
+            material.SetFloat("_ModeTwoPass", 1f);
+            var secondOnly = CaptureOne(material);
+            Assert.That(secondOnly.Family, Is.EqualTo(CapturedAlphaMaterialFamily.PoiyomiTwoPass));
+            Assert.That(secondOnly.PredicatesDeclareCutoff, Is.True);
+
+            material.SetFloat("_ModeTwoPass", float.PositiveInfinity);
+            Assert.That(CaptureOne(material).PredicatesDeclareCutoff, Is.False);
+            Assert.That(secondOnly.PredicatesDeclareCutoff, Is.True, "prior evidence is immutable");
+
+            material.SetFloat("_Mode", 1f);
+            Assert.That(CaptureOne(material).PredicatesDeclareCutoff, Is.True);
         }
 
         // The field lookup of a captured record scopes its textures by the
@@ -274,7 +300,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             {
                 new MaterialEvidenceCaptureInput(
                     material, request,
-                    Poiyomi100MaterialSemantics.AlphaPredicateRequestFor(
+                    UnityAlphaMaterialCapture.Poiyomi100Predicate(
                         material, false)),
             })[0];
         }

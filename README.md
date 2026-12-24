@@ -25,13 +25,10 @@ Add the **AMUSE Avatar Optimizer** component to the avatar root and build as usu
   material when fewer than 5 percent of its triangles are unproven.
   Aggressive uses 10 percent and sets Smallest Tested Mipmap to Mip 3.
   Cutout textures use Mip 2.
-- The presets also set the three merge settings. Safe sets **Extra
-  Memory** to 0 MB and turns **Allow Draw Order Change** off. Normal sets
-  8 MB, and Aggressive sets 64 MB. Both turn **Allow Draw Order Change**
-  on. Every preset turns **Allow Added Shader Work** off. A new component
-  starts with the Normal values. Presets do not change the **Material
-  Merging (Experimental)** switch. See **Material merging (experimental)**
-  below.
+- Safe sets **Extra Memory** to 0 MB and turns **Allow Draw Order Change** off.
+  Normal sets 8 MB and Aggressive sets 64 MB. Both allow draw order changes.
+  Presets set native transformation quality. They never turn on merging,
+  atlasing or native transformations, or set your individual limits.
 - The two **Accept Anisotropy Differences** toggles and the preset files
   that carry them live in the Alpha Separator Settings. See **Proof modes
   and acceptance** below.
@@ -51,7 +48,7 @@ These versions run without a consent dialog, as of 0.2.0:
 
 - Unity 2022.3.22f1. A newer 2022.3 release asks for consent.
 - Unity 6000.0.67f1, for the VRChat SDK 3.11 beta. A newer 6000.0 release asks for consent.
-- NDMF 1.14.4 through 1.15.1.
+- NDMF 1.14.4 through 1.15.4.
 - VRChat SDK 3.10.4 up to, but not including, 3.12.0.
 
 ## What AMUSE does
@@ -68,9 +65,11 @@ Poiyomi requires an exact match to a reviewed shader source. There is no version
 
 ## Atlasing (experimental)
 
-Atlasing is experimental and off by default. It runs after alpha separation. A use is one material slot of one renderer. The pass moves the `_MainTex` region, the main color texture, of each supported use onto shared AMUSE pages. It rewrites UV0 on cloned meshes. It writes one shared material per page. Each page has mip maps and streaming mip maps. Each protected mip level is an exact copy from the source. Source meshes, materials, textures, and import settings stay unchanged.
+Atlasing is experimental and off by default. It runs after alpha separation. A use is one material slot of one renderer. AMUSE moves supported `_MainTex` regions onto shared pages, rewrites UV0 on mesh copies and creates a shared material per page. It keeps streaming and non-streaming uses separate. Source meshes, materials, textures and import settings stay unchanged.
 
-Atlasing in 0.2.0 does not reduce draw calls or material slots. A page set is a merge-ready candidate. One material configuration serves every slot of the set. AMUSE compared animated properties by name only, so a later merge must check those animations again. The pages add texture memory. The source textures can stay in the avatar, because AMUSE does not check whether another object uses them.
+Atlasing alone does not reduce material slots. Enable **Material Merging** to combine compatible slots after atlas creation. AMUSE checks the final materials and animations again. Atlas pages can add memory because other objects can still hold the original textures.
+
+AMUSE tries rectangles first. For separated UV islands it can pack the pieces more tightly on one page, with the same layout on companion pages. Ordinary rectangles copy the selected **Protected Mip Levels** exactly. When islands compete, both the compact layout and its rectangular alternative also need an exact common lower mip chain. If either fails, AMUSE can use a safe alternative or leave the affected slots alone. Increasing the page size does not relax these checks.
 
 Two slots share one page set when every value that their shader can read is equal. The values are compared by name, not by list position. The saved render queue counts only through the queue that stays in effect. A saved queue that equals the shader queue matches the shader default. A keyword that the shader does not declare does not count. A saved property of an unknown shape stops the key walk with an error.
 
@@ -110,7 +109,7 @@ The other causes refuse one slot:
 - All slots of a group use the same source textures. A page would only copy them, so the group builds no page.
 - The slot shares its mesh part with another slot, the part is not triangles, or the part has no triangles.
 
-The budget has three values, set on 2026-11-21 from measurements of production code on public fixtures:
+In addition to the avatar's **Extra Memory** allowance, atlas pages have three safety limits:
 
 - Group factor. The pages of one group may hold at most 25 percent more bytes than the source textures of the group. The factor is 5/4. Borders and packing gaps are the only cause of a ratio above 1. The public fixtures measure at most 1.061. A small texture with anisotropic filtering gets a border of 16 texels on each side. So a group of small textures, for example 8 by 8 texels, refuses.
 - Avatar limit. The pages of one avatar may hold at most 524,288,000 bytes in total. This is 500 MiB. It is the VRChat SDK limit for the uncompressed size of a PC avatar bundle.
@@ -132,14 +131,13 @@ The **Show Material Transformations** view has an **Atlasing** view below the **
 
 Material merging is experimental and off by default. Turn on **Material Merging (Experimental)** on the component to merge that avatar. The merge pass runs after atlasing, as the last AMUSE pass. It runs only for Windows builds. A use is one material slot of one renderer. A merge group is a set of uses that end up drawn by one material.
 
-As of 2026-12-17, merging supports the exact lilToon 2.4.1 rows only: the opaque, cutout, transparent, outline, one pass, and two pass shaders. Version consent does not extend to merging. Other lilToon versions do not merge. lilToon Multi, fur, gem, refraction, tessellation, overlay, and fake shadow shaders do not merge. Poiyomi materials do not merge.
+As of 2026-12-21, merging supports the exact lilToon 2.4.1 opaque, cutout, transparent, outline, one pass and two pass shaders. Version consent does not extend to merging. Other lilToon versions do not merge. lilToon Multi, fur, gem, refraction, tessellation, overlay and fake shadow shaders do not merge.
 
-Merging has two stages. The cheaper stage goes first.
+AMUSE can also merge identical unlocked materials on the supported Poiyomi Toon 9.3 and 10.0 Main shaders. This includes slots that share a material after atlasing. Use opaque or cutout mode with depth writing and the usual opaque blend settings. Two Pass, outlines, EarlyZ and stencil writes are not supported. AMUSE keeps slots separate if animation or a property block can change these settings.
 
-1. Equal materials. Uses whose materials render alike share one of those materials. AMUSE generates no shader, so the GPU work stays the same. The values are compared like the atlas key: by name, with dead feature values left out and fallback-visible values always counted. This stage runs under every preset, Safe included.
-2. Generated shaders. Uses whose materials differ in their values share one generated lilToon shader. Each use gets a material ID. The shader reads the values of each ID from a small table texture. Values that are equal for every ID stay plain material values. One group holds at most 32 IDs and at most 65,536 bytes of table data.
+As of 2026-12-21, AMUSE uses the original shaders. It creates no shader, material ID, lookup table or texture array. Only **Atlasing** can create pages. Turn it off to keep the original UV layout. AMUSE still counts existing texture arrays.
 
-A generated shader keeps the VRChat fallback of its source. lilToon materials usually carry no fallback tag, so VRChat picks the fallback by words in the shader name, such as Toon, Cutout, Transparent, and Outline. The generated shader name keeps those words. A material with its own fallback tag keeps that tag.
+For lilToon, AMUSE ignores proven inactive values but counts values a fallback shader can show. For Poiyomi, all saved values and keywords must match unless you allow a native transformation below.
 
 Transparent uses and uses that write no depth merge only in one case. Their render queue must be above 2500, and their shader must draw one color pass on every light path. On the admitted rows, only the one pass transparent shader without outline does that. Other rows draw a second pass under a pixel light, for the outline, or for the back faces. A merge would change the order of those passes where the slots overlap. In queue 2500 and below, Unity can draw the parts of one renderer out of their order. So a merge could change the overlap there too. lilToon's default transparent queue is 2460, so those materials never merge. The merge test fixtures measured both causes on Unity 6000.0.67f1.
 
@@ -148,35 +146,35 @@ Two modes form groups:
 - Within one renderer. AMUSE joins the uses of one renderer into one part of a cloned mesh. This mode always runs. It also covers renderers that AAO merged before AMUSE runs.
 - Shared material for d4rk. AMUSE predicts which renderers d4rkAvatarOptimizer will merge. Their uses get one shared material, and d4rk then merges the meshes and the slots. Each use renders as before on its own renderer, even when d4rk does not merge it. A wrong prediction only loses the saving. The report counts the merged uses whose saving needs d4rk.
 
-The material ID lives in UV0.zw of a cloned mesh. AMUSE writes it only when no material that the renderer can show reads those components. The mesh must hold no data there.
-
 A merge keeps every animation. Every use shows the value it showed before, in every admitted state. While the animator runs, Unity writes one value of an animated property to every slot of a renderer. While it does not run, each slot shows its own material value. So inside one renderer, an animated property must have the same value on each merged slot. Material swaps merge inside one renderer. Each set of swap targets becomes one material, and the swap clips switch the merged slot between them. A clip that swaps some slots of a group must swap all of them. Swapped slots on different renderers do not merge.
 
-A texture that is equal on every use of a group stays shared. A texture that differs takes one of two routes:
+### Native transformations (experimental)
 
-- Texture arrays come first. A texture that the VRChat fallback cannot see goes into a texture array. Each layer is an exact copy at every mip level. The textures must match in size, format, mip count, color space, and sampler settings.
-- Atlas pages come second. A texture that the VRChat fallback can see goes onto atlas pages, because the fallback cannot read an array. A texture that an array cannot hold also goes onto pages when the atlas route of the row admits it. When a group uses atlas pages, every other differing texture that the pages carry also moves onto the pages. Pages keep the atlas mip rule: only the protected mip levels are exact copies. Merging uses the atlas route even when the Atlasing switch is off.
+Open **Settings**, turn on **Advanced Settings**, then open **Merge Settings**. Native transformations start off. They can save material assets or shader work without merging draws. They do not authorize atlasing or changing shader code. A control that an animation, material swap or property block can change may rule out a particular transformation without stopping unrelated changes. AMUSE keeps the original fallback behavior (Strict).
 
-The merge settings sit in **Merge Settings**. Open **Settings**, turn on **Advanced Settings**, and open **Merge Settings**.
+As of 2026-12-23, the native recipes target lilToon 2.4.1 opaque and the reviewed Poiyomi 9.3, 10.0.29 and 10.0.32 Main sources. The exact source, enabled passes and compiled features must match.
 
-- **Extra Memory (MB)** is the most memory that merging may add to the avatar. It counts texture arrays and atlas pages whose sources stay in use, table textures, and added vertex data. The range is 0 to 500. 1 MB is 1,048,576 bytes. A value of 0 allows only merges that add no memory. A stored value outside the range shows a warning, and the build refuses it. Groups take the budget in a fixed order: the most slots saved per byte first, then the earliest use. When the budget drops a generated group, its uses still merge with equal materials where they can.
+- **Normalize Exact** can share inactive settings or replace a verified uniform binary shadow mask with its effective strength.
+- **Bake Native Textures** folds a binary backlight tint into its color map or shadow strength into its mask. In a linear project AMUSE checks the result against the effective imported texture at every mip. It can use verified PNG or TGA data, or supported effective texture data including desktop BC1 and BC3. **Allow Resampling**, **Allow Downscaling** and **Allow Recompression** are separate choices. Without resampling, downscaling needs an existing lower mip. Only **Allow Streaming Loss** lets a bake replace a fully available streaming input with a non-streaming output. This can increase memory use.
+- **Pack Native Channels** can share the red shadow mask and green second MatCap mask of compatible Poiyomi materials. Alpha must match at every mip.
+- **Generate Parameter Maps** can encode different lilToon shadow strengths in a small UV0 map. This also needs **Allow Added Shader Work** for the extra sample, enough space in **Parameter Maps** and **Extra Memory**, and a quality level that permits the cost.
+- **Fold Static Layers** can combine non-overlapping second and third lilToon layers with matching point sampling. **Simplify Static Effects** can remove a transparent second layer or zero backlight. Removing weak but visible backlight also needs **Allow Approximate Removal** and a sufficient **Backlight RGB** limit.
+- **Approximate Lighting** and **Lighting Limit** control monochrome lighting. A nonzero limit under **Native approximation limits** opts in separately for shadow strength, roughness, backlight color, HDR intensity, HDR chromaticity or decoded normal angle. The limits start at zero. They use steps of 1/255 except the angle, in degrees. Safe allows no approximate change, Normal allows half the limit and Aggressive allows the full limit. AMUSE checks the cumulative change for each original. These are limits on shader inputs and responses, not final pixel error. No nonzero limit has visual approval yet.
 - **Allow Draw Order Change** allows a merge of opaque and cutout uses that write depth and do not draw next to each other in one renderer. Their draw order can then change. Overlapping parts at equal depth can then look different. Uses that blend or write no depth never merge this way.
-- **Allow Added Shader Work** allows a merge in which a use runs shader code it did not run before. lilToon turns its features on and off with material values, so a lilToon merge adds no shader work. As of 2026-12-17, this setting changes no merge.
+- **Quality** starts at Safe. A preset sets its matching quality. Changing quality can affect a limit you already set, but it never grants a new permission.
 
-The presets set these values:
+### Material protection and selection
 
-| Preset | Extra Memory | Allow Draw Order Change | Allow Added Shader Work |
-| --- | --- | --- | --- |
-| Safe | 0 MB | off | off |
-| Normal | 8 MB | on | off |
-| Aggressive | 64 MB | on | off |
+**Material Protection** applies after alpha separation. Protect individual renderers, materials or textures on the root, exclude a shader family, or use **Protect Eyes and Face** for supported facial bindings. Add **AMUSE Material Policy** to an object to protect it and its children or restrict specific operations. Local quality can be stricter. **Relax Quality** permits a less strict level, not an override of a prohibition. Matching positive Preferred Group numbers favor a choice. Isolated Groups must match, including group zero.
 
-A new component and Reset use the Normal values. Safe still merges equal materials, because they add no memory. Normal is sized for the material IDs of a large avatar and small texture arrays. Aggressive allows arrays of many distinct textures.
+Under **Advanced Settings → Material Selection**, choose Balanced, Rendering or Memory. Fast and Thorough search different numbers of candidates under the same rules. **Favor Rank Thresholds** is optional and cannot predict overall avatar rank.
 
-Three causes stop merging for the whole avatar:
+**Extra Memory** limits added atlas pages, native textures and mesh data together. AMUSE counts shared outputs once and does not assume that old textures disappear. **Parameter Maps** is part of that allowance, not extra space. Both settings use 0 to 500 MB (1 MB = 1,048,576 bytes). A zero allowance permits no growth. The parameter allowance starts at zero. Safe permits no extra parameter storage.
+
+The following causes stop merging for the whole avatar:
 
 - The build target is not Windows.
-- Extra Memory is outside 0 to 500 MB.
+- A memory limit is outside 0 to 500 MB, or the objective or search setting is invalid.
 - AMUSE could not read the animation graph.
 
 The other causes keep one use apart. The use keeps its material, and the console names the exact value:
@@ -184,21 +182,18 @@ The other causes keep one use apart. The use keeps its material, and the console
 - The renderer is not a mesh or skinned mesh renderer, has no mesh, or the slot has no material. The mesh part is not triangles, or another slot draws it too.
 - The shader is not an exact supported row, or AMUSE cannot merge that kind of shader.
 - The render state, the keywords, or the enabled passes differ.
-- A value that the VRChat fallback can show differs. For example, two lilToon materials that differ only in `_Color` merge only when their VRChat fallback is Hidden.
+- A live material value differs. A hidden fallback does not authorize a shader change.
 - An animation changes the mesh, the slot count, or a value that AMUSE cannot merge. An animation changes a renderer value that AMUSE does not know. A clip swaps some slots of a group but not the others.
 - A property block sets a value that differs between the uses. A particle system emits from the renderer.
 - Merging would change the draw order, or the use blends with a use on another renderer. A transparent use or a use that writes no depth needs a queue above 2500 and a one pass shader.
 - Another renderer of the avatar has the same path. An animation on that path could then reach the wrong renderer.
-- The mesh already holds data in UV0.zw, or a material reads it.
+- A combined vertex index may not fit the mesh index format.
 - Another renderer uses the same mesh and merges it differently.
-- A texture cannot reach every use of the group, or AMUSE could not read a source texture.
-- The group has too many IDs or too much table data.
-- The group needs more memory than Extra Memory allows.
-- d4rk writes UV0.zw itself, d4rk rewrites every shader, or the material ID could stop d4rk from merging a mesh.
+- A swap would require changing a source animation clip.
 
-d4rkAvatarOptimizer 4.7.5 and 4.7.6 are pinned. AMUSE reads the d4rk settings and runs no d4rk code. The shared-material mode runs only when one d4rk component of a pinned version merges skinned meshes with standard settings on this build path. When d4rk writes UV0.zw itself, or writes material properties as static values, only equal materials merge. When AMUSE cannot read a d4rk setting, the version is not pinned, or the avatar holds more than one d4rk component, AMUSE writes no material ID, so only equal materials merge. When AMUSE writes a material ID on a renderer that d4rk may merge, it also widens UV0 on the other renderers that d4rk may merge. So d4rk still merges what it merged before. The added vertex data counts against Extra Memory.
+d4rkAvatarOptimizer 4.7.5 and 4.7.6 are pinned. AMUSE reads the d4rk settings and runs no d4rk code. Sharing across renderers requires one supported d4rk component with standard settings. Other configurations still allow stock merges within one renderer.
 
-AAO 1.9.22 Trace and Optimize runs before AMUSE. AMUSE merges inside the renderers that AAO merged. AAO does not merge a renderer whose material an animation swaps, so swapped slots merge only inside their own renderer.
+AAO Trace and Optimize runs before AMUSE. AMUSE merges inside the renderers that AAO merged. AAO does not merge a renderer whose material an animation swaps, so swapped slots merge only inside their own renderer.
 
 As of 2026-12-17, the automated tests of this repository pass with d4rk 4.7.5 and AAO 1.9.22. The d4rk tests are opt-in. d4rk 4.7.6 has the same merge rule as 4.7.5. A manual upload with each of them is still pending.
 
@@ -236,41 +231,24 @@ build reports the missing policy and keeps the conservative output.
 The last build status and the build report name the selected proof mode.
 They name it even when no triangle moves.
 
-Custom preset files use schema version 6. A schema 5 file refuses with
-the schema version message. To migrate a version 5 file, set
-`"schemaVersion": 6` and add `extraMemoryMegabytes`,
-`allowAddedShaderWork`, and `allowDrawOrderChange` to its settings. The
-Normal values are `8`, `false`, and `true`. To migrate a version 4 file,
-first make it version 5: set `"schemaVersion": 5` and add
-`"cutoutSeparator": true` and `"transparentSeparator": true` to its
-features. Then make it version 6. To migrate a version 3 file, set
-`"schemaVersion": 4` and add the four cutout keys to its settings:
-`cutoutPreserveTransparencyMaxMipLevel`,
-`cutoutPreserveTransparencyMinTextureSize`,
-`cutoutMinimumOpaqueCoveragePercent`, and
-`cutoutMinimumOpaqueCoverageToPreservePercent`. Then make it version 5.
-Then make it version 6. To migrate a version 2 file, first make it
-version 3: set `"schemaVersion": 3` and add
-`"minimumOpaqueCoverageToPreservePercent"`. Then make it version 4, 5,
-and 6 in turn. To migrate a version 1 file, first make it version 2: set
-`"schemaVersion": 2` and add `"acceptDesktopAnisotropyDifferences"` and
-`"acceptMobileAnisotropyDifferences"`. Then make it version 3, 4, 5, and
-6 in turn.
+Custom preset files use schema version 7. AMUSE rejects older versions and unknown fields. Start from a bundled preset. The settings include `normalizationQuality` (0, 1 or 2). Native permissions, semantic limits, parameter storage, search preferences and protection rules belong to the avatar, not the preset.
 
 A brand-new component's first cutout edit in the session that adds it is
 replaced once by the transparent values. Every later edit sticks.
 
 ### Show Material Transformations
 
-Open the Show Material Transformations foldout on the AMUSE component to see what the Alpha Separator would do on this avatar. The nested Alpha Separator view runs the same proof on the avatar in the scene. Each material slot displays as two lines: the top line displays the target mesh renderer and source material side by side, and the bottom line reports the transformation status.
+Open **Show Material Transformations** on the AMUSE component to inspect the scene avatar. The **Alpha Separator** view shows the renderer and material of each slot and its transformation status.
 The view reads the scene state. Other tools can change the avatar later during a build, and some tools add animations the build must obey. This view cannot see those changes. A run in Play mode or an upload shows the true result. The first open measures textures on the GPU. It can take a moment. The Refresh button recomputes everything.
-If a setting changes after a preview run starts, the preview rejects that run and hides its results. It shows the settings-changed message. Changing the setting back does not restore the rejected results. Select Refresh to compute new results.
+If a setting changes during alpha analysis, the Alpha Separator hides the stale result until you select **Refresh**. Atlas and material previews recompute when their inputs change. Use **Refresh** after changing inputs outside the inspector, particularly scripted property blocks.
 
 The nested Atlasing view runs the atlas analysis of a build on the avatar in the scene. It shows a summary sentence and one box per page set. A box lists the pages and the renderer and material of each slot. The **S** button selects the materials of the set. The **Not atlased** list shows each slot that did not atlas with its cause. Point at a cause to read the full console text and the hint. The view computes when it opens, when an atlas setting changes, and on Refresh. A build can still differ, because other tools change the avatar first and a build drops a group when it cannot read a texture.
 
+**Material Merging** also lists native results when merging is off. Compare direct slot reductions with additional savings that depend on d4rkAvatarOptimizer. Open **Before / After** for an affected slot to see its default material on the local submesh under fixed lighting. **View back** changes the viewing direction. AMUSE prepares temporary copies only on request and never applies them to the scene. A page that cannot be read safely from resident texture data has no appearance comparison. These stills do not show animation, skinning, draw order or the fallback shader. Review significant changes under different lights, at a distance and with your controls running before upload. No approval is required to close a comparison.
+
 ### Play mode results
 
-Enter Play mode and AMUSE measures the avatar in the scene. The inspector then shows the accurate Play mode result instead of the preview. A banner marks that state.
+Enter Play mode and AMUSE measures the build avatar. The Alpha Separator view can show the recorded Play mode result instead of the preview. A banner marks that state. The atlas and native views are scene predictions, not recordings. See the build report for actual outcomes.
 
 Each result belongs to one avatar root. The key is the global identity of that root in the saved scene. During Play, the same root is matched by a live native reference, so a rename or a same-name copy during the build cannot swap results between avatars. Results live in the editor session and end with it.
 
@@ -288,13 +266,13 @@ Every refusal line names its cause. A conversion refusal names the material that
 
 The atlas pass prints one line per page set. The line names the shader row. It states that the set is a merge-ready candidate, the bytes the pages add, and the bytes of the sources that can stay in the avatar. It also states that atlasing in 0.2.0 does not reduce draw calls or material slots.
 
-The merge pass prints one summary entry per avatar. It counts the merged material slots out of all slots. It states the merge groups and the memory they add. It counts the merged slots that save a draw call only when d4rk merges their meshes. It counts the slots that did not merge per cause, the most frequent cause first.
+The merge summary separates direct slot reductions from additional reductions conditional on d4rkAvatarOptimizer. Cross-renderer participation is not a guaranteed draw saving. Each group lists its stock shader, mode, memory cost and slots.
 
-Each merge group prints one line. The line names the shader row, the mode, and the stage. It states the route of each texture and the memory the group adds. It lists every slot, and a generated group names the ID of each slot.
+Native results identify affected slots, normalized values, disabled effects, generated or reused maps, added storage and fallback handling. **Review** calls out accepted differences, additional samples, effect changes and streaming loss. Rejected alternatives can appear beside a successful choice.
 
-A slot that did not merge prints one line. The line names the material slot, the renderer, and the material. Its description names the cause and ends with the exact value that stopped the merge. A budget refusal states the memory that the merge would add and the Extra Memory limit, each in megabytes and in bytes.
+Each refused slot lists the renderer, material and reason. A native texture budget refusal states the bytes required for the complete mip chain.
 
-When AMUSE changed the material slots or the texture bytes of an avatar, the build prints one footprint line. The line states the material slots of the mesh renderers before and after AMUSE. It also states the bytes of the 2D textures and texture arrays that their materials hold, before and after AMUSE. Each alpha separation split adds one material slot. Atlas pages and texture arrays add texture memory. A merge within one renderer removes material slots. Compare these numbers with the performance rank that the VRChat SDK shows.
+When AMUSE changed the material slots or the texture bytes of an avatar, the build prints one footprint line. The line states the material slots of the mesh renderers before and after AMUSE. It counts each 2D texture and existing texture array once across assigned materials and committed animation keys. It shows animation-only bytes and textures marked for streaming separately. These are full mip chain sizes, not measured GPU residency. Unsupported sizes stay unknown. Each alpha separation split adds one material slot. Atlas pages and baked maps can add texture memory. A merge within one renderer removes material slots. Compare these numbers with the performance rank that the VRChat SDK shows.
 
 A refused atlas use prints one line. The line names the material slot and the renderer. A budget refusal states its value and its limit in bytes.
 

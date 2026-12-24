@@ -1,3 +1,5 @@
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Tests.Editor.Shared;
 using System;
 using System.Collections.Generic;
@@ -5809,7 +5811,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(
                     refusal.Channel,
                     Is.EqualTo(
-                        Alrauna.Amuse.Editor.Semantics.TextureChannel
+                        Alrauna.Amuse.Editor.Core.Evidence.TextureChannel
                             .Alpha));
                 Assert.That(
                     refusal.Reason,

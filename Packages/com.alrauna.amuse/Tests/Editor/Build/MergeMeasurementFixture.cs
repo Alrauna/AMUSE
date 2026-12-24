@@ -28,11 +28,9 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// material assets.
     /// </para>
     /// <para>
-    /// Each material hides its VRChat fallback, so its color may differ
-    /// inside a generated group. Material m has its own color. With a
-    /// shared main texture every material binds one texture. Otherwise
-    /// material m binds its own texture of equal size, format and
-    /// sampler state, which the merge may turn into array layers.
+    /// Every material has a distinct live tint, even with a hidden fallback.
+    /// The shared and separate texture variants must retain these differences
+    /// regardless of the memory budget.
     /// </para>
     /// </summary>
     internal static class MergeMeasurementFixture

@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using Alrauna.Amuse.Tests.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi;
 using UnityEditor;
@@ -227,17 +228,20 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
 
                 var source = materials[index];
-                result[index] = new CapturedAlphaMaterial(
-                    family, evidence[index], poiyomi, lilToon,
-                    multiResolution: multiResolution,
-                    predicatesDeclareCutoff: declaresCutoff[index],
-                    materialPath: source != null
-                        ? AssetDatabase.GetAssetPath(source)
-                        : null,
-                    materialName: source != null ? source.name : null,
-                    shaderName: source != null && source.shader != null
-                        ? source.shader.name
-                        : null);
+                var names = new CapturedMaterialNames(
+                    source != null ? AssetDatabase.GetAssetPath(source) : null,
+                    source != null ? source.name : null,
+                    source != null && source.shader != null ? source.shader.name : null);
+                result[index] = family switch
+                {
+                    CapturedAlphaMaterialFamily.Unsupported =>
+                        new UnsupportedAlphaMaterial(evidence[index], names, declaresCutoff[index]),
+                    CapturedAlphaMaterialFamily.Poiyomi or CapturedAlphaMaterialFamily.PoiyomiTwoPass =>
+                        new CapturedPoiyomiMaterial(
+                            family, evidence[index], poiyomi, names, declaresCutoff[index]),
+                    _ => new CapturedLilToonMaterial(
+                        family, evidence[index], lilToon, multiResolution, names, declaresCutoff[index]),
+                };
             }
 
             captured = new ClosedAlphaCaptureOutcome(
@@ -269,12 +273,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 sourceEvidence,
                 LilToonMultiResolutionTests.MatchingProfile(containerName),
                 keywordsRequested,
-                out family,
+                out var variant,
                 out _,
                 out var refusal);
+            family = CapturedLilToonMaterial.FamilyFor(variant);
             if (!resolved)
             {
-                family = CapturedAlphaMaterialFamily.LilToonMulti;
                 return LilToonMultiResolutionRecord.Refused(refusal);
             }
 
@@ -321,7 +325,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     // all-Unknown, and the report names the shader the
                     // capture recorded.
                     return new CapturedAlphaSemantics(
-                        EvidenceGates.AllUnknown(),
+                        MaterialSemantics.AllUnknown(),
                         AlphaUnknownReason.UnsupportedShader(
                             material.ShaderName));
             }
@@ -431,7 +435,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     LilToonOpaqueTarget.PrepareCanonicalOpaqueClone(
                         live, Shader.Find(
                             LilToonFixtureTestBase
-                                .OpaqueConversionShaderName)),
+                                .OpaqueConversionShaderName),
+                        UnityMaterialEvidenceCapture.CaptureWithoutPredicate),
                 out opaque, out refusal, out depthTestDivergence);
         }
 

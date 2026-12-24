@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf.animator;
 using UnityEditor;
@@ -27,6 +26,8 @@ namespace Alrauna.Amuse.Editor.Host
         /// or null when no animation drives one.
         /// </summary>
         internal string ShapeProperty { get; private set; }
+        internal bool VisibilityAnimated { get; private set; }
+        internal HashSet<string> TextureWriters { get; private set; }
 
         internal void MarkShapeAnimated(string property)
         {
@@ -47,15 +48,13 @@ namespace Alrauna.Amuse.Editor.Host
             new List<string>();
 
         /// <summary>
-        /// The names the record carries. They are the stripped
-        /// property names of the animated material float bindings,
-        /// so two uses whose animations have different shapes never
-        /// share a group key.
+        /// Stripped names, including declared texture writers when the
+        /// native pass asks to prove individual property dependencies.
         /// </summary>
         internal List<string> AnimatedMaterialPropertyNames =>
             AnimatedFloatProperties;
 
-        internal void AddAnimatedFloat(string stripped)
+        internal void AddAnimatedProperty(string stripped)
         {
             if (!AnimatedFloatProperties.Contains(stripped))
             {
@@ -63,12 +62,20 @@ namespace Alrauna.Amuse.Editor.Host
             }
         }
 
+        internal static bool HasNestedController(Transform current, Transform avatarRoot)
+        {
+            for (; current != avatarRoot; current = current.parent)
+                if (current.TryGetComponent<Animator>(out var animator) && animator.runtimeAnimatorController != null)
+                    return true;
+            return false;
+        }
+
         internal static List<LiveClipObservation> ObserveGraph(
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings)
         {
             var observations = new List<LiveClipObservation>();
-            foreach (var layer in graph.Layers)
+            foreach (var layer in graph.AvatarLayers)
             {
                 var isFromAdditiveLayer = layer.BlendingMode ==
                     AnimatorLayerBlendingMode.Additive;
@@ -87,7 +94,7 @@ namespace Alrauna.Amuse.Editor.Host
         internal static RendererAnimationFacts Of(
             GameObject avatarRoot,
             Renderer renderer,
-            List<LiveClipObservation> observations)
+            List<LiveClipObservation> observations, bool atlas = false)
         {
             var facts = new RendererAnimationFacts();
             if (observations == null)
@@ -101,11 +108,16 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 foreach (var floated in observation.Floats)
                 {
+                    if (atlas && floated.PropertyName == "m_IsActive" &&
+                        (string.IsNullOrEmpty(floated.Path) || path == floated.Path ||
+                         path.StartsWith(floated.Path + "/", StringComparison.Ordinal)))
+                        facts.VisibilityAnimated = true;
                     if (!string.Equals(
                             floated.Path, path, StringComparison.Ordinal))
                     {
                         continue;
                     }
+                    if (atlas && floated.PropertyName == "m_Enabled") facts.VisibilityAnimated = true;
 
                     if (string.Equals(
                             floated.PropertyName,
@@ -123,7 +135,7 @@ namespace Alrauna.Amuse.Editor.Host
                     if (TryStripMaterialProperty(
                             floated.PropertyName, out var stripped))
                     {
-                        facts.AddAnimatedFloat(stripped);
+                        facts.AddAnimatedProperty(stripped);
                     }
                 }
 
@@ -142,6 +154,12 @@ namespace Alrauna.Amuse.Editor.Host
                     {
                         facts.MarkShapeAnimated(referenced.PropertyName);
                         continue;
+                    }
+
+                    if (atlas && TryStripMaterialProperty(referenced.PropertyName, out var property))
+                    {
+                        (facts.TextureWriters ??= new HashSet<string>(StringComparer.Ordinal)).Add(property);
+                        facts.AddAnimatedProperty(property);
                     }
 
                     if (LiveAnimationObservation

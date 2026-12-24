@@ -1,10 +1,11 @@
-using Alrauna.Amuse.Editor.Analysis;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
-using CoreWrapMode = Alrauna.Amuse.Editor.Semantics.TextureWrapMode;
+using CoreWrapMode = Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode;
 using static Alrauna.Amuse.Tests.Editor.Analysis.AlphaSemanticsResolverTests;
 
 namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi

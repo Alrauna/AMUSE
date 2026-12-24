@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using NUnit.Framework;
 using Alrauna.Amuse.Tests.Editor.Shared;
@@ -304,9 +305,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         private static LilToonSemanticResult InterpretTransparent(
             Material material)
         {
-            return LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, AllFeatures);
+            return InterpretVerifiedTransparent(material, ColorSpace.Linear, AllFeatures);
         }
 
         [Test]
@@ -2110,21 +2109,13 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
                 .Concat(new[] { "LIL_FEATURE_UNRELATED" })
                 .ToArray();
 
-            var withAll = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, AllFeatures)
+            var withAll = InterpretVerifiedTransparent(material, ColorSpace.Linear, AllFeatures)
                 .Semantics.Alpha;
-            var withSuperset = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, superset)
+            var withSuperset = InterpretVerifiedTransparent(material, ColorSpace.Linear, superset)
                 .Semantics.Alpha;
-            var withEmpty = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Linear, Array.Empty<string>())
+            var withEmpty = InterpretVerifiedTransparent(material, ColorSpace.Linear, Array.Empty<string>())
                 .Semantics.Alpha;
-            var withGamma = LilToonTransparentMaterialSemantics
-                .InterpretVerifiedTransparentMaterial(
-                    material, ColorSpace.Gamma, AllFeatures)
+            var withGamma = InterpretVerifiedTransparent(material, ColorSpace.Gamma, AllFeatures)
                 .Semantics.Alpha;
 
             // Falsifies: a verdict that depends on the define set rather than

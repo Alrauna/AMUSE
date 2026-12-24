@@ -3,7 +3,8 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEditor;
 using UnityEngine;
 
@@ -268,6 +269,85 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         internal static IReadOnlyList<PoiyomiAdmittedSource> AdmittedSources()
         {
             return AdmittedSourceView;
+        }
+
+        /// <summary>
+        /// The Poiyomi row gate: the name classifies, some row with this
+        /// name holds this GUID, and the normalized source digest matches
+        /// that same row. One row must hold all three values together.
+        /// </summary>
+        internal static bool TryAttestMaterial(
+            Material material,
+            out PoiyomiAdmittedSource row)
+        {
+            row = default;
+            var shader = material.shader;
+            if (shader == null ||
+                !TryClassifyShaderName(
+                    shader.name, out _))
+            {
+                return false;
+            }
+
+            var assetPath = AssetDatabase.GetAssetPath(shader);
+            if (string.IsNullOrEmpty(assetPath) ||
+                !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
+                    shader, out var guid, out long _))
+            {
+                return false;
+            }
+
+            var assetGuid = guid == null ? null : guid.ToLowerInvariant();
+            if (string.IsNullOrEmpty(assetGuid) ||
+                !RowHoldsNameAndGuid(shader.name, assetGuid))
+            {
+                return false;
+            }
+
+            try
+            {
+                return File.Exists(assetPath) &&
+                    TryReadNormalizedSourceHashCached(
+                            assetPath, out var hash) &&
+                    TryMatchAdmittedSource(
+                        shader.name, assetGuid, hash, out row);
+            }
+            catch (IOException)
+            {
+                return false;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static bool RowHoldsNameAndGuid(
+            string shaderName,
+            string assetGuid)
+        {
+            foreach (var row in AdmittedSources())
+            {
+                if (string.Equals(
+                        row.ShaderName, shaderName,
+                        StringComparison.Ordinal) &&
+                    string.Equals(
+                        row.AssetGuid, assetGuid, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // A new measured row needs its own pass review before it can merge.
+        internal static bool SupportsStockMerge(PoiyomiAdmittedSource row)
+        {
+            return !row.IsTwoPass && (row.NormalizedSourceHash == ReleaseMainNormalizedSourceHash ||
+                row.NormalizedSourceHash == BundledMainNormalizedSourceHash ||
+                row.NormalizedSourceHash == TenZero29MainNormalizedSourceHash ||
+                row.NormalizedSourceHash == TenZero32MainNormalizedSourceHash);
         }
 
         // One row must equal all three values. Ordinal compare (K1.4).

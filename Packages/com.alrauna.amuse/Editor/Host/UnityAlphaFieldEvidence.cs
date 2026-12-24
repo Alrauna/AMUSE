@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics;
 using UnityEditor;
 using UnityEngine;
@@ -31,7 +31,7 @@ namespace Alrauna.Amuse.Editor.Host
     /// alpha at <em>every captured declared mip</em>, not byte-identical to GPU
     /// memory. At each level each byte is the policy verdict over the sampled
     /// channel: 255 at or above the policy's opaque bound, 1
-    /// (<see cref="Analysis.AlphaTextureData.ErasedFlag"/>) strictly below its
+    /// (<see cref="AlphaTextureData.ErasedFlag"/>) strictly below its
     /// noise bound, and 0 otherwise. The inert bounds reduce the verdict to the
     /// base exact-255 contract: byte 255 marks exactly the texels whose sampled
     /// alpha is exactly one, and every other byte marks a value strictly below
@@ -49,7 +49,7 @@ namespace Alrauna.Amuse.Editor.Host
     /// <para>
     /// The levels the effective mipmap limit removes from the GPU have no
     /// effective alpha for playback, so the capture marks them without evidence
-    /// (<see cref="Analysis.AlphaMipChain.IsLevelWithoutEvidence"/>) and the
+    /// (<see cref="AlphaMipChain.IsLevelWithoutEvidence"/>) and the
     /// fold degrades them to Unknown instead of reading a verdict.
     /// </para>
     /// </summary>

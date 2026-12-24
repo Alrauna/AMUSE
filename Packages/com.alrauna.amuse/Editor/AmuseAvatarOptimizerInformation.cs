@@ -12,10 +12,9 @@ namespace Alrauna.Amuse.Editor
     /// build-time component whose passes run at platform finish, after
     /// Avatar Optimizer has processed the avatar.
     /// <para>
-    /// The component serializes scalars only, so the unknown-component
-    /// assumption that an unknown component references components worth
-    /// keeping is vacuous here: registration declares nothing kept alive
-    /// except the component itself. It is declared a dependency of the
+    /// Neither component represents runtime dependencies on the objects
+    /// referenced by its rules. Keep the component itself alive until
+    /// platform finish. It is declared a dependency of the
     /// avatar root, even when disabled, because the build gate reads the
     /// serialized disable toggle and never the component's enabled state;
     /// this preserves the pre-registration behavior, where Avatar
@@ -39,6 +38,16 @@ namespace Alrauna.Amuse.Editor
         {
             collector.AddDependency(component.transform.root, component)
                 .EvenIfDependantDisabled();
+        }
+    }
+
+    [ComponentInformation(typeof(AmuseMaterialPolicy))]
+    internal sealed class AmuseMaterialPolicyInformation : ComponentInformation<AmuseMaterialPolicy>
+    {
+        protected override void CollectDependency(AmuseMaterialPolicy component, ComponentDependencyCollector collector)
+        {
+            // The branch restrictions are consumed only after Trace and Optimize.
+            collector.AddDependency(component.transform.root, component).EvenIfDependantDisabled();
         }
     }
 }

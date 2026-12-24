@@ -1,4 +1,5 @@
 using System;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using NUnit.Framework;
@@ -19,7 +20,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         public void AnalyzeBaseMaterial_Null_Throws()
         {
             Assert.Throws<ArgumentNullException>(
-                () => LilToonMaterialSemantics.AnalyzeBaseMaterial(null));
+                () => UnityAlphaMaterialCapture.AnalyzeLilToon(null));
         }
 
         [Test]
@@ -29,7 +30,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             UnityEngine.Object.DestroyImmediate(material);
 
             Assert.Throws<ArgumentException>(
-                () => LilToonMaterialSemantics.AnalyzeBaseMaterial(material));
+                () => UnityAlphaMaterialCapture.AnalyzeLilToon(material));
         }
 
         [Test]
@@ -37,7 +38,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
         {
             var material = NewFixtureMaterial();
 
-            var result = LilToonMaterialSemantics.AnalyzeBaseMaterial(material);
+            var result = UnityAlphaMaterialCapture.AnalyzeLilToon(material);
 
             Assert.That(result.IsSupportedMaterial, Is.False);
             Assert.That(result.Diagnostics.Count, Is.EqualTo(1));
@@ -53,16 +54,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             var material = NewFixtureMaterial();
 
             Assert.Throws<ArgumentNullException>(
-                () => LilToonMaterialSemantics.InterpretVerifiedMaterial(
-                    material, ColorSpace.Linear, null));
+                () => Interpret(material, null));
         }
 
         [Test]
         public void InterpretVerifiedMaterial_NullMaterial_Throws()
         {
             Assert.Throws<ArgumentNullException>(
-                () => LilToonMaterialSemantics.InterpretVerifiedMaterial(
-                    null, ColorSpace.Linear, AllFeatures));
+                () => Interpret(null, AllFeatures));
         }
 
         // --- output independence ---
@@ -131,7 +130,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.LilToon
             Assert.That(viaSeam.Semantics.Alpha.IsComplete, Is.True);
 
             var viaPublicEntry =
-                LilToonMaterialSemantics.AnalyzeBaseMaterial(material);
+                UnityAlphaMaterialCapture.AnalyzeLilToon(material);
 
             Assert.That(viaPublicEntry.IsSupportedMaterial, Is.False);
             Assert.That(

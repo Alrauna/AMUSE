@@ -1,11 +1,11 @@
 using System;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Semantics.LilToon
 {
     /// <summary>
-    /// Turns one captured Multi material into one resolved regular family
+    /// Turns one captured Multi material into one regular alpha variant
     /// and its mode, or into one named refusal from the closed Multi
     /// vocabulary. The hub classifies the container name, captures under
     /// the combined Multi request, and calls the resolver once per material
@@ -18,7 +18,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     /// attestation matters. Then the container attests through the Task 6
     /// row verify. Then the keyword-evidence precondition reads the routing
     /// fact the capture request owns. Then the mode-consistency gate runs.
-    /// Then the mode maps onto the regular family. The effective render
+    /// Then the mode maps onto the alpha variant. The effective render
     /// queue and the RenderType tag are inputs the eligibility layers own,
     /// and the closed refusal vocabulary carries no queue value, so the
     /// resolver reads neither.
@@ -133,7 +133,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             LilToonSourceEvidence sourceEvidence,
             LilToonMultiContainerProfile profile,
             bool keywordsRequested,
-            out CapturedAlphaMaterialFamily family,
+            out LilToonAlphaVariant variant,
             out int mode,
             out LilToonMultiResolutionRefusal refusal)
         {
@@ -142,7 +142,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 throw new ArgumentNullException(nameof(evidence));
             }
 
-            family = CapturedAlphaMaterialFamily.Unsupported;
+            variant = LilToonAlphaVariant.UnresolvedMulti;
             mode = 0;
 
             // 1. Container identity. The specialized containers carry no
@@ -165,7 +165,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             }
 
             return GateAndMap(
-                evidence, keywordsRequested, out family, out mode,
+                evidence, keywordsRequested, out variant, out mode,
                 out refusal);
         }
 
@@ -185,10 +185,10 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             Shader shader,
             CapturedMaterialEvidence evidence,
             bool keywordsRequested,
-            out CapturedAlphaMaterialFamily family,
+            out LilToonAlphaVariant variant,
             out int mode)
         {
-            family = CapturedAlphaMaterialFamily.Unsupported;
+            variant = LilToonAlphaVariant.UnresolvedMulti;
             mode = 0;
 
             if (shader == null || evidence == null)
@@ -223,7 +223,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     sourceEvidence,
                     profile,
                     keywordsRequested,
-                    out family,
+                    out variant,
                     out mode,
                     out refusal))
             {
@@ -306,11 +306,11 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         private static bool GateAndMap(
             CapturedMaterialEvidence evidence,
             bool keywordsRequested,
-            out CapturedAlphaMaterialFamily family,
+            out LilToonAlphaVariant variant,
             out int mode,
             out LilToonMultiResolutionRefusal refusal)
         {
-            family = CapturedAlphaMaterialFamily.Unsupported;
+            variant = LilToonAlphaVariant.UnresolvedMulti;
             mode = 0;
 
             // 3. The routing invariant: the resolver never reads a missing
@@ -335,20 +335,20 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                 return false;
             }
 
-            // 5. The regular family the mode resolves to. The mapping is
+            // 5. The alpha variant the mode resolves to. The mapping is
             //    mode-driven and container-independent, so the outline
-            //    container resolves onto the same families as the base.
+            //    container resolves onto the same variants as the base.
             if (mode == 0)
             {
-                family = CapturedAlphaMaterialFamily.LilToon;
+                variant = LilToonAlphaVariant.Opaque;
             }
             else if (mode == 1)
             {
-                family = CapturedAlphaMaterialFamily.LilToonCutout;
+                variant = LilToonAlphaVariant.Cutout;
             }
             else
             {
-                family = CapturedAlphaMaterialFamily.LilToonTransparent;
+                variant = LilToonAlphaVariant.Transparent;
             }
 
             refusal = default;
@@ -467,7 +467,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
         internal string CapturedPackageVersion { get; }
 
         /// <summary>True when the resolver admitted the material and
-        /// mapped its mode onto the regular family.</summary>
+        /// mapped its mode onto a regular alpha variant.</summary>
         internal bool IsResolved => SourceEvidence != null;
 
         internal static LilToonMultiResolutionRecord Admitted(

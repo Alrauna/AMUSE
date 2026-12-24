@@ -1,10 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -145,7 +144,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             foreach (var keyword in keywords)
             {
                 Assert.That(
-                    AtlasRouteTable.PoiyomiReviewedMainColor
+                    PoiyomiAtlasTables.ReviewedMainColor
                         .AllowedKeywords,
                     Does.Contain(keyword),
                     "the allowed list of the reviewed table must" +
@@ -170,7 +169,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             foreach (var texture in companions)
             {
                 Assert.That(
-                    AtlasRouteTable.PoiyomiReviewedMainColor
+                    PoiyomiAtlasTables.ReviewedMainColor
                         .NeutralProperties,
                     Does.Not.Contain(texture),
                     "the routed texture '" + texture +

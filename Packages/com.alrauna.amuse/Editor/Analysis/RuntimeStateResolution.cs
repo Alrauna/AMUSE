@@ -2,9 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
-using UnityEngine;
 
 namespace Alrauna.Amuse.Editor.Analysis
 {
@@ -62,28 +63,6 @@ namespace Alrauna.Amuse.Editor.Analysis
         string rendererPath,
         string rendererTypeFullName,
         out int slotIndex);
-
-    /// <summary>
-    /// Host-supplied per-triangle classification of one admitted alpha
-    /// resolution over one submesh's geometry. The delegate instance is
-    /// created once per resolve call by the caller and invoked once per
-    /// resolution, never per submesh or per mip.
-    /// </summary>
-    internal delegate TriangleAlphaOutcome[] ClassifyTriangleOutcomes(
-        IReadOnlyList<int> indices,
-        IReadOnlyList<Vector3> positions,
-        IReadOnlyList<Vector2> uv,
-        AlphaResolution resolution,
-        IReadOnlyList<IReadOnlyList<Vector2>> extraUvSets,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Host-supplied intersection of the per-resolution triangle outcome
-    /// arrays into one outcome array for a submesh. A triangle is proven
-    /// only where every admitted resolution proves the same outcome.
-    /// </summary>
-    internal delegate TriangleAlphaOutcome[] IntersectTriangleOutcomes(
-        IReadOnlyList<TriangleAlphaOutcome[]> perResolutionOutcomes);
 
     /// <summary>
     /// The runtime-state pipeline the PlatformFinish barrier runs per
@@ -443,8 +422,6 @@ namespace Alrauna.Amuse.Editor.Analysis
         internal static MeshSeparationPlan ClassifyRuntimeStates(
             UnityRendererAlphaSnapshot snapshot,
             IReadOnlyList<SlotResolutionResult> slotResults,
-            ClassifyTriangleOutcomes classify,
-            IntersectTriangleOutcomes intersectOutcomes,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -458,70 +435,18 @@ namespace Alrauna.Amuse.Editor.Analysis
                     submesh.MaterialSlotIndex,
                     submesh.Indices,
                     slot.IsResolved
-                        ? IntersectResolvedOutcomes(
-                            snapshot, submesh, slot,
-                            classify, intersectOutcomes, cancellationToken)
-                        : UnprovenOutcomes(submesh.Indices.Count / 3)));
+                        ? TriangleAlphaBatch.IntersectResolvedOutcomes(
+                            submesh.Indices,
+                            snapshot.Positions,
+                            snapshot.HasUv0 ? snapshot.Uv0 : null,
+                            slot.Resolutions,
+                            snapshot.ExtraUvSets,
+                            cancellationToken)
+                        : TriangleAlphaBatch.UnprovenOutcomes(submesh.Indices.Count / 3)));
             }
 
             return MeshSeparationPlanner.Create(
                 new MeshSeparationInput(snapshot.VertexCount, submeshes));
-        }
-
-        internal static TriangleAlphaOutcome[] IntersectResolvedOutcomes(
-            UnityRendererAlphaSnapshot snapshot,
-            UnitySubmeshAlphaSnapshot submesh,
-            SlotResolutionResult slot,
-            ClassifyTriangleOutcomes classify,
-            IntersectTriangleOutcomes intersectOutcomes,
-            CancellationToken cancellationToken = default)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var perResolution = new List<TriangleAlphaOutcome[]>(
-                slot.Resolutions.Count);
-            foreach (var resolution in slot.Resolutions)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var outcomes = classify(
-                    submesh.Indices,
-                    snapshot.Positions,
-                    snapshot.HasUv0 ? snapshot.Uv0 : null,
-                    resolution,
-                    snapshot.ExtraUvSets,
-                    cancellationToken);
-                perResolution.Add(outcomes);
-            }
-
-            return intersectOutcomes(perResolution);
-        }
-
-        /// <summary>
-        /// The outcomes for a slot whose admitted states could not be resolved.
-        /// Such a slot proves nothing about its own triangles and nothing about
-        /// any other slot's, so it keeps its submesh and its positional
-        /// correspondence with its material slot, and every triangle is
-        /// explicitly <see cref="TriangleAlphaOutcome.Unknown"/>: not opaque,
-        /// and not asserted to require transparency either, which would be a
-        /// claim this slot has no evidence for.
-        /// <para>
-        /// Written out rather than left to the enum's numeric default, which is
-        /// <see cref="TriangleAlphaOutcome.ProvenOpaque"/> and would turn an
-        /// unresolved slot into a false positive.
-        /// </para>
-        /// <para>
-        /// This also keeps the empty-state guard in
-        /// <c>IntersectOutcomes</c> intact: an unresolved slot never reaches it
-        /// with no admitted states, so intersecting nothing keeps its
-        /// established meaning.
-        /// </para>
-        /// </summary>
-        internal static TriangleAlphaOutcome[] UnprovenOutcomes(int triangleCount)
-        {
-            var outcomes = new TriangleAlphaOutcome[triangleCount];
-            for (var triangle = 0; triangle < outcomes.Length; triangle++)
-                outcomes[triangle] = TriangleAlphaOutcome.Unknown;
-
-            return outcomes;
         }
 
         /// <summary>

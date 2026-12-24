@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Text;
-using Alrauna.Amuse.Editor.Build;
-using Alrauna.Amuse.Editor.DryRun;
-using Alrauna.Amuse.Editor.Semantics;
+using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi.V100;
+using Alrauna.Amuse.Editor.ShaderSupport;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -321,23 +322,27 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // and restores it after. A wrong implementation that reads the
         // 9.3 list for every generation misses the 10.0-only entry and
         // accepts the pair.
-        [Test]
+        [Test, Parallelizable(ParallelScope.None)]
         public void ATenZeroSourceReadsTheTenZeroKeywordSetList()
         {
             const string tenZeroOnly = "_AMUSE_TEN_ZERO_ONLY_RIMSTYLE";
-            var rim = Poiyomi100AtlasRoutes.PlaceholderFreeKeywordSets
+            // Reach through the read-only wrapper only for this falsifier.
+            var reviewed = Poiyomi100KeywordSets.PlaceholderFreeKeywordSets
                 .Single(set => set.Contains("_RIMSTYLE_POIYOMI"));
+            var rim = (IList<string>)typeof(ReadOnlyCollection<string>)
+                .GetProperty("Items", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(reviewed);
             var saved = rim[0];
-            rim[0] = tenZeroOnly;
             try
             {
+                rim[0] = tenZeroOnly;
                 Assert.That(
-                    AtlasRouteTable.Poiyomi100ReviewedMainColor
+                    Poiyomi100AtlasTables.ReviewedMainColor
                         .PlaceholderFreeKeywordSets.Any(set => set.Contains(tenZeroOnly)),
                     Is.True,
                     "fixture precondition: the 10.0 table reads the swapped entry");
                 Assert.That(
-                    AtlasRouteTable.PoiyomiReviewedMainColor
+                    PoiyomiAtlasTables.ReviewedMainColor
                         .PlaceholderFreeKeywordSets.Any(set => set.Contains(tenZeroOnly)),
                     Is.False,
                     "fixture precondition: the 9.3 list never holds the entry");
@@ -585,7 +590,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             try
             {
                 var fresh = material.GetFloat(specular);
-                Assert.That(fresh, Is.EqualTo(Build.VendorOptInGate.QualifyPoiyomi10032 ? 0f : 1f));
+                Assert.That(fresh, Is.Zero);
                 var properties = new[]
                 {
                     Prop(volumes, ShaderPropertyType.Float, 1f),

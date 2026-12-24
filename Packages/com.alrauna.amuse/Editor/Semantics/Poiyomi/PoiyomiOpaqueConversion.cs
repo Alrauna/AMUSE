@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
+using Alrauna.Amuse.Editor.ShaderSupport;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 {
@@ -539,7 +540,7 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         /// <para>
         /// The clone, write, verify, destroy lifecycle lives on the shared
         /// skeleton in
-        /// <see cref="Alrauna.Amuse.Editor.Semantics.CanonicalOpaqueVerification"/>.
+        /// <see cref="Alrauna.Amuse.Editor.ShaderSupport.CanonicalOpaqueVerification"/>.
         /// This family keeps its own shader, adds no extra writes, and adds
         /// no extra fact.
         /// </para>

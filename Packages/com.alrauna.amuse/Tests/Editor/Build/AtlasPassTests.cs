@@ -1,8 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Build;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Tests.Editor.Shared;

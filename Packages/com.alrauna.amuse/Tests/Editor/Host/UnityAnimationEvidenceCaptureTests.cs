@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
@@ -1155,17 +1155,20 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var animationIndex = new AnimationIndex(
                 new VirtualNode[] { indexClip });
 
+            var committed = UnityAnimationEvidenceCapture.ObserveGraph(graph, new StubBindings());
             var evidence = UnityAnimationEvidenceCapture
                 .CaptureWithAnimationIndex(
                     AnalyzedRendererPath,
                     new[] { initial },
                     graph,
-                    new StubBindings(),
+                    committed,
                     animationIndex,
                     AlphaPolicyBounds.Inert,
                     out _,
                     SelectFixtureRequest,
                     CaptureFixtureMaterials);
+            Assert.That(committed, Has.Count.EqualTo(1),
+                "A second renderer must not inherit the first path's virtual clip.");
 
             Assert.That(evidence.Clips, Has.Count.EqualTo(2));
             Assert.That(evidence.Clips[0].Name, Is.EqualTo("index twin"));
@@ -2327,11 +2330,10 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 inputs, bounds);
             captured = new ClosedAlphaCaptureOutcome(
                 evidence.Select((value, index) =>
-                        new CapturedAlphaMaterial(
-                            families[index],
-                            value,
-                            default(PoiyomiSourceEvidence),
-                            null))
+                        families[index] == CapturedAlphaMaterialFamily.Poiyomi
+                            ? (CapturedAlphaMaterial)new CapturedPoiyomiMaterial(
+                                families[index], value, default)
+                            : new CapturedLilToonMaterial(families[index], value, null))
                     .ToArray(),
                 Array.Empty<int>());
             return true;

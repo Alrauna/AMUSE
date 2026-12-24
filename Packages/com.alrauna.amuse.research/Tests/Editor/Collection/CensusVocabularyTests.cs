@@ -66,7 +66,7 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             CollectionAssert.AreEquivalent(
                 System.Enum.GetNames(typeof(AlphaResolutionFailure)),
                 System.Enum.GetNames(
-                    typeof(Alrauna.Amuse.Editor.Analysis
+                    typeof(Alrauna.Amuse.Editor.Core.Analysis
                         .AlphaResolutionFailure)));
         }
 
@@ -76,7 +76,7 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             CollectionAssert.AreEquivalent(
                 System.Enum.GetNames(typeof(SeparationDisposition)),
                 System.Enum.GetNames(
-                    typeof(Alrauna.Amuse.Editor.Analysis
+                    typeof(Alrauna.Amuse.Editor.Core.Analysis
                         .SubmeshSeparationDisposition)));
         }
 
@@ -110,9 +110,9 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             // Exhaustiveness, checked by driving every value through the
             // mapping. A missing arm throws rather than guessing, so a gap
             // surfaces here rather than as a miscategorized census row.
-            foreach (Alrauna.Amuse.Editor.Analysis.AlphaResolutionFailure value
+            foreach (Alrauna.Amuse.Editor.Core.Analysis.AlphaResolutionFailure value
                      in System.Enum.GetValues(
-                         typeof(Alrauna.Amuse.Editor.Analysis
+                         typeof(Alrauna.Amuse.Editor.Core.Analysis
                              .AlphaResolutionFailure)))
             {
                 Assert.That(
@@ -127,9 +127,9 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
         [Test]
         public void EveryAmuseDispositionMaps()
         {
-            foreach (Alrauna.Amuse.Editor.Analysis.SubmeshSeparationDisposition
+            foreach (Alrauna.Amuse.Editor.Core.Analysis.SubmeshSeparationDisposition
                          value in System.Enum.GetValues(
-                             typeof(Alrauna.Amuse.Editor.Analysis
+                             typeof(Alrauna.Amuse.Editor.Core.Analysis
                                  .SubmeshSeparationDisposition)))
             {
                 Assert.That(
@@ -200,18 +200,25 @@ namespace Alrauna.Amuse.Research.Tests.Editor.Collection
             // not fail this test.
             var namespaces = new System.Collections.Generic.SortedSet<string>(
                 System.StringComparer.Ordinal);
-            foreach (var type in typeof(RendererAnalysisRefusal).Assembly
-                         .GetTypes())
+            // Include every AMUSE assembly, not just the host or the two
+            // measured families. A new family can ship in its own assembly.
+            foreach (var assembly in System.AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (type.Namespace == null) continue;
-                if (!type.Namespace.StartsWith(
-                        "Alrauna.Amuse.Editor.Semantics.",
-                        System.StringComparison.Ordinal))
+                if (!assembly.GetName().Name.StartsWith(
+                        "Alrauna.Amuse.", System.StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                namespaces.Add(type.Namespace);
+                foreach (var type in assembly.GetTypes())
+                {
+                    if (type.Namespace != null && type.Namespace.StartsWith(
+                            "Alrauna.Amuse.Editor.Semantics.",
+                            System.StringComparison.Ordinal))
+                    {
+                        namespaces.Add(type.Namespace);
+                    }
+                }
             }
 
             CollectionAssert.AreEqual(

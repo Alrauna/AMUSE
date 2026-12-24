@@ -174,13 +174,14 @@ namespace Alrauna.Amuse.Editor.Build
 
             var roots = new List<GameObject>();
             var keys = new List<string>();
-            CollectAuthoredPairs(roots, keys);
+            var policies = new List<string>();
+            CollectAuthoredPairs(roots, keys, policies);
             if (roots.Count == 0) return;
 
             var snapshot = ScriptableObject.CreateInstance<
                 PlayModeRootIdentitySnapshot>();
             snapshot.hideFlags = HideFlags.HideAndDontSave;
-            snapshot.Initialize(roots.ToArray(), keys.ToArray());
+            snapshot.Initialize(roots.ToArray(), keys.ToArray(), policies.ToArray());
             _recovered = snapshot;
         }
 
@@ -193,7 +194,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// share a global id, so no key dedup is needed.
         /// </summary>
         private static void CollectAuthoredPairs(
-            List<GameObject> roots, List<string> keys)
+            List<GameObject> roots, List<string> keys, List<string> policies)
         {
             for (var index = 0; index < SceneManager.sceneCount; index++)
             {
@@ -212,6 +213,7 @@ namespace Alrauna.Amuse.Editor.Build
                         if (key == null) continue;
                         roots.Add(optimizer.transform.gameObject);
                         keys.Add(key);
+                        policies.Add(AuthoredPolicy(optimizer));
                     }
                 }
             }
@@ -310,8 +312,12 @@ namespace Alrauna.Amuse.Editor.Build
             BuildTarget activeTarget)
         {
             if (component == null) return string.Empty;
+            return activeTarget + ";" + AuthoredPolicy(component);
+        }
+
+        private static string AuthoredPolicy(AmuseAvatarOptimizer component)
+        {
             return string.Join(";",
-                activeTarget.ToString(),
                 component.AmuseDisabled ? "1" : "0",
                 component.AlphaSeparatorEnabled ? "1" : "0",
                 component.CutoutSeparatorEnabled ? "1" : "0",
@@ -336,7 +342,12 @@ namespace Alrauna.Amuse.Editor.Build
                 component.ProtectedMipLevelCount,
                 component.MaterialMergingEnabled ? "1" : "0",
                 component.ExtraMemoryMegabytes,
-                component.AllowAddedShaderWork ? "1" : "0",
+                component.NormalizeExact ? "1" : "0",
+                component.BakeNativeTextures ? "1" : "0",
+                component.ApproximateLighting ? "1" : "0",
+                component.LightingToleranceSteps,
+                component.NormalizationQuality,
+                ArtistPolicyCapture.Fingerprint(component),
                 component.AllowDrawOrderChange ? "1" : "0");
         }
 
@@ -410,8 +421,12 @@ namespace Alrauna.Amuse.Editor.Build
             var target = state.SamplingTarget != 0
                 ? state.SamplingTarget
                 : EditorUserBuildSettings.activeBuildTarget;
-            var fingerprint = ComputePolicyFingerprint(
-                optimizer, target);
+            // Alpha separation has already written generated materials by now.
+            // Compare against the author's inputs captured on entry instead.
+            var authored = RecoverSnapshotCached()?.PolicyFor(avatarRoot);
+            var fingerprint = authored == null
+                ? ComputePolicyFingerprint(optimizer, target)
+                : target + ";" + authored;
 
             var record = new PlayModeBuildRecord
             {

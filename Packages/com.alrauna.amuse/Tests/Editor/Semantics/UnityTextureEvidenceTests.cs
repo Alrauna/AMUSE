@@ -2,7 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf;
 using NUnit.Framework;
@@ -414,7 +415,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 sampling,
                 Is.EqualTo(new TextureSampling(
                     TextureFilterMode.Bilinear,
-                    Alrauna.Amuse.Editor.Semantics.TextureWrapMode.Repeat)));
+                    Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode.Repeat)));
             Assert.That(sampling.Aniso, Is.EqualTo(TextureAnisoMode.None));
             Assert.That(sampling.ForceAnisotropyEligible, Is.True);
         }
@@ -442,7 +443,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 sampling,
                 Is.EqualTo(new TextureSampling(
                     TextureFilterMode.Bilinear,
-                    Alrauna.Amuse.Editor.Semantics.TextureWrapMode.Repeat)));
+                    Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode.Repeat)));
         }
 
         /// <summary>
@@ -464,7 +465,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 first,
                 Is.EqualTo(new TextureSampling(
                     TextureFilterMode.Bilinear,
-                    Alrauna.Amuse.Editor.Semantics.TextureWrapMode.Repeat)));
+                    Alrauna.Amuse.Editor.Core.Evidence.TextureWrapMode.Repeat)));
 
             var positive = Import(
                 "mipped_biased_positive", sourceHasAlpha: true,

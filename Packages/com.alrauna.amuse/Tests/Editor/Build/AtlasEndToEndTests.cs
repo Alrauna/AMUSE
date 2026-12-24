@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.DryRun;
 using Alrauna.Amuse.Editor.Host;
@@ -37,7 +36,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// temporary directory and cleans its generated assets through the
     /// asset database.
     /// </summary>
-    public sealed class AtlasEndToEndTests
+    public sealed partial class AtlasEndToEndTests
     {
         private const string TempFolder = "Assets/AmuseTests_AtlasEndToEnd";
 
@@ -1855,6 +1854,157 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        [TestCase("key")]
+        [TestCase("preview")]
+        [TestCase("appearance")]
+        public void PreviewLeavesAuthoredDescriptorUntouched(string route)
+        {
+            var root = NewAtlasOnlyRoot();
+            try
+            {
+                var body = AddPartnerQuad(root, "body");
+                AddPartnerQuad(root, "partner");
+                var descriptor = root.AddComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+                descriptor.customizeAnimationLayers = false;
+                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                var target = PlatformAlphaSamplingPolicy.DesktopTarget;
+                var serialized = EditorJsonUtility.ToJson(descriptor);
+                var dirty = EditorUtility.GetDirtyCount(descriptor);
+                if (route == "key") AtlasPreview.InputKey(optimizer, BuildTarget.Android);
+                else if (route == "preview")
+                    Assert.That(AtlasPreview.Compute(optimizer, target, AtlasBudgetLimits.Provider()).AtlasedSlotCount, Is.EqualTo(2));
+                else
+                {
+                    using var comparison = MaterialAppearance.Capture(optimizer, target, (body, 0, body.sharedMaterial));
+                    Assert.That(comparison.Refusal, Is.Null);
+                    Assert.That(comparison.After, Is.Not.Null);
+                }
+                Assert.That(EditorJsonUtility.ToJson(descriptor), Is.EqualTo(serialized));
+                Assert.That(EditorUtility.GetDirtyCount(descriptor), Is.EqualTo(dirty));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void MovingControllerToExistingChildInvalidatesPreviewAndProtectsNestedSwap()
+        {
+            var root = NewAtlasOnlyRoot();
+            try
+            {
+                var group = new GameObject("Group");
+                group.transform.SetParent(root.transform, false);
+                var nested = group.AddComponent<Animator>();
+                AddPartnerQuad(group, "Body");
+                var partner = AddPartnerQuad(root, "Partner");
+                var clip = Track(new AnimationClip());
+                AnimationUtility.SetObjectReferenceCurve(clip,
+                    EditorCurveBinding.PPtrCurve("Body", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                    new[] { new ObjectReferenceKeyframe { value = partner.sharedMaterial } });
+                var controller = Track(AlphaSeparationTestLifecycle.NewController(root, "Swap", clip));
+                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                var target = PlatformAlphaSamplingPolicy.DesktopTarget;
+                int Slots() => AtlasPreview.Compute(optimizer, target, AtlasBudgetLimits.Provider()).AtlasedSlotCount;
+                Assert.That(Slots(), Is.EqualTo(2));
+                var key = AtlasPreview.InputKey(optimizer, target);
+                var mergeKey = MergePreview.InputKey(optimizer, target);
+                Assert.That(AtlasPreview.InputKey(optimizer, target), Is.EqualTo(key));
+
+                root.GetComponent<Animator>().runtimeAnimatorController = null;
+                nested.runtimeAnimatorController = controller;
+                Assert.That(MergePreview.InputKey(optimizer, target), Is.Not.EqualTo(mergeKey));
+                Assert.That(AtlasPreview.InputKey(optimizer, target), Is.Not.EqualTo(key));
+                Assert.That(Slots(), Is.Zero);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void NestedAnimatorSwapKeepsItsOriginalAtlasCoordinates()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var group = new GameObject("Group");
+                group.transform.SetParent(root.transform, false);
+                var body = AddPartnerQuad(group, "Body");
+                var material = body.sharedMaterial;
+                var mesh = body.GetComponent<MeshFilter>().sharedMesh;
+                var partner = AddPartnerQuad(root, "partner");
+                AddPartnerQuad(root, "Body");
+                var clip = Track(new AnimationClip());
+                AnimationUtility.SetObjectReferenceCurve(clip,
+                    EditorCurveBinding.PPtrCurve("Body", typeof(MeshRenderer), "m_Materials.Array.data[0]"),
+                    new[] { new ObjectReferenceKeyframe { value = partner.sharedMaterial } });
+                Track(AlphaSeparationTestLifecycle.NewController(group, "Nested", clip));
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(body.sharedMaterial, Is.SameAs(material));
+                Assert.That(body.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+                Assert.That(state.AtlasUseRefusals.Single().Renderer, Is.SameAs(body));
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(2));
+            }
+            finally { DestroyGenerated(state); UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void FailedWinnerReleasesBudgetForHealthyAtlasGroup(bool badMip)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var first = AddPartnerQuad(root, "first");
+                AddPartnerQuad(root, "first partner");
+                var second = AddPartnerQuad(root, "second", FilterMode.Point);
+                AddPartnerQuad(root, "second partner", FilterMode.Point);
+                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                var target = PlatformAlphaSamplingPolicy.DesktopTarget;
+                var all = AtlasPreview.Compute(optimizer, target, AtlasBudgetLimits.Provider());
+                Assert.That(all.PageSets.Count, Is.EqualTo(2));
+                var limit = all.PageSets.Max(s => s.PageBytes);
+                AtlasBudgetLimits.Provider = () => new AtlasBudgetLimits(5, 4, limit, long.MaxValue);
+                var winner = AtlasPreview.Compute(optimizer, target, AtlasBudgetLimits.Provider()).PageSets.Single();
+                var lost = winner.Members.Any(m => m.Renderer == first) ? first : second;
+                var kept = lost == first ? second : first;
+                var failed = lost.sharedMaterial;
+                var original = kept.sharedMaterial;
+                var acquire = AtlasPass.AcquireSource;
+                if (badMip)
+                {
+                    var check = AtlasPass.PageCheck;
+                    bool initial = true;
+                    AtlasPass.PageCheck = (page, plan, sources, levels, ledger) =>
+                    {
+                        check(page, plan, sources, levels, ledger);
+                        if (initial) page.filterMode = FilterMode.Trilinear;
+                        initial = false;
+                    };
+                }
+                else AtlasPass.AcquireSource = (Texture2D texture, int levels, out AtlasSourceImage image) =>
+                {
+                    if (texture != failed.GetTexture("_MainTex")) return acquire(texture, levels, out image);
+                    image = null;
+                    return false;
+                };
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(kept.sharedMaterial, Is.Not.SameAs(original));
+                Assert.That(lost.sharedMaterial, Is.SameAs(failed));
+                Assert.That(state.AtlasPageSets.Single().PageBytes, Is.LessThanOrEqualTo(limit));
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(2));
+                Assert.That(state.AtlasUseRefusals, Has.Count.EqualTo(2));
+                Assert.That(state.AtlasUseRefusals.Select(r => r.Cause),
+                    Is.All.EqualTo(badMip ? AtlasUseRefusal.Layout : AtlasUseRefusal.SourceAcquisitionFailed));
+            }
+            finally { DestroyGenerated(state); UnityEngine.Object.DestroyImmediate(root); }
+        }
+
         [Test]
         public void AcquisitionFailureWithdrawsTheGroup()
         {
@@ -1995,7 +2145,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private static long TextureBytesOf(Texture2D texture)
         {
-            return AtlasBudget.TextureBytes(
+            return UnityTextureFormats.Instance.TextureBytes(
                 texture.width,
                 texture.height,
                 texture.graphicsFormat,
@@ -2069,6 +2219,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(message, Does.Contain(
                     "does not reduce draw calls"));
                 Assert.That(message, Does.Contain("Page 0: "));
+                Assert.That(message, Does.Contain("Rectangles").And.Contain("protected mip"));
+                Assert.That(message, Does.Not.Contain("exact lower mips"));
                 Assert.That(message, Does.Contain(
                     "Slot 0 of renderer 'first'"));
                 Assert.That(message, Does.Contain(
@@ -2134,6 +2286,12 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(lines, Has.Count.EqualTo(1),
                     "one changed avatar must report exactly one line");
                 var message = lines[0].TheError.ToMessage();
+                var details = ((SimpleError)lines[0].TheError).FormatDetails();
+                Assert.That(details, Does.Not.Contain("{"));
+                Assert.That(details, Does.Contain("Estimated mesh data: " + AmuseReports.ByteSizePhrase(before.MeshBytes) +
+                    " before and " + AmuseReports.ByteSizePhrase(after.MeshBytes) + " after"));
+                Assert.That(details, Does.Contain("Predicted temporary atlas peak: " + AmuseReports.ByteSizePhrase(state.AtlasTemporaryPeak)));
+                Assert.That(details, Does.Contain("Charged against Extra Memory: " + AmuseReports.ByteSizePhrase(state.AtlasAddedBytes)));
                 Assert.That(message, Does.Contain(
                     "2 material slots before AMUSE and 2 after"));
                 Assert.That(message, Does.Contain(
@@ -2465,6 +2623,114 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             return root;
         }
 
+        [TestCase(false, 2, 0)]
+        [TestCase(true, 0, 0)]
+        [TestCase(true, 2, 30720)]
+        [TestCase(true, 0, 52424)]
+        public void RetainedSelectionSharesOneAllowanceAcrossAtlasNativeAndStock(bool merge, int expectedAtlasUses, int stockVertices)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewTwoAdmittedOneTiledRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                using var settings = new SerializedObject(optimizer);
+                settings.FindProperty("_bakeNativeTextures").boolValue = true;
+                settings.FindProperty("_materialMergingEnabled").boolValue = merge;
+                settings.FindProperty("_selectionObjective").intValue = 1;
+                settings.FindProperty("_extraMemoryMegabytes").intValue = 1;
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(
+                    LilToonSourceAttestation.SupportedShaderGuid));
+                Assert.That(shader, Is.Not.Null);
+                var slots = new[] { Track(new Material(shader)), Track(new Material(shader)) };
+                for (var i = 0; i < slots.Length; i++)
+                {
+                    var tex = Track(new Texture2D(512, 512, TextureFormat.RGBA32, false, true));
+                    tex.SetPixels32(Enumerable.Repeat(new Color32(87, (byte)i, 100, 255), 512 * 512).ToArray());
+                    tex.Apply(false);
+                    slots[i].SetFloat("_UseBacklight", 1);
+                    slots[i].SetColor("_BacklightColor", Color.red);
+                    slots[i].SetTexture("_BacklightColorTex", tex);
+                }
+                var mesh = Track(NewQuadMesh());
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0, 2, 1 }, 0);
+                mesh.SetTriangles(new[] { 2, 3, 1 }, 1);
+                var renderer = NewQuadRenderer(root, "native", mesh, slots[0]);
+                renderer.sharedMaterials = slots;
+                if (stockVertices != 0)
+                {
+                    var stockMesh = Track(NewQuadMesh());
+                    var vertices = stockMesh.vertices;
+                    var uv = stockMesh.uv;
+                    Array.Resize(ref vertices, stockVertices);
+                    Array.Resize(ref uv, stockVertices);
+                    stockMesh.vertices = vertices;
+                    stockMesh.uv = uv;
+                    stockMesh.subMeshCount = 4;
+                    for (var i = 0; i < 4; i++) stockMesh.SetTriangles(new[] { 0, 2, 1 }, i);
+                    var m = Track(new Material(shader));
+                    var stock = NewQuadRenderer(root, "stock", stockMesh, m);
+                    stock.sharedMaterials = Enumerable.Repeat(m, 4).ToArray();
+                    stock.gameObject.AddComponent<MeshCollider>().sharedMesh = stockMesh;
+                }
+                var expectedMerged = stockVertices != 0 ? 4 : merge ? 2 : 0;
+                var target = PlatformAlphaSamplingPolicy.DesktopTarget;
+                var atlas = AtlasPreview.Compute(optimizer, target, AtlasBudgetLimits.Provider());
+                Assert.That(atlas.AtlasedSlotCount, Is.EqualTo(expectedAtlasUses));
+                Assert.That(MergePreview.Compute(optimizer, target).MergedSlotCount, Is.EqualTo(expectedMerged));
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(expectedAtlasUses));
+                Assert.That(state.MergedUseCount, Is.EqualTo(expectedMerged));
+                Assert.That(state.NativeAddedBytes, Is.EqualTo(expectedMerged == 2 ? 1_048_576 : 0));
+                Assert.That(state.NativeAddedBytes + state.AtlasAddedBytes + state.MergeAddedBytes, Is.LessThanOrEqualTo(1_048_576));
+                if (expectedMerged != 2) Assert.That(renderer.sharedMaterials, Is.EqualTo(slots));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void RetainedSelectionRejectsAnAffordablePageWhenItsMeshDoesNotFit()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewTwoAdmittedOneTiledRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                JsonUtility.FromJsonOverwrite("{\"_extraMemoryMegabytes\":1}", optimizer);
+                var mesh = root.transform.Find("first").GetComponent<MeshFilter>().sharedMesh;
+                var vertices = mesh.vertices;
+                var uv = mesh.uv;
+                Array.Resize(ref vertices, 20000);
+                Array.Resize(ref uv, vertices.Length);
+                mesh.vertices = vertices;
+                mesh.uv = uv;
+                var preview = AtlasPreview.Compute(optimizer, PlatformAlphaSamplingPolicy.DesktopTarget, AtlasBudgetLimits.Provider());
+                Assert.That(preview.AtlasedSlotCount, Is.EqualTo(2));
+                mesh.AddBlendShapeFrame("retained", 100, vertices, null, null);
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.AtlasPageCount, Is.Zero);
+                Assert.That(state.AtlasUseRefusals.Count(r => r.Cause == AtlasUseRefusal.AvatarBudget), Is.EqualTo(2));
+                Assert.That(mesh.blendShapeCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
         /// <summary>
         /// --- Falsifier 7: a summary that counts only the atlased
         /// slots, or that drops the slots that did not atlas. The line
@@ -2558,6 +2824,133 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(summaries, Has.Count.EqualTo(1));
                 Assert.That(summaries[0].TheError.ToMessage(), Does.Contain(
                     "- 2: no other texture shares a page with it"));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- Falsifier 9: a different renderer now occupies the same policy ordinal. ---
+        [Test]
+        public void ArtistPolicyRejectsRendererExchangeBeforeAnyAtlasWrite()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var kept = new GameObject("kept");
+                var free = new GameObject("free");
+                kept.transform.SetParent(root.transform);
+                free.transform.SetParent(root.transform);
+                JsonUtility.FromJsonOverwrite("{\"_protect\":true}",
+                    kept.AddComponent<Alrauna.Amuse.Runtime.AmuseMaterialPolicy>());
+                var protectedPart = AddPartnerQuad(kept, "protected source");
+                var prepared = AddPartnerQuad(free, "prepared source");
+                var partner = AddPartnerQuad(root, "partner");
+                var original = prepared.sharedMaterial;
+                var originalMesh = prepared.GetComponent<MeshFilter>().sharedMesh;
+                var other = partner.sharedMaterial;
+                var exchanged = false;
+                AtlasPass.PageCheck = (page, plan, sources, protectedCount, ledger) =>
+                {
+                    AtlasPageCheck.Verify(page, plan, sources, protectedCount, ledger);
+                    protectedPart.transform.SetParent(free.transform);
+                    prepared.transform.SetParent(kept.transform);
+                    exchanged = true;
+                };
+                // Both Plugin.OnUnhandledException and ErrorReport log this invariant failure.
+                var failure = new System.Text.RegularExpressions.Regex("atlas renderer or slot order changed");
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Exception, failure);
+                UnityEngine.TestTools.LogAssert.Expect(LogType.Exception, failure);
+                BuildContext context = null;
+                ErrorReport.CaptureErrors(() => context = Build(root));
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(exchanged, Is.True, "the fixture must prepare a page");
+                Assert.That(prepared.sharedMaterial, Is.SameAs(original));
+                Assert.That(prepared.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(originalMesh));
+                Assert.That(partner.sharedMaterial, Is.SameAs(other));
+            }
+            finally
+            {
+                AtlasPass.PageCheck = AtlasPageCheck.Verify;
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        // --- Falsifier 1: a page must not redirect shared vertices of a protected slot. ---
+        [Test]
+        public void ArtistPolicyLeavesTheProtectedTextureIndicesAndUvsOnTheOriginalVertices()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewAtlasOnlyRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var a = NewAdmittedMaterial("A", Color.red, Color.blue);
+                var b = NewAdmittedMaterial("B", Color.green, Color.blue);
+                var c = NewAdmittedMaterial("C", Color.yellow, Color.white);
+                var mesh = Track(NewQuadMesh());
+                mesh.subMeshCount = 3;
+                mesh.SetTriangles(mesh.GetTriangles(0), 1);
+                mesh.SetTriangles(mesh.GetTriangles(0), 2);
+                var renderer = NewQuadRenderer(root, "part", mesh, a);
+                renderer.sharedMaterials = new[] { a, b, c };
+                var component = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                AtlasPreviewResult Preview() => AtlasPreview.Compute(component,
+                    PlatformAlphaSamplingPolicy.DesktopTarget, AtlasBudgetLimits.Provider());
+                Assert.That(Preview().AtlasedSlotCount, Is.EqualTo(3));
+                using var settings = new SerializedObject(component);
+                var textures = settings.FindProperty("_protectedTextures");
+                Assert.That(textures, Is.Not.Null);
+                textures.arraySize = 1;
+                textures.GetArrayElementAtIndex(0).objectReferenceValue = c.GetTexture("_MainTex");
+                settings.ApplyModifiedPropertiesWithoutUndo();
+                Assert.That(Preview().AtlasedSlotCount, Is.EqualTo(2));
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(renderer.sharedMaterials[2], Is.SameAs(c));
+                Assert.That(renderer.sharedMaterials[0], Is.SameAs(renderer.sharedMaterials[1]));
+                var built = renderer.GetComponent<MeshFilter>().sharedMesh;
+                Assert.That(built.GetTriangles(2), Is.EqualTo(mesh.GetTriangles(2)));
+                Assert.That(built.uv.Take(4), Is.EqualTo(mesh.uv));
+                Assert.That(built.GetTriangles(0), Is.Not.EqualTo(mesh.GetTriangles(0)));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(0, 0, 0)]
+        [TestCase(1, 0, 2)]
+        [TestCase(1, 2, 0)]
+        public void RetainedSelectionChargesAtlasWithoutRequiringMerge(int allowance, int objective, int expected)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewTwoAdmittedOneTiledRoot();
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var component = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                var target = PlatformAlphaSamplingPolicy.DesktopTarget;
+                var before = AtlasPreview.InputKey(component, target);
+                JsonUtility.FromJsonOverwrite("{\"_extraMemoryMegabytes\":" + allowance +
+                    ",\"_selectionObjective\":" + objective + "}", component);
+                var preview = AtlasPreview.Compute(component, target, AtlasBudgetLimits.Provider());
+                Assert.That(preview.AtlasedSlotCount, Is.EqualTo(expected));
+                Assert.That(AtlasPreview.InputKey(component, target), Is.Not.EqualTo(before));
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.AtlasAdmittedUseCount, Is.EqualTo(expected));
+                if (allowance == 0)
+                    Assert.That(state.AtlasUseRefusals.Count(r => r.Cause == AtlasUseRefusal.AvatarBudget), Is.EqualTo(2));
             }
             finally
             {

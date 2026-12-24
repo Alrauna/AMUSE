@@ -18,17 +18,18 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
         private static readonly Regex HexGuidRegex =
             new("^[0-9a-fA-F]{32}$", RegexOptions.Compiled);
 
-        [Test]
-        public void SemanticsDirectoryContainsZeroRuntimeDataFiles()
+        [TestCase("Semantics")]
+        [TestCase("ShaderSupport")]
+        public void SemanticsDirectoryContainsZeroRuntimeDataFiles(string folder)
         {
             var packageInfo = PackageInfo.FindForAssembly(
                 typeof(UnityMaterialSemantics).Assembly);
             var packageRoot = packageInfo != null
                 ? packageInfo.resolvedPath
                 : Path.GetFullPath("Packages/com.alrauna.amuse");
-            var semanticsDir = Path.Combine(packageRoot, "Editor", "Semantics");
+            var semanticsDir = Path.Combine(packageRoot, "Editor", folder);
             Assert.That(Directory.Exists(semanticsDir), Is.True,
-                "Semantics directory must exist.");
+                folder + " directory must exist.");
 
             var forbiddenExtensions = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase)
@@ -42,7 +43,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics
                 .ToArray();
 
             Assert.That(discoveredFiles, Is.Empty,
-                "Semantics directory must not contain runtime data files.");
+                folder + " directory must not contain runtime data files.");
         }
 
         [Test]

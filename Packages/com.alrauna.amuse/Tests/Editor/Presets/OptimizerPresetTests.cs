@@ -10,10 +10,10 @@ namespace Alrauna.Amuse.Tests.Editor
         internal static OptimizerPreset ShippedDefaults()
         {
             return new OptimizerPreset(
-                "Normal", "Shipped defaults.", true, true, true,
+                "Default", "Shipped defaults.", true, true, true,
                 4, 3, 128, 128, 25, 25, 5, 5, 100, 100, 100,
                 true, true, true, true,
-                8, false, true);
+                8, 0, true);
         }
 
         [Test]
@@ -31,7 +31,7 @@ namespace Alrauna.Amuse.Tests.Editor
             }
         }
         [Test]
-        public void DefaultComponentMatchesTheShippedNormalPreset()
+        public void DefaultComponentNeedsNormalQualityToMatchTheNormalPreset()
         {
             var go = new GameObject("Root");
             try
@@ -43,6 +43,10 @@ namespace Alrauna.Amuse.Tests.Editor
                     Is.True, failedFile + ": " + refusal);
                 var normal = System.Linq.Enumerable.Single(
                     presets, p => p.Name == "Normal");
+                Assert.That(normal.Matches(optimizer), Is.False);
+                var serialized = new UnityEditor.SerializedObject(optimizer);
+                serialized.FindProperty("_normalizationQuality").intValue = 1;
+                serialized.ApplyModifiedProperties();
                 Assert.That(normal.Matches(optimizer), Is.True);
             }
             finally
@@ -78,7 +82,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 ("_acceptDesktopAnisotropyDifferences", false),
                 ("_acceptMobileAnisotropyDifferences", false),
                 ("_extraMemoryMegabytes", 12),
-                ("_allowAddedShaderWork", true),
+                ("_normalizationQuality", 1),
                 ("_allowDrawOrderChange", false),
             };
 

@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "name": "Aggressive",
-  "description": "Accepts desktop and mobile anisotropy differences, slot exceptions, and depth-test changes. It flattens more materials and admits more texels than Normal.",
+  "description": "Accepts desktop and mobile anisotropy differences, slot exceptions, and depth-test changes. It flattens more materials and admits more texels than Normal. If lighting approximation is enabled, it uses up to your full tolerance.",
   "features": {
     "alphaSeparator": true,
     "cutoutSeparator": true,
@@ -24,7 +24,7 @@
     "acceptDesktopAnisotropyDifferences": true,
     "acceptMobileAnisotropyDifferences": true,
     "extraMemoryMegabytes": 64,
-    "allowAddedShaderWork": false,
+    "normalizationQuality": 2,
     "allowDrawOrderChange": true
   }
 }

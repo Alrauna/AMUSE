@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics;
 using nadena.dev.ndmf;
@@ -16,6 +17,11 @@ namespace Alrauna.Amuse.Editor.Build
     {
         internal bool HasExecuted { get; set; }
         internal HostLifecycleCapability Lifecycle { get; set; }
+        internal ArtistPolicyCapture ArtistPolicy { get; } = new ArtistPolicyCapture();
+        internal long AtlasAddedBytes { get; set; }
+        internal long NativeAddedBytes { get; set; }
+        internal long AtlasTemporaryPeak { get; set; }
+        internal HashSet<int> AtlasedSlots { get; set; }
         internal int AnalyzedRendererCount { get; set; }
         internal int OpaqueCandidateTriangleCount { get; set; }
 
@@ -30,6 +36,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// pass throws on a second run, so the flag is the once-only
         /// guard of the sixth pass.</summary>
         internal bool HasAtlasExecuted { get; set; }
+        internal bool AtlasFailed { get; set; }
 
         /// <summary>
         /// The avatar-scope atlas refusal, or
@@ -166,7 +173,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// <summary>The bytes the kept groups add against the Extra Memory budget.</summary>
         internal long MergeAddedBytes { get; set; }
 
-        /// <summary>How many merged uses save a draw call only when d4rk merges their meshes.</summary>
+        /// <summary>Uses participating in shared groups, not a predicted draw count.</summary>
         internal int D4rkDependentUseCount { get; set; }
 
         /// <summary>

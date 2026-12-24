@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -347,7 +348,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             {
                 new MaterialEvidenceCaptureInput(
                     material, request,
-                    PoiyomiMaterialSemantics.AlphaPredicateRequestFor(
+                    UnityAlphaMaterialCapture.PoiyomiPredicate(
                         material, false)),
             })[0];
         }

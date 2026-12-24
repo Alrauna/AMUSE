@@ -1,6 +1,8 @@
 {
     "name": "Alrauna.Amuse.Editor",
     "references": [
+        "Alrauna.Amuse.Core",
+        "Alrauna.Amuse.Host",
         "nadena.dev.ndmf",
         "nadena.dev.ndmf.runtime",
         "Alrauna.Amuse.Runtime",

@@ -159,23 +159,20 @@ namespace Alrauna.Amuse.Tests.Editor
         }
 
         /// <summary>
-        /// Catches merge tooltips that promise more than the planner
-        /// does: Allow Added Shader Work changes no lilToon merge, and
-        /// Allow Draw Order Change never admits a material that blends
-        /// or writes no depth. Both stay simple English.
+        /// The controls name their limits and make no promise about streaming loss.
         /// </summary>
         [Test]
         public void TheMergeSettingTooltipsStateWhatTheSettingsAdmit()
         {
-            var shaderWork = TooltipOf("AllowAddedShaderWorkContent");
+            var bake = TooltipOf("BakeNativeContent");
             var drawOrder = TooltipOf("AllowDrawOrderChangeContent");
 
-            Assert.That(shaderWork, Does.Contain("changes no lilToon merge"));
+            Assert.That(bake, Does.Contain("never disables streaming"));
             Assert.That(drawOrder, Does.Contain("that write depth"));
             Assert.That(
                 drawOrder,
                 Does.Contain("Materials that blend or write no depth never merge"));
-            foreach (var tooltip in new[] { shaderWork, drawOrder })
+            foreach (var tooltip in new[] { bake, drawOrder })
             {
                 Assert.That(tooltip, Does.Not.Contain(";"));
                 Assert.That(tooltip, Does.Not.Contain("n't"));
@@ -384,6 +381,23 @@ namespace Alrauna.Amuse.Tests.Editor
             Assert.That(helpBoxes, Contains.Item(
                 Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor
                     .OutOfBandWarning("Protected Mip Levels", 20, 14)));
+        }
+
+        [UnityTest]
+        public IEnumerator InspectionRepaintPreservesIndependentOwnerChoicesAndInvalidLimits()
+        {
+            var component = NewHiddenComponent();
+            JsonUtility.FromJsonOverwrite("{\"_generateParameterMaps\":true,\"_allowNativeShaderWork\":false," +
+                "\"_simplifyStaticEffects\":true,\"_allowApproximateRemoval\":false,\"_allowStreamingLoss\":true," +
+                "\"_bakeNativeTextures\":false,\"_normalToleranceDegrees\":181,\"_normalizationQuality\":9}", component);
+            var original = EditorJsonUtility.ToJson(component);
+            var warnings = new List<string>();
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnHelpBoxDrawnForTest =
+                (message, type) => { if (type == MessageType.Warning) warnings.Add(message); };
+            try { yield return RepaintThroughHostWindow(component); }
+            finally { Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnHelpBoxDrawnForTest = null; }
+            Assert.That(EditorJsonUtility.ToJson(component), Is.EqualTo(original));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Allow Added Shader Work").And.Contain("Normal angle"));
         }
 
         [UnityTest]
@@ -782,6 +796,124 @@ namespace Alrauna.Amuse.Tests.Editor
             Assert.That(dryRun, Is.Not.Null, "dry run must be instantiated");
             Assert.That(dryRun.RendererRows.Any(r => r.Kind == MaterialTransformationRowKind.Slot),
                 Is.True, "must produce at least one slot row");
+        }
+
+        [UnityTest]
+        public IEnumerator InspectionReviewAtlasComparisonOpensWithBothOtherSectionsCollapsed()
+        {
+            var component = NewHiddenComponent();
+            JsonUtility.FromJsonOverwrite("{\"_alphaSeparatorEnabled\":false,\"_atlasingEnabled\":true}", component);
+            Build.FixtureProofScope.PinAllSizes(_root);
+            var images = new TestTransientScope("Assets/AmuseTests_AtlasInspection");
+            try
+            {
+                images.EnsureTempFolder();
+                var mesh = _scope.Track(new Mesh
+                {
+                    vertices = new[] { Vector3.zero, Vector3.up, Vector3.right, Vector3.up + Vector3.right },
+                    uv = new[] { Vector2.zero, Vector2.up, Vector2.right, Vector2.one },
+                    subMeshCount = 2
+                });
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.SetTriangles(new[] { 2, 1, 3 }, 1);
+                mesh.RecalculateNormals();
+                _root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var shader = AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(
+                    Alrauna.Amuse.Editor.Semantics.LilToon.LilToonSourceAttestation.SupportedShaderGuid));
+                var originals = new[] { _scope.Track(new Material(shader)), _scope.Track(new Material(shader)) };
+                for (int i = 0; i < 2; i++)
+                {
+                    var pixels = Enumerable.Repeat(new Color32(100, (byte)(i * 200), 50, 254), 4096).ToArray();
+                    originals[i].SetTexture("_MainTex", TestTextureImport.WritePng(images.TempFolder + "/" + i + ".png",
+                        64, 64, pixels, importer =>
+                        {
+                            importer.anisoLevel = 0;
+                            importer.textureCompression = TextureImporterCompression.Uncompressed;
+                        }));
+                }
+                var renderer = _root.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = originals;
+                var atlas = AtlasPreview.Compute(component, EditorUserBuildSettings.activeBuildTarget, AtlasBudgetLimits.Provider());
+                Assert.That(atlas.AtlasedSlotCount, Is.EqualTo(2), atlas.BannerSentence +
+                    string.Join(", ", atlas.Refusals.Select(r => r.Cause + ": " + r.Detail)));
+                yield return RepaintThroughHostWindow(component, null, true);
+                var type = _hostedEditor.GetType();
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                type.GetField("_alphaSeparationTransformationsOpen", flags).SetValue(_hostedEditor, false);
+                type.GetField("_mergeTransformationsOpen", flags).SetValue(_hostedEditor, false);
+                bool clicked = false;
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.ButtonClickOverrideForTest = label =>
+                {
+                    if (clicked || Event.current.type != EventType.Layout || !label.StartsWith("Before / After")) return false;
+                    clicked = true;
+                    return true;
+                };
+                yield return RepaintOnce();
+                yield return RepaintOnce();
+                Assert.That(clicked, Is.True);
+                var comparison = (MaterialAppearance)type.GetField("_appearance", flags).GetValue(_hostedEditor);
+                Assert.That(comparison, Is.Not.Null);
+                Assert.That(comparison.Refusal, Is.Null);
+                var still = comparison.After;
+                Assert.That(still != null, Is.True);
+                type.GetField("_atlasTransformationsOpen", flags).SetValue(_hostedEditor, false);
+                yield return RepaintOnce();
+                Assert.That(still == null, Is.True);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(originals));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+            }
+            finally
+            {
+                Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.ButtonClickOverrideForTest = null;
+                images.TearDown();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator InspectionOpensOnTheNextLayoutAndReleasesStillsOnInvalidation()
+        {
+            var component = NewHiddenComponent();
+            JsonUtility.FromJsonOverwrite("{\"_alphaSeparatorEnabled\":false,\"_simplifyStaticEffects\":true}", component);
+            var mesh = _scope.Track(new Mesh
+            {
+                vertices = new[] { Vector3.zero, Vector3.up, Vector3.right },
+                triangles = new[] { 0, 1, 2 },
+                uv = new[] { Vector2.zero, Vector2.up, Vector2.right }
+            });
+            mesh.RecalculateNormals();
+            _root.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var shader = AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(
+                Alrauna.Amuse.Editor.Semantics.LilToon.LilToonSourceAttestation.SupportedShaderGuid));
+            var original = _scope.Track(new Material(shader));
+            original.SetFloat("_UseBacklight", 1);
+            original.SetColor("_BacklightColor", Color.black);
+            var renderer = _root.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = original;
+            bool clicked = false;
+            Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.ButtonClickOverrideForTest = label =>
+            {
+                if (clicked || Event.current.type != EventType.Layout || !label.StartsWith("Before / After")) return false;
+                clicked = true;
+                return true;
+            };
+            try
+            {
+                yield return RepaintThroughHostWindow(component, null, true);
+                yield return RepaintOnce();
+                Assert.That(clicked, Is.True);
+                var field = _hostedEditor.GetType().GetField("_appearance", BindingFlags.Instance | BindingFlags.NonPublic);
+                var appearance = (MaterialAppearance)field.GetValue(_hostedEditor);
+                Assert.That(appearance.Refusal, Is.Null);
+                var before = appearance.Before;
+                var after = appearance.After;
+                Assert.That(before != null && after != null, Is.True);
+                original.SetColor("_BacklightColor", Color.white);
+                yield return RepaintOnce();
+                Assert.That(before == null && after == null, Is.True);
+                Assert.That(renderer.sharedMaterial, Is.SameAs(original));
+                Assert.That(original.GetFloat("_UseBacklight"), Is.EqualTo(1));
+            }
+            finally { Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.ButtonClickOverrideForTest = null; }
         }
 
         [UnityTest]

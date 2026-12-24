@@ -964,7 +964,7 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         BeforeAll {
             # The gate names of the runner, so a test can strip them
             # without a reference into the script under test.
-            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS', 'AMUSE_POIYOMI_10_0_32')
+            $gateNames = @('AMUSE_DAO_INTEGRATION', 'AMUSE_REAL_THRY_LOCK', 'AMUSE_PRODUCTION_ORDER_DISPATCH', 'AMUSE_REAL_LAC_PASS')
         }
 
         BeforeEach {
@@ -981,8 +981,8 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
             }
         }
 
-        It 'StripsThePatchGateUnlessExplicitlyRequestedAndRestoresIt' {
-            $gate = 'AMUSE_POIYOMI_10_0_32'
+        It 'StripsTheRealLockGateUnlessExplicitlyRequestedAndRestoresIt' {
+            $gate = 'AMUSE_REAL_THRY_LOCK'
             [Environment]::SetEnvironmentVariable($gate, 'inherited')
             $saved = Save-OptInGateVariables @()
             Test-Path "Env:\$gate" | Should -BeFalse
@@ -997,6 +997,8 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
         It 'RejectsANameOutsideTheAllowListWithANamedError' {
             { Save-OptInGateVariables @('AMUSE_NOT_A_GATE') } |
                 Should -Throw "*Unknown opt-in name 'AMUSE_NOT_A_GATE'*"
+            { Save-OptInGateVariables @('AMUSE_POIYOMI_10_0_32') } |
+                Should -Throw "*Unknown opt-in name 'AMUSE_POIYOMI_10_0_32'*"
         }
 
         It 'SetsTheListedGateToOneAndLeavesTheOthersUnset' {
@@ -1007,7 +1009,6 @@ at Nadena.Dev.Ndmf.Pass.Run () [0x00000] in <work-root>\AMUSE\Packages\nadena.de
                 Test-Path 'Env:\AMUSE_DAO_INTEGRATION' | Should -BeFalse
                 Test-Path 'Env:\AMUSE_PRODUCTION_ORDER_DISPATCH' | Should -BeFalse
                 Test-Path 'Env:\AMUSE_REAL_LAC_PASS' | Should -BeFalse
-                Test-Path 'Env:\AMUSE_POIYOMI_10_0_32' | Should -BeFalse
             }
             finally {
                 Restore-OptInGateVariables $saved

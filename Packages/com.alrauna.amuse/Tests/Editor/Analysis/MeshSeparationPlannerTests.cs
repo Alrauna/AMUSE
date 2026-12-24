@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Alrauna.Amuse.Editor.Analysis;
+using Alrauna.Amuse.Editor.Core.Analysis;
 using NUnit.Framework;
 
 namespace Alrauna.Amuse.Tests.Editor.Analysis

@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
-using Alrauna.Amuse.Editor.Host;
+using Alrauna.Amuse.Editor.Core.Evidence;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static Alrauna.Amuse.Editor.Semantics.EvidenceGates;
+using static Alrauna.Amuse.Editor.Core.Semantics.EvidenceGates;
+using Alrauna.Amuse.Editor.Core.Semantics;
 
 namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
 {
@@ -381,48 +382,6 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi.V100
                         TextureEvidenceKinds.AlphaChannel),
                 },
                 captureKeywords: true);
-        }
-
-        /// <summary>
-        /// Whether the material runs the cutout preset on either family:
-        /// <c>_Mode</c> for the first pass (:38792) and <c>_ModeTwoPass</c>
-        /// for the second (Two Pass :84468). A missing or non-finite
-        /// selector answers false, which keeps the plain-clip rules.
-        /// </summary>
-        internal static bool DeclaresCutoutPreset(Material material)
-        {
-            return ReadsCutoutPreset(material, Poiyomi100Properties.Mode) ||
-                ReadsCutoutPreset(material, Poiyomi100Properties.TwoPassMode);
-        }
-
-        private static bool ReadsCutoutPreset(
-            Material material,
-            string modeProperty)
-        {
-            if (material == null || !material.HasProperty(modeProperty))
-            {
-                return false;
-            }
-
-            var mode = material.GetFloat(modeProperty);
-            return IsFinite(mode) && mode == 1f;
-        }
-
-        internal static MaterialEvidenceRequest AlphaPredicateRequestFor(
-            Material material,
-            bool secondAlphaFamily)
-        {
-            var cutout = DeclaresCutoutPreset(material);
-            if (secondAlphaFamily)
-            {
-                return cutout
-                    ? TwoPassAlphaEvidenceRequest
-                    : PlainTwoPassAlphaEvidenceRequest;
-            }
-
-            return cutout
-                ? AlphaEvidenceRequest
-                : PlainAlphaEvidenceRequest;
         }
 
         internal static SemanticOutput<ScalarSemanticValue> InterpretVerifiedAlpha(

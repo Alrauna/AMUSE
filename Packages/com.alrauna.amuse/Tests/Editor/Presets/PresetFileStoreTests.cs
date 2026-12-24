@@ -11,7 +11,7 @@ namespace Alrauna.Amuse.Tests.Editor
 
         private const string ValidBody =
             "{\n" +
-            "  \"schemaVersion\": 6,\n" +
+            "  \"schemaVersion\": 7,\n" +
             "  \"name\": \"Safe\",\n" +
             "  \"description\": \"A valid preset body for the store test.\",\n" +
             "  \"features\": {\n" +
@@ -36,7 +36,7 @@ namespace Alrauna.Amuse.Tests.Editor
             "    \"acceptDesktopAnisotropyDifferences\": false,\n" +
             "    \"acceptMobileAnisotropyDifferences\": false,\n" +
             "    \"extraMemoryMegabytes\": 0,\n" +
-            "    \"allowAddedShaderWork\": false,\n" +
+            "    \"normalizationQuality\": 0,\n" +
             "    \"allowDrawOrderChange\": true\n" +
             "  }\n" +
             "}";

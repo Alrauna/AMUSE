@@ -33,6 +33,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// admitted uses list, in capture order.
         /// </summary>
         internal List<int> UseIndices { get; } = new List<int>();
+        internal bool KeepOriginalIndices { get; set; }
 
         internal Mesh NewMesh { get; set; }
 
@@ -89,6 +90,9 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(curveReferenced));
             }
 
+            foreach (var output in outputs)
+                if (output.HasChange) VerifyIdentity(output);
+
             var replaced = new List<UnityEngine.Object>();
             foreach (var output in outputs)
             {
@@ -97,7 +101,6 @@ namespace Alrauna.Amuse.Editor.Build
                     continue;
                 }
 
-                VerifyIdentity(output);
                 if (output.NewMesh != null)
                 {
                     SetMesh(output.Renderer, output.NewMesh);
