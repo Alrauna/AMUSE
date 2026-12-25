@@ -372,10 +372,80 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             }, expected, expected);
         }
 
-        [TestCase(false, 1, 6)]
-        [TestCase(true, 1, 3)]
-        [TestCase(true, 2, 6)]
-        public void RetainedSelectionSharesARealNativeOutputAcrossRenderersAtTheLimit(bool isolate, int allowance, int merged)
+        // --- Falsifier 21: renderer-local planning misses three independent
+        // pairs. Sharing their materials must not claim three fewer draws. ---
+        [TestCase(0, 0, false, 0)]
+        [TestCase(1, 0, false, 3)]
+        [TestCase(1, 3, false, 0)]
+        [TestCase(2, 3, false, 3)]
+        [TestCase(2, 3, true, 0)]
+        public void AvatarWideConsolidationRespectsLocalQualityAndIsolation(
+            int quality, int difference, bool isolate, int expected)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewThreeSlotRoot(new GameObject("Consolidation"));
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                JsonUtility.FromJsonOverwrite("{\"_normalizationQuality\":" + quality +
+                    ",\"_approximateLighting\":" + (difference == 0 ? "false" : "true") +
+                    ",\"_lightingToleranceSteps\":2}", settings);
+                var first = root.GetComponentInChildren<MeshRenderer>();
+                var child = new GameObject("other");
+                child.transform.SetParent(root.transform);
+                child.AddComponent<MeshFilter>().sharedMesh = _scope.Track(NewSplitQuadMesh());
+                var second = child.AddComponent<MeshRenderer>();
+                if (isolate)
+                    JsonUtility.FromJsonOverwrite("{\"_isolatedGroup\":2}",
+                        child.AddComponent<Alrauna.Amuse.Runtime.AmuseMaterialPolicy>());
+                var colors = new[] { Color.red, Color.green, Color.blue };
+                var a = colors.Select(c => NewLilToon("a", c, 0)).ToArray();
+                var b = colors.Select(c => NewLilToon("b", c, 0)).ToArray();
+                foreach (var m in a) m.SetFloat("_MonochromeLighting", 0);
+                foreach (var m in b) m.SetFloat("_MonochromeLighting", difference / 255f);
+                first.sharedMaterials = a;
+                second.sharedMaterials = b;
+                var preview = MergePreview.Compute(settings, PlatformAlphaSamplingPolicy.DesktopTarget, out var plan);
+                Assert.That(preview.DirectSlots + preview.ConditionalSlots, Is.Zero);
+                Assert.That(plan?.ChangeCount ?? 0, Is.EqualTo(expected));
+                Assert.That(first.sharedMaterials, Is.EqualTo(a));
+                Assert.That(second.sharedMaterials, Is.EqualTo(b));
+                if (expected > 0)
+                    Assert.That(plan.Lines.Last(), Does.Contain("body").And.Contain("other"));
+
+                var context = AvatarProcessor.ProcessAvatar(root, MergeEndToEndTests.MergeEndToEndPlatform.Instance);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(state.MergedUseCount, Is.Zero);
+                var left = first.sharedMaterials;
+                var right = second.sharedMaterials;
+                Assert.That(left.Intersect(right).Count(), Is.EqualTo(expected));
+                for (var i = 0; i < colors.Length; i++)
+                {
+                    Assert.That(left[i].GetColor("_Color"), Is.EqualTo(colors[i]));
+                    Assert.That(right[i].GetColor("_Color"), Is.EqualTo(colors[i]));
+                    Assert.That(a[i].GetFloat("_MonochromeLighting"), Is.Zero);
+                    Assert.That(b[i].GetFloat("_MonochromeLighting"), Is.EqualTo(difference / 255f));
+                    if (expected > 0)
+                        Assert.That(left[i].GetFloat("_MonochromeLighting"),
+                            Is.EqualTo(difference / 510f).Within(0.00001f));
+                }
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false, 1, 6, 0)]
+        [TestCase(true, 1, 3, 0)]
+        [TestCase(true, 2, 6, 0)]
+        [TestCase(false, 1, 6, 1)]
+        [TestCase(true, 2, 6, 2)]
+        public void RetainedSelectionSharesARealNativeOutputAcrossRenderersAtTheLimit(
+            bool isolate, int allowance, int merged, int quality)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             var root = NewThreeSlotRoot(new GameObject("Shared output"));
@@ -383,6 +453,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             try
             {
                 var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                JsonUtility.FromJsonOverwrite("{\"_normalizationQuality\":" + quality + "}", settings);
                 JsonUtility.FromJsonOverwrite("{\"_extraMemoryMegabytes\":" + allowance + ",\"_bakeNativeTextures\":true}", settings);
                 var first = root.GetComponentInChildren<MeshRenderer>();
                 var child = new GameObject("other");
@@ -416,6 +487,7 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 Assert.That(context.Successful, Is.True);
                 Assert.That(state.NativeAddedBytes, Is.EqualTo(allowance * 1_048_576));
                 Assert.That(state.MergedUseCount, Is.EqualTo(merged));
+                Assert.That(first.sharedMaterial == second.sharedMaterial, Is.EqualTo(quality > 0 && !isolate));
                 var output = first.sharedMaterial.GetTexture("_BacklightColorTex");
                 Assert.That(output, Is.Not.SameAs(tex));
                 var other = second.sharedMaterial.GetTexture("_BacklightColorTex");

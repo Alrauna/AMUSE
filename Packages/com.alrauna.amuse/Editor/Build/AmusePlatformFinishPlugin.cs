@@ -15,6 +15,10 @@ namespace Alrauna.Amuse.Editor.Build
 {
     internal sealed class AmusePlatformFinishState
     {
+        // Per-build only. No observer or extra NDMF passes in the shipped package.
+        internal enum Boundary { BeforeAmuse, AfterAlpha, AfterAtlas, AfterNative, AfterMerge }
+        internal Action<Boundary> Observe { get; set; }
+
         internal bool HasExecuted { get; set; }
         internal HostLifecycleCapability Lifecycle { get; set; }
         internal ArtistPolicyCapture ArtistPolicy { get; } = new ArtistPolicyCapture();
@@ -447,7 +451,12 @@ namespace Alrauna.Amuse.Editor.Build
             // gates. The passes after it read the same graph from state.
             sequence.Run(
                 StructuralGraphCheckPassName,
-                AmuseStructuralGraphCheck.Execute);
+                ctx =>
+                {
+                    ctx.GetState<AmusePlatformFinishState>().Observe?.Invoke(
+                        AmusePlatformFinishState.Boundary.BeforeAmuse);
+                    AmuseStructuralGraphCheck.Execute(ctx);
+                });
 
             // One animator scope for everything else: the bindings
             // capture, the barrier's swap admission, and the apply's
@@ -480,14 +489,24 @@ namespace Alrauna.Amuse.Editor.Build
             // path calls the vendor.
             sequence.Run(
                 TransientUnlockWindowClose.PassName,
-                ctx => TransientUnlockWindowClose.Execute(ctx));
+                ctx =>
+                {
+                    TransientUnlockWindowClose.Execute(ctx);
+                    ctx.GetState<AmusePlatformFinishState>().Observe?.Invoke(
+                        AmusePlatformFinishState.Boundary.AfterAlpha);
+                });
 
             // The atlas pass is the sixth pass, extension-free and
             // after the window close: the window close writes the
             // final references of alpha separation, and the atlas
             // pass reads them. It runs behind the shared gate verdict
             // the barrier recorded, so it repeats no shared gate.
-            sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
+            sequence.Run(AtlasPass.PassName, ctx =>
+            {
+                AtlasPass.Execute(ctx);
+                ctx.GetState<AmusePlatformFinishState>().Observe?.Invoke(
+                    AmusePlatformFinishState.Boundary.AfterAtlas);
+            });
 
             // The merge pass is the seventh and last pass,
             // extension-free and after the atlas pass (spec 6.1): it
@@ -497,7 +516,12 @@ namespace Alrauna.Amuse.Editor.Build
             // behind the shared gate verdict the barrier recorded, so
             // it repeats no shared gate. As the last pass it reports
             // the footprint of the whole AMUSE run.
-            sequence.Run(MergePass.PassName, MergePass.Execute);
+            sequence.Run(MergePass.PassName, ctx =>
+            {
+                MergePass.Execute(ctx);
+                ctx.GetState<AmusePlatformFinishState>().Observe?.Invoke(
+                    AmusePlatformFinishState.Boundary.AfterMerge);
+            });
         }
 
         /// <summary>

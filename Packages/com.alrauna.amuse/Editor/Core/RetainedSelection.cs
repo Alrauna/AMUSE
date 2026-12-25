@@ -67,12 +67,12 @@ namespace Alrauna.Amuse.Editor.Core
         internal readonly long EditorPeak;
         internal readonly IReadOnlyList<string> StockKeys;
         internal readonly IReadOnlyList<SelectionCandidate> Linked;
-        internal readonly int? OriginalUvRenderer;
+        internal readonly ISet<int> OriginalUvRenderers;
 
         internal SelectionCandidate(IReadOnlyList<int> uses, IReadOnlyList<ResourceCost> costs,
             int direct = 0, int shared = 0, int conditional = 0, int workSaved = 0, int tier = 0,
             double error = 0, long editorPeak = 0, IReadOnlyList<string> stockKeys = null,
-            int? originalUvRenderer = null)
+            ISet<int> originalUvRenderers = null)
         {
             if (uses.Count == 0 || direct < 0 || direct >= uses.Count || shared < 0 || conditional < 0 ||
                 tier < 0 || error < 0 || double.IsNaN(error) || double.IsInfinity(error) || editorPeak < 0)
@@ -80,7 +80,7 @@ namespace Alrauna.Amuse.Editor.Core
             if (stockKeys != null && stockKeys.Count != uses.Count)
                 throw new ArgumentException("Each projected slot needs a material key.");
             StockKeys = stockKeys;
-            OriginalUvRenderer = originalUvRenderer;
+            OriginalUvRenderers = originalUvRenderers;
             Uses = uses;
             Costs = costs;
             Direct = direct;
@@ -257,9 +257,9 @@ namespace Alrauna.Amuse.Editor.Core
 
         private static bool ChangesUvs(SelectionCandidate rewrite, SelectionCandidate other)
         {
-            if (!other.OriginalUvRenderer.HasValue) return false;
+            if (other.OriginalUvRenderers == null) return false;
             foreach (var cost in rewrite.Costs)
-                if (cost.Kind == ResourceKind.Mesh && cost.Id == other.OriginalUvRenderer.Value) return true;
+                if (cost.Kind == ResourceKind.Mesh && other.OriginalUvRenderers.Contains(cost.Id)) return true;
             return false;
         }
 

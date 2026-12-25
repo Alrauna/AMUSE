@@ -141,7 +141,9 @@ For lilToon, AMUSE ignores proven inactive values but counts values a fallback s
 
 Transparent uses and uses that write no depth merge only in one case. Their render queue must be above 2500, and their shader must draw one color pass on every light path. On the admitted rows, only the one pass transparent shader without outline does that. Other rows draw a second pass under a pixel light, for the outline, or for the back faces. A merge would change the order of those passes where the slots overlap. In queue 2500 and below, Unity can draw the parts of one renderer out of their order. So a merge could change the overlap there too. lilToon's default transparent queue is 2460, so those materials never merge. The merge test fixtures measured both causes on Unity 6000.0.67f1.
 
-Two modes form groups:
+As of 2026-12-25, Normal and Aggressive can share one stock material across the avatar when **Allow Draw Order Change** is on. AMUSE compares static materials that write depth and do not blend. It can reuse matching inputs or use the native changes you allow below. Safe keeps the previous grouping rules. Sharing alone does not remove slots or draw calls.
+
+Two modes can reduce slots:
 
 - Within one renderer. AMUSE joins the uses of one renderer into one part of a cloned mesh. This mode always runs. It also covers renderers that AAO merged before AMUSE runs.
 - Shared material for d4rk. AMUSE predicts which renderers d4rkAvatarOptimizer will merge. Their uses get one shared material, and d4rk then merges the meshes and the slots. Each use renders as before on its own renderer, even when d4rk does not merge it. A wrong prediction only loses the saving. The report counts the merged uses whose saving needs d4rk.
