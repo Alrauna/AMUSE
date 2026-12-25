@@ -91,6 +91,60 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
             m.SetColor("_ShadowColor", Color.black);
         });
 
+        // --- Falsifier 1: a shared source is not retained elsewhere when
+        // both renderers participate. Reading only the first mesh is unsafe. ---
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AvatarWideParameterMapChecksEveryMeshBeforeWriting(bool lateChange)
+        {
+            Consent(Maps);
+            Shadows();
+            var child = new GameObject("other");
+            child.transform.SetParent(root.transform);
+            var copy = scope.Track(Object.Instantiate(mesh));
+            child.AddComponent<MeshFilter>().sharedMesh = copy;
+            var other = child.AddComponent<MeshRenderer>();
+            other.sharedMaterials = originals;
+            var plan = Plan();
+            Assert.That(plan.Selection.ParameterBytes, Is.EqualTo(4));
+            if (lateChange)
+            {
+                copy.uv = new Vector2[6];
+                Assert.Throws<InvalidOperationException>(() => Apply(plan));
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(originals));
+                Assert.That(other.sharedMaterials, Is.EqualTo(originals));
+                Assert.That(owned, Is.Empty);
+                return;
+            }
+            Apply(plan);
+            Assert.That(renderer.sharedMaterials.Concat(other.sharedMaterials).Distinct().Count(), Is.EqualTo(1));
+            Assert.That(renderer.sharedMaterial.GetTexture(Shadow), Is.Not.Null);
+            Assert.That(originals[0].GetTexture(Shadow), Is.Null);
+        }
+
+        // --- Falsifier 2: the second mesh assigns the opposite strength
+        // at each UV. Neither renderer should lose its own valid strip. ---
+        [Test]
+        public void AvatarWideConflictRetainsBothLocalParameterMaps()
+        {
+            Consent(Maps);
+            Shadows();
+            var child = new GameObject("other");
+            child.transform.SetParent(root.transform);
+            var copy = scope.Track(Object.Instantiate(mesh));
+            copy.uv = mesh.uv.Select(p => new Vector2(1 - p.x, p.y)).ToArray();
+            child.AddComponent<MeshFilter>().sharedMesh = copy;
+            var other = child.AddComponent<MeshRenderer>();
+            other.sharedMaterials = originals.Select(m => scope.Track(new Material(m))).ToArray();
+            var plan = Plan();
+            Assert.That(plan.Selection.ParameterBytes, Is.EqualTo(8));
+            Apply(plan);
+            Assert.That(renderer.sharedMaterials[1], Is.SameAs(renderer.sharedMaterial));
+            Assert.That(other.sharedMaterials[1], Is.SameAs(other.sharedMaterial));
+            Assert.That(other.sharedMaterial.GetTexture(Shadow),
+                Is.Not.SameAs(renderer.sharedMaterial.GetTexture(Shadow)));
+        }
+
         private void Animate(string property)
         {
             var clip = scope.Track(new AnimationClip { name = "Sparse control" });

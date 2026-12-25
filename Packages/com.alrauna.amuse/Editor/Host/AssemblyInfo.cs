@@ -5,4 +5,5 @@ using System.Runtime.CompilerServices;
 
 // The first-party Census collector and tests read capture evidence directly.
 [assembly: InternalsVisibleTo("Alrauna.Amuse.Research.Editor")]
+[assembly: InternalsVisibleTo("Alrauna.Amuse.Research.Build")]
 [assembly: InternalsVisibleTo("Alrauna.Amuse.Research.Tests.Editor")]

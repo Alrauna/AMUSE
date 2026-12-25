@@ -129,14 +129,21 @@ namespace Alrauna.Amuse.Editor.Host
                     if (action == NativeAction.Parameter)
                     {
                         if (materials.Length < 2) continue;
-                        var reason = Parameter(group.Indices, sources, out group.Pixels, out group.Value);
-                        if (reason != null) { Refuse(index, reason); continue; }
-                        if (group.Cost > budget.Parameter || group.Cost > budget.Extra)
+                        if (!OfferStrip(group) && group.Indices.Any(i => sources[i].Renderer != sources[index].Renderer))
                         {
-                            Refuse(index, "parameter map budget or Extra Memory below " + group.Cost + " bytes");
-                            continue;
+                            // One strip can fail on overlapping UVs even when
+                            // each renderer has a valid local representation.
+                            foreach (var part in group.Indices.GroupBy(i => sources[i].Renderer))
+                            {
+                                var local = new Candidate { Action = action, Map = NativeResponse.Mask };
+                                local.Indices.AddRange(part);
+                                var inputs = local.Indices.GroupBy(Source).ToArray();
+                                if (inputs.Length < 2 || inputs.Any(g => references[g.Key] != g.Count())) continue;
+                                local.MaterialSaving = inputs.Length - 1;
+                                OfferStrip(local);
+                            }
                         }
-                        group.Multiplier = Strength;
+                        continue;
                     }
                     if (action == NativeAction.Fold && group.Cost > budget.Extra)
                     {
@@ -161,6 +168,21 @@ namespace Alrauna.Amuse.Editor.Host
                     }
                     proposals.Add(group);
                 }
+            }
+
+            bool OfferStrip(Candidate group)
+            {
+                var reason = Parameter(group.Indices, sources, out group.Pixels, out group.Value);
+                if (reason == null && (group.Cost > budget.Parameter || group.Cost > budget.Extra))
+                    reason = "parameter map budget or Extra Memory below " + group.Cost + " bytes";
+                if (reason != null)
+                {
+                    Refuse(group.Indices[0], reason);
+                    return false;
+                }
+                group.Multiplier = Strength;
+                proposals.Add(group);
+                return true;
             }
 
             // Any one authored nonzero strength times a binary sample is
@@ -301,20 +323,26 @@ namespace Alrauna.Amuse.Editor.Host
 #endif
                 (SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D11 && SystemInfo.graphicsDeviceType != GraphicsDeviceType.Direct3D12))
                 return "unreviewed R8 filtering or readback backend";
-            var renderer = slots[indices[0]].Renderer;
-            var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
-            if (mesh == null || !mesh.isReadable || !mesh.HasVertexAttribute(VertexAttribute.TexCoord0) ||
-                mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) < 2 ||
-                mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord0) != VertexAttributeFormat.Float32 ||
-                renderer is MeshRenderer mr && mr.additionalVertexStreams != null)
-                return "missing or unsupported UV0 stream";
-            var uv = mesh.uv;
+            Mesh mesh = null;
+            Vector2[] uv = null;
             var points = new List<(Vector2, bool)>();
             var triangles = new List<int>();
             bool u = true, v = true, zero = false;
             foreach (int i in indices)
             {
                 var slot = slots[i];
+                var current = UnityRendererGeometryExtractor.SharedMeshOf(slot.Renderer);
+                if (current == null || slot.Renderer is MeshRenderer mr && mr.additionalVertexStreams != null)
+                    return "missing or unsupported UV0 stream";
+                if (current != mesh)
+                {
+                    mesh = current;
+                    if (!mesh.isReadable || !mesh.HasVertexAttribute(VertexAttribute.TexCoord0) ||
+                        mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0) < 2 ||
+                        mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord0) != VertexAttributeFormat.Float32)
+                        return "missing or unsupported UV0 stream";
+                    uv = mesh.uv;
+                }
                 var value = slot.Material.GetFloat(Strength);
                 if (value == 0) zero = true;
                 else if (strength == 0) strength = value;

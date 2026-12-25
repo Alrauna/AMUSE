@@ -27,10 +27,14 @@ namespace Alrauna.Amuse.Editor.Build
     {
         internal const string PassName = "AMUSE merge";
 
+        private static bool Consolidate(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer) =>
+            optimizer.MaterialMergingEnabled && optimizer.AllowDrawOrderChange &&
+            (optimizer.NormalizationQuality == 1 || optimizer.NormalizationQuality == 2);
+
         internal static bool NativeEnabled(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer) =>
             optimizer.NormalizeExact || optimizer.BakeNativeTextures || optimizer.ApproximateLighting || Limits(optimizer).Enabled ||
             optimizer._generateParameterMaps || optimizer._packNativeChannels || optimizer._foldStaticLayers ||
-            optimizer._simplifyStaticEffects;
+            optimizer._simplifyStaticEffects || Consolidate(optimizer);
 
         private static SemanticLimits Limits(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer settings) =>
             new SemanticLimits(settings.ApproximateLighting ? settings.LightingToleranceSteps : 0,
@@ -54,7 +58,7 @@ namespace Alrauna.Amuse.Editor.Build
                     budget, slots, offers, policies, existingPages), atlas, reserved, practicalStudy,
                 new NativeMapOptions(optimizer._generateParameterMaps, optimizer._allowNativeShaderWork,
                     optimizer._packNativeChannels, optimizer._foldStaticLayers, optimizer._simplifyStaticEffects,
-                    optimizer._allowApproximateRemoval));
+                    optimizer._allowApproximateRemoval), Consolidate(optimizer));
         }
 
         internal static void Execute(BuildContext context)
@@ -166,6 +170,7 @@ namespace Alrauna.Amuse.Editor.Build
                 native.Apply(avatarRoot, bindings, state.AmuseOwnedObjects,
                     () => optimizer != null && consent == MaterialSelection.Inputs(optimizer));
                 state.NativeAddedBytes = native.AddedBytes;
+                state.Observe?.Invoke(AmusePlatformFinishState.Boundary.AfterNative);
                 foreach (var line in native.Lines) AmuseReports.NativeLine(avatarRoot, line);
                 if (!optimizer.MaterialMergingEnabled)
                 {

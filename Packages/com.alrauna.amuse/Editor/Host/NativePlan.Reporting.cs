@@ -40,8 +40,9 @@ namespace Alrauna.Amuse.Editor.Host
                 group.Action == NativeAction.Parameter ||
                 group.Action == NativeAction.Fold || group.Action == NativeAction.Backlight || group.Action == NativeAction.Layer)
                 report.Append("Review: ");
-            report.Append(sources[first].Renderer.name).Append(group.Indices.Count == 1 ? " slot " : " slots ")
-                .AppendJoin(", ", group.Indices.Select(i => sources[i].SlotIndex)).Append(". ");
+            foreach (var part in group.Indices.GroupBy(i => sources[i].Renderer))
+                report.Append(part.Key.name).Append(part.Count() == 1 ? " slot " : " slots ")
+                    .AppendJoin(", ", part.Select(i => sources[i].SlotIndex)).Append(". ");
             if (group.Indices.Count > 1) report.Append(group.Indices.Count).Append(" slots share one stock material. ");
             var materialName = string.IsNullOrEmpty(material.name) ? material.shader.name : material.name;
             report.Append(CreatesMaterial(group) ? "Create " + materialName + " (AMUSE). " : "Reuse " + materialName + ". ");

@@ -90,7 +90,7 @@ namespace Alrauna.Amuse.Editor.Host
             Func<CommittedControllerGraphResult, MaterialPolicies> capture,
             Func<IReadOnlyList<MergeUseOutcome>, IReadOnlyList<SelectionCandidate>, MaterialPolicies, RetainedSelection> choose,
             IReadOnlyList<SelectionCandidate> atlas, ISet<int> reserved, bool practicalStudy,
-            NativeMapOptions maps = default)
+            NativeMapOptions maps = default, bool consolidate = false)
         {
             MergeUseCapture.RefreshAttestation();
             var nativeOnly = new Dictionary<int, string>();
@@ -111,6 +111,18 @@ namespace Alrauna.Amuse.Editor.Host
                 remapped = new HashSet<Renderer>();
                 foreach (var index in reserved) remapped.Add(slots[index].Renderer);
             }
+            // A shared identity can let a later mesh optimizer join draws.
+            // Keep dynamic and order-sensitive uses on the local proof path.
+            bool Across(int i)
+            {
+                var use = slots[i].Use;
+                var policy = plan.Policies[i];
+                return consolidate && policy.Quality > 0 && policy.Allows(Exclusion.Merge) &&
+                    !use.Blended && use.ZWrite && !use.Swapped && !nativeOnly.ContainsKey(i) &&
+                    use.AnimatedPropertyNames.Count == 0 && use.PropertyBlockSlots.Count == 0 &&
+                    !slots[i].Renderer.HasPropertyBlock();
+            }
+
             for (var i = 0; i < slots.Count; i++)
             {
                 if (reserved != null && reserved.Contains(i)) continue;
@@ -128,7 +140,7 @@ namespace Alrauna.Amuse.Editor.Host
                 var policy = plan.Policies[i];
                 if (!(exact && policy.Allows(Exclusion.Exact)) && !(bake && policy.Allows(Exclusion.Bake)) &&
                     !(limits.Enabled && policy.Quality > 0 && policy.Allows(Exclusion.Approximate)) &&
-                    !maps.Allowed(policy))
+                    !maps.Allowed(policy) && !Across(i))
                 {
                     plan.lines.Add("Kept " + Slot(slot) +
                         ". Check Material Protection and local quality.");
@@ -143,8 +155,9 @@ namespace Alrauna.Amuse.Editor.Host
             var samples = new NativeSamples();
             var textures = new NativeTextureSearch(options);
             HashSet<int> retained = null;
-            foreach (var row in eligible.GroupBy(i => (slots[i].Renderer, slots[i].Use.HeaderKey,
-                         plan.Policies[i].IsolatedGroup, plan.Policies[i].Quality, plan.Policies[i].Excluded)))
+            foreach (var row in eligible.GroupBy(i => (Scope: Across(i) ? -1 : slots[i].Use.RendererIndex,
+                         slots[i].Use.HeaderKey, plan.Policies[i].IsolatedGroup, plan.Policies[i].Quality,
+                         plan.Policies[i].Excluded, Remapped: remapped != null && remapped.Contains(slots[i].Renderer))))
             {
                 var members = row.ToList();
                 // A source retained by another branch cannot be credited here.
@@ -169,7 +182,7 @@ namespace Alrauna.Amuse.Editor.Host
                 if (maps.Allowed(policy))
                 {
                     var optionsForRow = maps;
-                    if (remapped != null && remapped.Contains(slots[members[0]].Renderer))
+                    if (row.Key.Remapped)
                     {
                         plan.lines.Add("Kept static UV map inputs on " + slots[members[0]].Renderer.name +
                             ": this renderer has an atlas UV rewrite.");
@@ -178,6 +191,19 @@ namespace Alrauna.Amuse.Editor.Host
                     }
                     plan.ProposeMaps(members, references, multiple, optionsForRow, limits, budget, samples, textures, proposals);
                 }
+                // Exact identity sharing costs no pixels and needs no native
+                // transformation permission. It competes with larger bakes.
+                if (multiple && row.Key.Scope == -1)
+                    foreach (var equal in members.GroupBy(i => slots[i].Use.LiveValueKey))
+                    {
+                        var first = slots[equal.First()];
+                        if (!equal.Any(i => slots[i].Renderer != first.Renderer)) continue;
+                        var saving = equal.Select(i => slots[i].Material).Distinct().Count() - 1;
+                        if (saving == 0) continue;
+                        var candidate = new Candidate { MaterialSaving = saving };
+                        candidate.Indices.AddRange(equal.OrderBy(i => plan.Policies[i].PreferenceRank));
+                        proposals.Add(candidate);
+                    }
             }
             plan.Select(proposals, choose, atlas);
             foreach (var index in eligible)
@@ -224,10 +250,10 @@ namespace Alrauna.Amuse.Editor.Host
             var lil = LilToonNative.Admits(Source(members[0]));
             var policy = Policies[members[0]];
             var tolerance = policy.Tolerance(limits.Lighting);
-            var refusals = new Dictionary<(string Input, string Reason), SortedSet<int>>();
+            var refusals = new Dictionary<(Renderer Renderer, string Input, string Reason), SortedSet<int>>();
             void Refuse(int index, string input, string reason)
             {
-                var key = (input, reason);
+                var key = (sources[index].Renderer, input, reason);
                 if (!refusals.TryGetValue(key, out var affected))
                     refusals.Add(key, affected = new SortedSet<int>());
                 affected.Add(sources[index].SlotIndex);
@@ -436,7 +462,7 @@ namespace Alrauna.Amuse.Editor.Host
                 }
             }
             foreach (var item in refusals)
-                lines.Add(item.Key.Input + " candidate on " + sources[members[0]].Renderer.name + " slot " +
+                lines.Add(item.Key.Input + " candidate on " + item.Key.Renderer.name + " slot " +
                     string.Join(", slot ", item.Value) + ": " + item.Key.Reason + ".");
         }
 
@@ -569,8 +595,8 @@ namespace Alrauna.Amuse.Editor.Host
                     shared: parameter ? 0 : group.MaterialSaving, workSaved: parameter ? -1 : simplified ? group.Indices.Count : 0,
                     tier: parameter ? 4 : group.Pixels != null ? 3 : group.Error > 0 ? 2 : group.Inputs != null ? 1 : 0, error: group.Error,
                     stockKeys: Enumerable.Repeat(group.Key, group.Indices.Count).ToArray(),
-                    originalUvRenderer: parameter || group.Action == NativeAction.Fold
-                        ? sources[first].Use.RendererIndex : (int?)null));
+                    originalUvRenderers: parameter || group.Action == NativeAction.Fold
+                        ? new HashSet<int>(group.Indices.Select(i => sources[i].Use.RendererIndex)) : null));
             }
             Selection = choose(projected, offers, Policies);
             FirstChange = lines.Count;
