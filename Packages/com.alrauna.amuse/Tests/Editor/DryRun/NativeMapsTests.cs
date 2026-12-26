@@ -323,6 +323,9 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
         public void InspectionRendersRealLayerCopiesAndDisposesBothImages()
         {
             VisibleLayers();
+            // Each single-slot preview must sample both layer columns.
+            // A solid triangle only gains extra edge colors when rescaled.
+            mesh.uv = mesh.vertices.Select(v => (Vector2)v).ToArray();
             var keys = originals.Select(MergeUseCapture.StockKey).ToArray();
             var scenes = UnityEditor.SceneManagement.EditorSceneManager.previewSceneCount;
             var beforeDirty = root.scene.isDirty;
@@ -336,8 +339,11 @@ namespace Alrauna.Amuse.Tests.Editor.DryRun
                 before = preview.Before;
                 after = preview.After;
                 Assert.That(after, Is.Not.SameAs(before));
-                Assert.That(before.GetPixels32().Distinct().Count(), Is.GreaterThan(2));
-                Assert.That(AtlasEndToEndTests.LargestChannelDifference(before.GetPixels32(), after.GetPixels32()),
+                var pixels = before.GetPixels32();
+                Assert.That(pixels.Distinct().Count(), Is.GreaterThan(2));
+                Assert.That(pixels.Any(p => p.r > p.b), Is.True, "The red second layer must be visible.");
+                Assert.That(pixels.Any(p => p.b > p.r), Is.True, "The blue third layer must be visible.");
+                Assert.That(AtlasEndToEndTests.LargestChannelDifference(pixels, after.GetPixels32()),
                     Is.LessThanOrEqualTo(1));
             }
             Assert.That(before == null && after == null, Is.True);

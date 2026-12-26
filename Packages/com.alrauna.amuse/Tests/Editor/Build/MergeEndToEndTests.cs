@@ -3628,8 +3628,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 var right = NewMeshRenderer(
                     root, "right", Track(NewQuadMesh()),
                     NewLilToon("draw order right", new Color(0.1f, 0.1f, 0.9f, 1f), 0f));
-                left.transform.position = new Vector3(-0.25f, 0f, 0f);
-                right.transform.position = new Vector3(0.25f, 0f, 0f);
+                // Identical projected triangles give an exact depth tie on
+                // both hardware and software rasterizers. Extend the bounds
+                // outward so Unity's coarse front-to-back sort distinguishes
+                // the two centers from either camera position.
+                var size = new Vector3(3f, 1f, 0f);
+                left.localBounds = new Bounds(new Vector3(-0.5f, 0.5f, 0f), size);
+                right.localBounds = new Bounds(new Vector3(1.5f, 0.5f, 0f), size);
 
                 var fromLeft = OverlapPixel(new Vector3(-3f, 0.5f, -4f));
                 var fromRight = OverlapPixel(new Vector3(3.5f, 0.5f, -4f));
