@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using UnityEditor;
 using UnityEngine;
@@ -18,6 +20,55 @@ namespace Alrauna.Amuse.Editor.Build
     {
         private const string MaterialSlotPrefix = "m_Materials.Array.data[";
 
+        internal static void CollectBatch(RendererBatch batch, List<CurveTransfer> transfers)
+        {
+            var animation = batch.Animation;
+            if (!animation.RequiresPatch) return;
+            string path = batch.Plan.Members[0].Path;
+            var type = batch.Survivor.GetType();
+            foreach (var member in batch.Plan.Members)
+            foreach (var track in animation.Capture.Tracks(member.Path))
+            {
+                if (track.Slot >= 0)
+                {
+                    int order = member.Orders[track.Slot];
+                    if (animation.Plan.Orders.Contains(order)) continue;
+                    int index = Enumerable.Range(0, batch.Groups.Count).Single(i => batch.Groups[i].Contains(order));
+                    if (track.Slot != index || path != member.Path)
+                        transfers.Add(new CurveTransfer(track.Clip, track.Binding,
+                            EditorCurveBinding.PPtrCurve(path, type, MaterialSlotPrefix + index + "]"), track.Keys));
+                    continue;
+                }
+                var kind = animation.Plan.Writer(member.Index, track.Property);
+                if (kind == SurfaceWriter.Static) throw new InvalidOperationException("An animated input lost its writer.");
+                var driver = kind == SurfaceWriter.Uniform ? null : animation.Plan.Driver(member.Index, track.Property);
+                var name = driver == null ? track.Property : driver.Name;
+                var destination = EditorCurveBinding.FloatCurve(path, type, "material." + name + track.Suffix);
+                transfers.Add(new CurveTransfer(track.Clip, track.Binding, destination, track.Curve));
+            }
+            if (animation.Tuples == null) return;
+            var replacements = Enumerable.Range(0, animation.Plan.TupleCount).Select(i => animation.Prepared[i]).ToArray();
+            var targets = animation.Sources[0];
+            foreach (var clip in animation.Clips)
+            {
+                var ordered = new List<SurfaceTrack>();
+                foreach (var slot in targets)
+                {
+                    var track = animation.Capture.Tracks(slot.Use.RendererPath).SingleOrDefault(t => t.Clip == clip && t.Slot == slot.SlotIndex);
+                    if (track != null) ordered.Add(track);
+                }
+                if (ordered.Count == 0) continue;
+                if (ordered.Count != targets.Length) throw new InvalidOperationException("A synchronized swap lost a member.");
+                var bindings = ordered.Select(t => t.Binding).ToArray();
+                var curve = TupleCurve(clip, bindings, animation.Tuples.TupleMaterialIdsByUse, replacements);
+                int output = Enumerable.Range(0, batch.Groups.Count).Single(i => batch.Groups[i].Contains(animation.Plan.Orders[0]));
+                var next = EditorCurveBinding.PPtrCurve(path, type, MaterialSlotPrefix + output + "]");
+                for (int i = 0; i < ordered.Count; ++i)
+                    transfers.Add(new CurveTransfer(clip, bindings[i], i == 0 ? next : (EditorCurveBinding?)null, ordered[i].Keys, curve));
+            }
+        }
+
+
         /// <summary>
         /// Rewrites the material slot curves of one swap group on
         /// <paramref name="rendererPath"/> (spec section 6.9, tuple
@@ -30,13 +81,14 @@ namespace Alrauna.Amuse.Editor.Build
         /// other times, or to materials that form no planned tuple,
         /// because the graph then differs from the one the plan read.
         /// </summary>
-        internal static void RewriteTupleSwaps(
+        internal static void CollectTupleSwaps(
             CommittedControllerGraphResult graph,
             string rendererPath,
             Type rendererType,
             int newSlot,
             IReadOnlyList<int> oldSlots,
-            IReadOnlyList<IReadOnlyList<int>> tupleMaterialIdsByUse)
+            IReadOnlyList<IReadOnlyList<int>> tupleMaterialIdsByUse,
+            IReadOnlyList<Material> replacements, List<CurveTransfer> transfers)
         {
             if (graph == null)
             {
@@ -77,8 +129,6 @@ namespace Alrauna.Amuse.Editor.Build
                     nameof(oldSlots));
             }
 
-            var writes = new List<(AnimationClip Clip, EditorCurveBinding[] Old, EditorCurveBinding New,
-                ObjectReferenceKeyframe[] Curve)>();
             var seen = new HashSet<AnimationClip>();
             foreach (var layer in graph.AvatarLayers)
             {
@@ -132,26 +182,12 @@ namespace Alrauna.Amuse.Editor.Build
                             " swap group.");
                     }
 
-                    writes.Add((
-                        clip,
-                        old,
-                        EditorCurveBinding.PPtrCurve(
-                            rendererPath, old[0].type, MaterialSlotPrefix + newSlot + "]"),
-                        TupleCurve(clip, old, tupleMaterialIdsByUse)));
+                    var next = EditorCurveBinding.PPtrCurve(rendererPath, old[0].type, MaterialSlotPrefix + newSlot + "]");
+                    var tuple = TupleCurve(clip, old, tupleMaterialIdsByUse, replacements);
+                    for (int i = 0; i < old.Length; ++i)
+                        transfers.Add(new CurveTransfer(clip, old[i], i == 0 ? next : (EditorCurveBinding?)null,
+                            AnimationUtility.GetObjectReferenceCurve(clip, old[i]), tuple));
                 }
-            }
-
-            foreach (var (clip, old, _, _) in writes)
-            {
-                foreach (var binding in old)
-                {
-                    AnimationUtility.SetObjectReferenceCurve(clip, binding, null);
-                }
-            }
-
-            foreach (var (clip, _, binding, curve) in writes)
-            {
-                AnimationUtility.SetObjectReferenceCurve(clip, binding, curve);
             }
         }
 
@@ -159,10 +195,10 @@ namespace Alrauna.Amuse.Editor.Build
         /// The one curve that swaps the merged slot in a clip: the key
         /// times of the old curves, each with the material of its tuple.
         /// </summary>
-        private static ObjectReferenceKeyframe[] TupleCurve(
+        internal static ObjectReferenceKeyframe[] TupleCurve(
             AnimationClip clip,
             EditorCurveBinding[] old,
-            IReadOnlyList<IReadOnlyList<int>> tupleMaterialIdsByUse)
+            IReadOnlyList<IReadOnlyList<int>> tupleMaterialIdsByUse, IReadOnlyList<Material> replacements)
         {
             var curves = new ObjectReferenceKeyframe[old.Length][];
             for (var position = 0; position < old.Length; position++)
@@ -208,6 +244,7 @@ namespace Alrauna.Amuse.Editor.Build
                         "The clip '" + clip.name + "' swaps a swap group to materials" +
                         " that form no planned tuple.");
                 }
+                if (replacements != null) curves[0][key].value = replacements[selected];
             }
 
             return curves[0];

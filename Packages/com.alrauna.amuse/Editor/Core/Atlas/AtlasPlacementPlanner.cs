@@ -92,9 +92,18 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
             return plans;
         }
 
+        internal static AtlasGroupPlan SurfaceLayout(ITextureFormatQueries formats, AtlasGroupKey key,
+            IReadOnlyList<CapturedAtlasUse> uses, IReadOnlyList<int> indices, MaterialPolicies policies,
+            int limit, int levels) => Layout(formats, key, uses, indices, null, policies, limit, levels, false);
+
         internal static AtlasGroupPlan ExactLayout(ITextureFormatQueries formats, AtlasGroupKey key,
             IReadOnlyList<CapturedAtlasUse> uses, IReadOnlyList<int> indices,
-            IReadOnlyList<List<AtlasIsland>> islands, MaterialPolicies policies, int limit, int levels)
+            IReadOnlyList<List<AtlasIsland>> islands, MaterialPolicies policies, int limit, int levels) =>
+            Layout(formats, key, uses, indices, islands, policies, limit, levels, true);
+
+        private static AtlasGroupPlan Layout(ITextureFormatQueries formats, AtlasGroupKey key,
+            IReadOnlyList<CapturedAtlasUse> uses, IReadOnlyList<int> indices,
+            IReadOnlyList<List<AtlasIsland>> islands, MaterialPolicies policies, int limit, int levels, bool exactTail)
         {
             var group = new GroupBuilder(key);
             for (int i = 0; i < indices.Count; i++)
@@ -111,7 +120,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
             }
             // A material slot cannot straddle pages. Dyadic extents retain
             // the same texel pitch and LOD gradient on every companion.
-            var plan = group.BuildPlan(formats, 1 << FloorLog2(limit), levels, exactTail: true);
+            var plan = group.BuildPlan(formats, 1 << FloorLog2(limit), levels, exactTail);
             if (islands != null && (plan.Pages.Count != 1 || plan.RefusedUses.Count != 0)) return null;
             return plan;
         }
@@ -251,7 +260,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                 for (var index = 0; index < companionIds.Length; index++)
                 {
                     companionIds[index] =
-                        use.Companions[index].SourceTextureInstanceId;
+                        use.Companions[index].PreparedSourceId;
                 }
 
                 if (island != null)
@@ -268,13 +277,13 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                 }
 
                 var key = (
-                    use.SourceTextureInstanceId,
+                    use.PreparedSourceId,
                     use.Sampler,
                     string.Join(",", companionIds));
                 if (!placementsByKey.TryGetValue(key, out var placement))
                 {
                     placement = new PlacementBuilder(
-                        use.SourceTextureInstanceId,
+                        use.PreparedSourceId,
                         use.Sampler,
                         use.SourceWidth,
                         use.SourceHeight,
@@ -313,7 +322,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                 foreach (var companion in groupCompanions)
                 {
                     var shift = companion.ScaleShift;
-                    var companionEdge = BlockEdgeOf(formats, companion.SourceFormat);
+                    var companionEdge = BlockEdgeOf(formats, companion.PreparedFormat);
                     gridEdge = Math.Max(gridEdge, companionEdge << shift);
                     var companionRatio = companion.Sampler.AnisoLevel == 0
                         ? 1
@@ -425,7 +434,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                     new AtlasPagePlanEntry(
                         width,
                         height,
-                        companion.SourceFormat,
+                        companion.PreparedFormat,
                         FloorLog2(Math.Max(width, height)) + 1,
                         placements, main.ExactTail));
             }
@@ -628,7 +637,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
 
                 foreach (var companion in companions)
                 {
-                    if (IsBc7(companion.SourceFormat) &&
+                    if (IsBc7(companion.PreparedFormat) &&
                         CrossesTheEdgeOnAClampAxis(
                             companion.Sampler, x0, x1, y0, y1))
                     {

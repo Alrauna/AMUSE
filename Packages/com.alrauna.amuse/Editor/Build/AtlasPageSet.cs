@@ -23,13 +23,14 @@ namespace Alrauna.Amuse.Editor.Build
             int sourceCount,
             long sourceBytes,
             IReadOnlyList<AtlasPageSetPage> pages,
-            IReadOnlyList<AtlasPageSetMember> members, bool islandLayout)
+            IReadOnlyList<AtlasPageSetMember> members, bool islandLayout, string surfaceSummary = "")
         {
             GroupIndex = groupIndex;
             ShaderRowName = shaderRowName;
             PageCount = pageCount;
             UseCount = useCount;
             IslandLayout = islandLayout;
+            SurfaceSummary = surfaceSummary;
             PageBytes = pageBytes;
             SourceCount = sourceCount;
             SourceBytes = sourceBytes;
@@ -46,6 +47,7 @@ namespace Alrauna.Amuse.Editor.Build
 
         internal int PageCount { get; }
         internal bool IslandLayout { get; }
+        internal string SurfaceSummary { get; }
 
         /// <summary>How many uses moved onto the pages of the set.</summary>
         internal int UseCount { get; }

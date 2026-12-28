@@ -78,12 +78,13 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(context));
             }
 
-            if (analysis.Plan.Groups.Count == 0)
+            if (analysis.Plan.Groups.Count == 0 && state.PreparedBatches == null)
             {
                 return;
             }
 
             Revalidate(context.AvatarRootObject, analysis);
+            state.PreparedBatches?.Validate(context.AvatarRootObject, state);
             var writes = CollectWrites(analysis);
             foreach (var write in writes)
             {
@@ -98,11 +99,16 @@ namespace Alrauna.Amuse.Editor.Build
                     PrepareMesh(write, prepared);
                 }
 
-                analysis.Selection.Revalidate(context.AvatarRootObject, analysis.Graph,
+                if (prepared.Count != 0) analysis.Selection.Revalidate(context.AvatarRootObject, analysis.Graph,
                     new HashSet<Renderer>(writes.Select(write => write.Renderer)),
                     prepared.Values.Select(owner => (owner.Source, owner.Clone)));
-                RewriteTupleCurves(analysis, writes);
-                RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes);
+                analysis.GeneratedPages?.Validate();
+                state.PreparedBatches?.Validate(context.AvatarRootObject, state);
+                var transfers = new List<CurveTransfer>();
+                CollectTupleCurves(analysis, writes, transfers);
+                RemapSlotCurves(context.AvatarRootObject, analysis.Graph, writes, transfers);
+                state.PreparedBatches?.CollectTransfers(transfers);
+                MergeCurvePatch.Prepare(context, analysis.Graph, transfers).Apply();
             }
             catch
             {
@@ -130,6 +136,7 @@ namespace Alrauna.Amuse.Editor.Build
                 write.Renderer.sharedMaterials = write.NewSlots;
             }
 
+            state.PreparedBatches?.Publish(state, replaced, keepAlive);
             ReplacedObjectCleanup.DestroyUnreferencedOwned(
                 state,
                 context.AvatarRootObject,
@@ -219,6 +226,7 @@ namespace Alrauna.Amuse.Editor.Build
                 var live = graph.Layers[i];
                 if (before.ControllerName != live.ControllerName || before.LayerIndex != live.LayerIndex ||
                     before.BlendingMode != live.BlendingMode || !ReferenceEquals(before.NestedRoot, live.NestedRoot) ||
+                    before.HasAvatarMask != live.HasAvatarMask ||
                     before.HasUnnormalizedDirectBlendTree != live.HasUnnormalizedDirectBlendTree ||
                     !before.Clips.SequenceEqual(live.Clips) || !before.Behaviours.SequenceEqual(live.Behaviours))
                     throw new InvalidOperationException("A committed merge layer changed after capture.");
@@ -235,7 +243,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             analysis.Policies.Revalidate(analysis.Artist.Capture(root, graph));
             MergeUseCapture.RefreshAttestation();
-            var outcomes = MergeUseCapture.Capture(root, graph, bindings);
+            var outcomes = MergeAnalysis.CaptureForMerge(root, graph, bindings, analysis.Policies, analysis.GeneratedPages);
             if (outcomes.Count != analysis.Outcomes.Count)
                 throw new InvalidOperationException("The merge slot count changed after capture.");
             for (var i = 0; i < outcomes.Count; i++)
@@ -386,7 +394,7 @@ namespace Alrauna.Amuse.Editor.Build
         private static void RemapSlotCurves(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
-            List<RendererWrite> writes)
+            List<RendererWrite> writes, List<CurveTransfer> transfers)
         {
             if (graph == null || graph.Refusal != AvatarAnimationRefusal.None)
             {
@@ -420,21 +428,19 @@ namespace Alrauna.Amuse.Editor.Build
                         continue;
                     }
 
-                    RemapClip(clip, writesOfPath);
+                    RemapClip(clip, writesOfPath, transfers);
                 }
             }
         }
 
         private static void RemapClip(
             AnimationClip clip,
-            Dictionary<string, List<RendererWrite>> writesOfPath)
+            Dictionary<string, List<RendererWrite>> writesOfPath, List<CurveTransfer> transfers)
         {
-            var moves =
-                new List<(EditorCurveBinding Old, EditorCurveBinding New,
-                    ObjectReferenceKeyframe[] Curve)>();
             foreach (var binding in AnimationUtility
                 .GetObjectReferenceCurveBindings(clip))
             {
+                if (transfers.Any(t => t.Clip == clip && t.Old.Equals(binding))) continue;
                 if (!writesOfPath.TryGetValue(binding.path, out var writes) ||
                     binding.type == null ||
                     !LiveAnimationObservation.TryParseMaterialSlotBinding(
@@ -480,21 +486,7 @@ namespace Alrauna.Amuse.Editor.Build
                     binding.path,
                     binding.type,
                     MaterialSlotPrefix + newSlot + "]");
-                moves.Add((
-                    binding,
-                    moved,
-                    AnimationUtility.GetObjectReferenceCurve(clip, binding)));
-            }
-
-            foreach (var move in moves)
-            {
-                AnimationUtility.SetObjectReferenceCurve(clip, move.Old, null);
-            }
-
-            foreach (var move in moves)
-            {
-                AnimationUtility.SetObjectReferenceCurve(
-                    clip, move.New, move.Curve);
+                transfers.Add(new CurveTransfer(clip, binding, moved, AnimationUtility.GetObjectReferenceCurve(clip, binding)));
             }
         }
 
@@ -549,9 +541,9 @@ namespace Alrauna.Amuse.Editor.Build
         /// slot remap that follows moves it to the new index with
         /// every other slot curve, so no moved curve lands on it.
         /// </summary>
-        private static void RewriteTupleCurves(
+        private static void CollectTupleCurves(
             MergeAnalysisResult analysis,
-            List<RendererWrite> writes)
+            List<RendererWrite> writes, List<CurveTransfer> transfers)
         {
             foreach (var write in writes)
             {
@@ -568,13 +560,13 @@ namespace Alrauna.Amuse.Editor.Build
                         oldSlots.Add(analysis.Uses[index].SlotIndex);
                     }
 
-                    MergeCurveRewrite.RewriteTupleSwaps(
+                    MergeCurveRewrite.CollectTupleSwaps(
                         analysis.Graph,
                         analysis.Uses[group.UseIndices[0]].RendererPath,
                         write.Renderer.GetType(),
-                        oldSlots[0],
+                        write.NewSlotOf[oldSlots[0]],
                         oldSlots,
-                        group.Tuples.TupleMaterialIdsByUse);
+                        group.Tuples.TupleMaterialIdsByUse, null, transfers);
                 }
             }
         }

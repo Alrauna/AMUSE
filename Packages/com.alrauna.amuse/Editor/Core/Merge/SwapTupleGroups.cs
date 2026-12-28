@@ -76,7 +76,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
                         continue;
                     }
 
-                    var group = GroupOf(uses, candidate);
+                    var group = CaptureTuples(uses, candidate);
                     if (group != null)
                     {
                         groups.Add(group);
@@ -163,7 +163,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
         /// The group of one candidate, its refusal when a clip swaps it
         /// only in part, or null when every key selects the defaults.
         /// </summary>
-        private static SwapTupleGroup GroupOf(IReadOnlyList<CapturedMergeUse> uses, List<int> members)
+        internal static SwapTupleGroup CaptureTuples(IReadOnlyList<CapturedMergeUse> uses, IReadOnlyList<int> members)
         {
             var keyed = new List<Dictionary<(string Clip, float Time), int>>(members.Count);
             foreach (var index in members)

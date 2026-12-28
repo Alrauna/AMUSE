@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using Alrauna.Amuse.Editor.Core;
 using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
 using Alrauna.Amuse.Editor.Semantics.Poiyomi;
@@ -104,7 +105,9 @@ namespace Alrauna.Amuse.Editor.Host
         internal static IReadOnlyList<MergeUseOutcome> Capture(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
-            IPlatformAnimatorBindings bindings, Dictionary<int, string> nativeOnly = null)
+            IPlatformAnimatorBindings bindings, Dictionary<int, string> nativeOnly = null,
+            GeneratedPageBindings generatedPages = null, ISet<int> outlineOrders = null,
+            MaterialPolicies? standardPolicies = null)
         {
             if (avatarRoot == null)
             {
@@ -114,6 +117,8 @@ namespace Alrauna.Amuse.Editor.Host
             // A null binding capability names the same fact as a refused
             // graph: the capture cannot observe animation, so every use
             // refuses. A null avatar root is a caller defect and throws.
+            if (standardPolicies.HasValue) StandardSourceAttestation.ClearMemo();
+            generatedPages?.Validate();
             var graphReady =
                 bindings != null &&
                 graph != null &&
@@ -169,6 +174,7 @@ namespace Alrauna.Amuse.Editor.Host
                 for (var slotIndex = 0; slotIndex < slots.Length; slotIndex++)
                 {
                     CapturedMergeUse use = null;
+                    bool outline = false;
                     MergeUseRefusal refusal;
                     string detail;
                     if (!graphReady)
@@ -197,8 +203,10 @@ namespace Alrauna.Amuse.Editor.Host
                             facts,
                             slots,
                             slotIndex,
-                            captureOrder,
-                            out use,
+                            captureOrder, generatedPages, outlineOrders?.Contains(captureOrder) == true,
+                            standardPolicies.HasValue && standardPolicies.Value[captureOrder].Quality > 0 &&
+                            standardPolicies.Value[captureOrder].Allows(Exclusion.Merge),
+                            out use, out outline,
                             out detail);
                     }
 
@@ -209,11 +217,12 @@ namespace Alrauna.Amuse.Editor.Host
                         use,
                         refusal,
                         slots[slotIndex],
-                        detail));
+                        detail, outline));
                     captureOrder++;
                 }
             }
 
+            generatedPages?.ValidateCapture(outcomes);
             return outcomes;
         }
 
@@ -292,9 +301,19 @@ namespace Alrauna.Amuse.Editor.Host
             RowOf(material, Array.Empty<string>(), Array.Empty<string>()).Name != null;
 
         private static Row RowOf(Material material, IReadOnlyList<string> animated,
-            IReadOnlyList<string> blockNames)
+            IReadOnlyList<string> blockNames) => RowOf(material, animated, blockNames, out _);
+
+        private static Row RowOf(Material material, IReadOnlyList<string> animated,
+            IReadOnlyList<string> blockNames, out string detail, bool outline = false, bool standard = false)
         {
+            detail = null;
             if (material == null || material.shader == null) return default;
+            if (standard && material.shader.name == "Standard")
+            {
+                if (!StandardSourceAttestation.TryAttest(material.shader)) return default;
+                detail = StandardStockMerge.Refusal(material);
+                return detail == null ? new Row("Standard", StandardStockMerge.RenderState, strict: true, drawsOneColorPass: false) : default;
+            }
             if (LilToonMergeModel.AdmitsRow(material,
                     UnityMaterialEvidenceCapture.CaptureWithoutPredicate, out var name))
             {
@@ -303,10 +322,12 @@ namespace Alrauna.Amuse.Editor.Host
                     LilToonMergeModel.DrawsOneColorPass(name));
             }
 
-            if (PoiyomiSourceAttestation.TryClassifyShaderName(material.shader.name, out _) &&
-                PoiyomiStockMerge.Admits(material, animated, blockNames))
+            if (PoiyomiSourceAttestation.TryClassifyShaderName(material.shader.name, out _))
             {
-                return new Row(material.shader.name, PoiyomiStockMerge.RenderState,
+                detail = outline ? PoiyomiOutline.Refusal(material, animated, blockNames) :
+                    PoiyomiStockMerge.RefusalDetail(material, animated, blockNames);
+                if (detail != null) return default;
+                return new Row(material.shader.name, outline ? PoiyomiOutline.RenderState : PoiyomiStockMerge.RenderState,
                     strict: true, drawsOneColorPass: false);
             }
 
@@ -457,11 +478,12 @@ namespace Alrauna.Amuse.Editor.Host
             RendererFacts facts,
             Material[] slots,
             int slotIndex,
-            int captureOrder,
-            out CapturedMergeUse use,
+            int captureOrder, GeneratedPageBindings generatedPages, bool outline, bool standard,
+            out CapturedMergeUse use, out bool admittedOutline,
             out string detail)
         {
             use = null;
+            admittedOutline = false;
             detail = string.Empty;
             var renderer = facts.Renderer;
             if (!(renderer is MeshRenderer) &&
@@ -534,11 +556,21 @@ namespace Alrauna.Amuse.Editor.Host
                 return MergeUseRefusal.MissingMaterial;
             }
 
-            use = CaptureUse(facts, material, slotIndex, submeshIndex, captureOrder);
+            var generated = generatedPages?.StateOf(renderer, slotIndex);
+            outline = outline && generated == null && material.shader != null &&
+                PoiyomiSourceAttestation.TryClassifyShaderName(material.shader.name, out _);
+            use = CaptureUse(facts, material, slotIndex, submeshIndex, captureOrder, out var rowDetail,
+                generatedState: generated, outline: outline, standard: standard);
+            admittedOutline = outline && use != null;
+            if (outline && use == null && material.GetFloat("_EnableOutlines") == 0)
+                use = CaptureUse(facts, material, slotIndex, submeshIndex, captureOrder, out rowDetail);
             if (use == null)
             {
-                detail = AtlasRefusalDetail.Shader(material.shader);
-                return RowRefusalOf(material);
+                var cause = standard && rowDetail != null && material.shader.name == "Standard"
+                    ? MergeUseRefusal.NoMergeModel : RowRefusalOf(material);
+                detail = cause == MergeUseRefusal.NoMergeModel && rowDetail != null
+                    ? rowDetail : AtlasRefusalDetail.Shader(material.shader);
+                return cause;
             }
 
             return MergeUseRefusal.None;
@@ -571,18 +603,26 @@ namespace Alrauna.Amuse.Editor.Host
             Material material,
             int slotIndex,
             int submeshIndex,
-            int captureOrder,
-            bool withSwaps = true)
+            int captureOrder, out string rowDetail,
+            bool withSwaps = true, IReadOnlyCollection<string> generatedState = null, bool outline = false, bool standard = false)
         {
             var renderer = facts.Renderer;
             var animated = facts.Animation.AnimatedMaterialPropertyNames;
             var blocks = PropertyBlockNamesOf(renderer, slotIndex, material.shader);
-            var row = RowOf(material, animated, blocks);
+            rowDetail = null;
+            var row = generatedState == null ? RowOf(material, animated, blocks, out rowDetail, outline, standard) :
+                new Row(material.shader.name, generatedState, strict: true, drawsOneColorPass: false);
             if (row.Name == null) return null;
 
             // Retain every key, including null and unadmitted references. Only
             // admitted materials supply evidence for a canonical swap tuple.
             var swapped = facts.Animation.SwappedSlots.Contains(slotIndex);
+            if (row.Name == "Standard" && (swapped || animated.Count != 0 || renderer.HasPropertyBlock() ||
+                facts.Mesh.GetIndexCount(submeshIndex) == 0))
+            {
+                rowDetail = StandardStockMerge.Unsupported;
+                return null;
+            }
             var keys = withSwaps && swapped ? facts.SwapKeysOf(slotIndex) : null;
             Dictionary<int, CapturedMergeUse> targets = null;
             if (keys != null)
@@ -590,7 +630,7 @@ namespace Alrauna.Amuse.Editor.Host
                 foreach (var pair in facts.SwapTargetsOf(slotIndex))
                 {
                     var target = CaptureUse(facts, pair.Value, slotIndex,
-                        submeshIndex, captureOrder, false);
+                        submeshIndex, captureOrder, out _, false, outline: outline);
                     if (target == null) continue;
                     targets ??= new Dictionary<int, CapturedMergeUse>();
                     targets.Add(pair.Key, target);
@@ -603,7 +643,8 @@ namespace Alrauna.Amuse.Editor.Host
                 submeshIndex,
                 facts.Path,
                 row.Name,
-                row.LiveKeyOf(material, renderer, slotIndex, animated),
+                generatedState == null ? row.LiveKeyOf(material, renderer, slotIndex, animated) :
+                    "owned:" + material.GetInstanceID() + ":" + StockKey(material),
                 HeaderKeyOf(material, row.Name, row.RenderState, row.Strict),
                 animated,
                 swapped,
@@ -621,6 +662,37 @@ namespace Alrauna.Amuse.Editor.Host
                 targets);
         }
 
+
+        internal static bool SurfaceAdmitted(MergeUseOutcome slot, AtlasUseOutcome atlas)
+        {
+            var use = slot.Use;
+            return StaticSurface(slot) && atlas.Use != null && use.CaptureOrder == atlas.Use.CaptureOrder &&
+                slot.Renderer == atlas.Renderer && slot.Material == atlas.Material && slot.SlotIndex == atlas.SlotIndex;
+        }
+
+        internal static bool AdmitsOutline(Material material) => PoiyomiOutline.Admits(material);
+
+        internal static bool StaticSurface(MergeUseOutcome slot) => SurfaceIngredient(slot, false);
+
+        internal static bool SurfaceIngredient(MergeUseOutcome slot, bool animation)
+        {
+            var use = slot.Use;
+            return use != null &&
+                !use.Blended && use.ZWrite && (animation || !use.Swapped && use.AnimatedPropertyNames.Count == 0) &&
+                use.PropertyBlockSlots.Count == 0 && (animation || !slot.Renderer.HasPropertyBlock()) &&
+                (LilToonNative.Admits(slot.Material) || (slot.Outline ? PoiyomiOutline.Admits(slot.Material) : PoiyomiNative.Surface(slot.Material)));
+        }
+        internal static string ParameterHeader(MergeUseOutcome slot, ParameterProjection projection)
+        {
+            if (!projection.BacklightKeyword && !projection.Outline) return slot.Use.HeaderKey;
+            var row = RowOf(slot.Material, slot.Use.AnimatedPropertyNames, slot.Use.PropertyBlockNames, out _, slot.Outline);
+            return HeaderKeyOf(slot.Material, row.Name, row.RenderState, true, projection);
+        }
+
+        internal static string ParameterKey(Material material, ParameterProjection projection) =>
+            new MaterialKeyWalker(NoSkippedTextures, NoDeadProperties, null, false, true,
+                parameters: projection).Walk(material);
+
         // No dead-value or stale-name exclusions on an equality-only row.
         // Keep invalid keywords too: a fallback shader can declare them.
         internal static string StockKey(Material material)
@@ -634,6 +706,7 @@ namespace Alrauna.Amuse.Editor.Host
         {
             LilToonSourceAttestation.ClearGatherMemo();
             PoiyomiSourceAttestation.ClearSourceHashMemo();
+            StandardSourceAttestation.ClearMemo();
         }
 
         internal static void RevalidateStockUse(MergeUseOutcome outcome)
@@ -669,7 +742,7 @@ namespace Alrauna.Amuse.Editor.Host
 
                 var blocks = PropertyBlockNamesOf(renderer, captured.SlotIndex, material.shader);
                 var animated = captured.AnimatedPropertyNames;
-                var row = RowOf(material, animated, blocks);
+                var row = RowOf(material, animated, blocks, out _, standard: captured.ShaderRowName == "Standard");
                 if (row.Name != captured.ShaderRowName ||
                     !blocks.SequenceEqual(captured.PropertyBlockNames) ||
                     HeaderKeyOf(material, row.Name, row.RenderState, row.Strict) != captured.HeaderKey ||
@@ -856,7 +929,7 @@ namespace Alrauna.Amuse.Editor.Host
             Material material,
             string rowName,
             IReadOnlyCollection<string> renderState,
-            bool keepInvalidKeywords)
+            bool keepInvalidKeywords, ParameterProjection parameters = null)
         {
             var builder = new StringBuilder(1024);
             builder.Append("row=").Append(rowName).Append('\n');
@@ -864,6 +937,7 @@ namespace Alrauna.Amuse.Editor.Host
             builder.Append("keywords=");
             foreach (var keyword in KeywordsOf(material, keepInvalidKeywords))
             {
+                if (parameters?.BacklightKeyword == true && keyword == "POI_BACKLIGHT") continue;
                 builder.Append(keyword).Append(' ');
             }
 
@@ -899,6 +973,7 @@ namespace Alrauna.Amuse.Editor.Host
             builder.Append("state=");
             foreach (var property in renderState)
             {
+                if (parameters?.Outline == true && property == "_EnableOutlines") continue;
                 var index = shader.FindPropertyIndex(property);
                 if (index < 0)
                 {

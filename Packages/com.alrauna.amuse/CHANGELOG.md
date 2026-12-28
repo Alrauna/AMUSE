@@ -5,11 +5,15 @@ All notable changes to AMUSE are documented in this file.
 ## [Unreleased]
 
 ### Changed
+- 2026-12-27. Normal and Aggressive can share materials without joining renderers. Clothing switches stay independent. The report separates assigned materials from slot savings. A direct join can replace a complete predicted d4rk group. Poiyomi outline refusals name the failed check.
 - 2026-12-23. AMUSE supports NDMF 1.15.4 without a version prompt. Native material changes now support Poiyomi Toon 10.0.32 Main. Alpha separation reads committed animation curves once per build instead of once per renderer.
 - 2026-12-21. Material merging now uses stock shaders only. AMUSE no longer creates texture arrays, shader tables or material IDs. Only Atlasing can create atlas pages.
 - 2026-12-21. Presets use schema 7. Native material sharing, backlight and shadow mask baking, and bounded monochrome lighting changes are separate experimental options. Each starts off. Presets set the quality level but not your permissions or lighting limit.
 
 ### Added
+- 2026-12-27. AMUSE can reuse identical static opaque Unity Standard materials on Windows Editors 2022.3.22f1 and 6000.0.67f1.
+- 2026-12-26. Normal and Aggressive can combine opaque materials with different static tints, shadow masks or backlight textures. Base and Fallback RGB and Generate Merge Shaders are independent choices. Both start off. Poiyomi refusals now name the first unsupported setting.
+- 2026-12-26. Map Shader Settings lets merged parts keep different static sliders and colors in a small texture. Matching textures need no atlas. Allow Simpler Fallback controls what happens when VRChat blocks the shader. Both choices start off.
 - 2026-12-21. Show Material Transformations now compares before and after views of individual slots. The preview and build report distinguish direct and conditional savings, show accepted differences, generated maps and removed effects, and explain refusals.
 - 2026-12-21. Added experimental native approximation limits, texture processing, channel packing, shadow parameter maps, static layer folding and effect simplification. These permissions start off. Presets never authorize streaming loss.
 - 2026-12-21. Added material and branch protection, selection objectives, search effort and a parameter map allowance inside Extra Memory. Atlasing can pack separated UV islands where lower mip levels are also exact.

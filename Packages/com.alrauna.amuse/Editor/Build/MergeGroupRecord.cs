@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Alrauna.Amuse.Editor.Core.Merge;
 using UnityEngine;
 
@@ -16,13 +17,16 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<(Renderer Renderer, int Slot, Material Material)>
                 uses,
             long addedBytes,
-            int rendererParts, int canonicalIndex)
+            int rendererParts, int canonicalIndex, int destination = -1, int removedRenderers = 0)
         {
             Mode = mode;
             ShaderRowName = shaderRowName ??
                 throw new ArgumentNullException(nameof(shaderRowName));
             Uses = uses ?? throw new ArgumentNullException(nameof(uses));
             AddedBytes = addedBytes;
+            Destination = destination;
+            RemovedRenderers = removedRenderers;
+            Labels = uses.Select(u => u.Renderer != null ? u.Renderer.name : "a removed renderer").ToArray();
             CanonicalIndex = canonicalIndex;
             DirectSlotReduction = uses.Count - rendererParts;
             ConditionalSlotReduction = rendererParts - 1;
@@ -32,8 +36,16 @@ namespace Alrauna.Amuse.Editor.Build
                 OrderReview = "Review draw order: joining nonadjacent slots may change overlapping surfaces at equal depth.";
                 break;
             }
+            if (uses.Count > 0 && uses[0].Material != null && uses[0].Material.HasProperty("_EnableOutlines") &&
+                !uses[0].Material.HasProperty("_AmuseOutline0") && uses.All(u => u.Material != null &&
+                    u.Material.HasProperty("_EnableOutlines") && u.Material.GetFloat("_EnableOutlines") == 1))
+                OrderReview = (OrderReview == null ? "" : OrderReview + " ") +
+                    "All parts keep Poiyomi outlines. Merging outline passes can change which edge shows where parts overlap.";
         }
 
+        internal int Destination { get; }
+        internal int RemovedRenderers { get; }
+        internal IReadOnlyList<string> Labels { get; }
         internal int CanonicalIndex { get; }
         internal string OrderReview { get; }
 

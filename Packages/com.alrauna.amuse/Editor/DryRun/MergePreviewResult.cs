@@ -22,13 +22,27 @@ namespace Alrauna.Amuse.Editor.DryRun
             int mergedSlotCount,
             IReadOnlyList<MergeGroupRecord> groups,
             IReadOnlyList<MergeUseRefusalRecord> refusals,
-            NativePlan native = null)
+            NativePlan native = null, ParameterSelection parameters = null)
         {
             NativeLines = native?.Lines ?? Array.Empty<string>();
             NativeSlots = native?.ChangedSlots() ?? Array.Empty<(Renderer, int, Material)>();
             NativeBytes = native?.AddedBytes ?? 0;
             FirstChange = native?.FirstChange ?? 0;
             ChangeCount = native?.ChangeCount ?? 0;
+            parameters ??= ParameterSelection.Empty;
+            MappedParameterBytes = parameters.Bytes;
+            ParameterLines = new List<string>(ParameterOffers.Lines(parameters, false)).AsReadOnly();
+            var slots = new List<(Renderer, int, Material)>();
+            foreach (var offer in parameters.Winners)
+                if (!offer.SwapOnly)
+                foreach (int order in offer.Orders)
+                {
+                    var slot = parameters.Slots[order];
+                    var use = (slot.Renderer, slot.SlotIndex, slot.Material);
+                    slots.Add(use);
+                    mappedGroups.Add(use, offer.Group);
+                }
+            ParameterSlots = slots.AsReadOnly();
             foreach (var group in groups)
             {
                 DirectSlots += group.DirectSlotReduction;
@@ -53,6 +67,11 @@ namespace Alrauna.Amuse.Editor.DryRun
         internal int FirstChange { get; }
         internal int ChangeCount { get; }
         internal IReadOnlyList<string> NativeLines { get; }
+        internal IReadOnlyList<string> ParameterLines { get; }
+        internal long MappedParameterBytes { get; }
+        internal IReadOnlyList<(Renderer Renderer, int Slot, Material Material)> ParameterSlots { get; }
+        private readonly Dictionary<(Renderer, int, Material), int> mappedGroups = new();
+        internal bool MappedGroup((Renderer, int, Material) use, out int group) => mappedGroups.TryGetValue(use, out group);
 
         internal int SlotCount { get; }
 
@@ -101,7 +120,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             int mergedSlotCount,
             IReadOnlyList<MergeGroupRecord> groups,
             IReadOnlyList<MergeUseRefusalRecord> refusals,
-            NativePlan native = null)
+            NativePlan native = null, ParameterSelection parameters = null)
         {
             return new MergePreviewResult(
                 null,
@@ -109,7 +128,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                 slotCount,
                 mergedSlotCount,
                 groups,
-                refusals, native);
+                refusals, native, parameters);
         }
     }
 }

@@ -18,7 +18,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
     {
         internal static bool Admits(Material m) => Admits(m, out _);
 
-        private static bool Admits(Material m, out LilToonSourceEvidence source)
+        internal static bool Admits(Material m, out LilToonSourceEvidence source)
         {
             source = null;
             const string stamp = LilToonSourceAttestation.ShaderFormatVersionProperty;
@@ -187,6 +187,21 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             // An unbound strength map is white at every derivative.
             if (m.GetTexture("_ShadowStrengthMask") == null) yield return "_ShadowStrengthMaskLOD";
         }
+
+        internal static bool SurfaceInput(Material m, LilToonSourceEvidence source, string property)
+        {
+            var features = source.CompiledFeatures;
+            if (property == "_ShadowStrengthMask")
+                return m.GetFloat("_UseShadow") == 1 && m.GetFloat("_ShadowMaskType") == 0 &&
+                    m.GetFloat("_ShadowStrengthMaskLOD") == 0 && features.Contains("LIL_FEATURE_SHADOW") &&
+                    features.Contains("LIL_FEATURE_ShadowStrengthMask");
+            return property == "_BacklightColorTex" && m.GetFloat("_UseBacklight") == 1 &&
+                features.Contains("LIL_FEATURE_BACKLIGHT") && features.Contains("LIL_FEATURE_BacklightColorTex");
+        }
+
+        internal static bool Tint(Material m) => m.GetVector("_MainTexHSVG").Equals(new Vector4(0, 1, 1, 1)) &&
+            m.GetFloat("_MainGradationStrength") == 0 && m.GetTexture("_MainColorAdjustMask") == null &&
+            m.GetFloat("_UseMain2ndTex") == 0 && m.GetFloat("_UseMain3rdTex") == 0;
 
         internal static IEnumerable<(string Color, string Texture, bool Mask)> Bakes(Material m)
         {

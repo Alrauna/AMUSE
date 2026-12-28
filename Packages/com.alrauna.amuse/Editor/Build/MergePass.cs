@@ -27,7 +27,7 @@ namespace Alrauna.Amuse.Editor.Build
     {
         internal const string PassName = "AMUSE merge";
 
-        private static bool Consolidate(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer) =>
+        internal static bool Consolidate(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer) =>
             optimizer.MaterialMergingEnabled && optimizer.AllowDrawOrderChange &&
             (optimizer.NormalizationQuality == 1 || optimizer.NormalizationQuality == 2);
 
@@ -45,17 +45,18 @@ namespace Alrauna.Amuse.Editor.Build
             CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, ArtistPolicyCapture artist = null,
             long spent = 0, IReadOnlyList<SelectionCandidate> atlas = null,
             ISet<int> reserved = null, long pageLimit = long.MaxValue,
-            IReadOnlyDictionary<int, string> existingPages = null, bool practicalStudy = false)
+            IReadOnlyDictionary<int, string> existingPages = null, bool practicalStudy = false, long parameterSpent = 0,
+            IReadOnlyDictionary<int, RendererBatch> batches = null, ISet<int> batchOrders = null)
         {
             artist ??= new ArtistPolicyCapture();
-            var budget = MaterialSelection.Budget(optimizer, graph, SettingsOf(optimizer, spent).ExtraMemoryBytes, pageLimit);
+            var budget = MaterialSelection.Budget(optimizer, graph, SettingsOf(optimizer, spent).ExtraMemoryBytes, pageLimit, parameterSpent);
             return NativePlan.Analyze(optimizer.gameObject, graph, bindings, optimizer.NormalizeExact,
                 optimizer.BakeNativeTextures, Limits(optimizer),
                 new NativeTextureOptions(optimizer._allowResampling, optimizer._allowDownscaling,
                     optimizer._allowRecompression, optimizer._allowStreamingLoss),
                 budget, current => artist.Capture(optimizer.gameObject, current),
                 (slots, offers, policies) => MaterialSelection.Choose(optimizer, graph, bindings, artist,
-                    budget, slots, offers, policies, existingPages), atlas, reserved, practicalStudy,
+                    budget, slots, offers, policies, existingPages, batches, batchOrders), atlas, reserved, practicalStudy,
                 new NativeMapOptions(optimizer._generateParameterMaps, optimizer._allowNativeShaderWork,
                     optimizer._packNativeChannels, optimizer._foldStaticLayers, optimizer._simplifyStaticEffects,
                     optimizer._allowApproximateRemoval), Consolidate(optimizer));
@@ -87,15 +88,20 @@ namespace Alrauna.Amuse.Editor.Build
                     "AMUSE merge pass ran before the barrier pass.");
             }
 
-            var optimizer = AmusePlatformFinishPass.ActivatedOptimizer(
-                context);
-            if (optimizer == null)
+            try
             {
-                return;
+                state.GeneratedPages?.Validate();
+                state.PreparedBatches?.Validate(context.AvatarRootObject, state);
+                var optimizer = AmusePlatformFinishPass.ActivatedOptimizer(context);
+                if (optimizer == null) return;
+                ExecuteMerge(context, state, optimizer);
+                ReportFootprint(context, state);
             }
-
-            ExecuteMerge(context, state, optimizer);
-            ReportFootprint(context, state);
+            finally
+            {
+                state.PreparedBatches?.Release(state);
+                state.PreparedBatches = null;
+            }
         }
 
         /// <summary>
@@ -162,11 +168,15 @@ namespace Alrauna.Amuse.Editor.Build
                 return;
             }
 
+            // Do not mutate other native slots before checking for late animation
+            // or a new material writer on any generated output.
+            if (state.GeneratedPages != null)
+                MergeAnalysis.CaptureForMerge(avatarRoot, graph, bindings, state.ArtistPolicy.Capture(avatarRoot, graph), state.GeneratedPages);
             if (NativeEnabled(optimizer))
             {
                 var consent = MaterialSelection.Inputs(optimizer);
-                var native = NativeOf(optimizer, graph, bindings, state.ArtistPolicy, state.AtlasAddedBytes,
-                    reserved: state.AtlasedSlots);
+                var native = NativeOf(optimizer, graph, bindings, state.ArtistPolicy, state.AtlasAddedBytes + (state.PreparedBatches?.ReservedMeshBytes ?? 0),
+                    reserved: state.AtlasedSlots, parameterSpent: state.MappedParameterBytes, batchOrders: state.PreparedBatches?.Orders);
                 native.Apply(avatarRoot, bindings, state.AmuseOwnedObjects,
                     () => optimizer != null && consent == MaterialSelection.Inputs(optimizer));
                 state.NativeAddedBytes = native.AddedBytes;
@@ -186,9 +196,11 @@ namespace Alrauna.Amuse.Editor.Build
             }
             var d4rk = CaptureD4rk(avatarRoot, bindings, state.Lifecycle.BuildPath);
             state.D4rkSharingLimit = SharingLimitOf(d4rk.Presence);
-            var settings = SettingsOf(optimizer, state.AtlasAddedBytes + state.NativeAddedBytes);
+            var settings = SettingsOf(optimizer, state.AtlasAddedBytes + state.NativeAddedBytes +
+                (state.PreparedBatches?.ReservedMeshBytes ?? 0));
             var analysis = MergeAnalysis.Analyze(
-                avatarRoot, graph, bindings, settings, d4rk, artist: state.ArtistPolicy);
+                avatarRoot, graph, bindings, settings, d4rk, artist: state.ArtistPolicy,
+                generatedPages: state.GeneratedPages, reservedOrders: state.PreparedBatches?.Orders);
             state.MergeSlotCount = analysis.Outcomes.Count;
             foreach (var refusal in analysis.Refusals)
             {
@@ -254,6 +266,7 @@ namespace Alrauna.Amuse.Editor.Build
             var after = AvatarFootprint.Capture(context.AvatarRootObject, finalGraph);
             if (state.NativeAddedBytes == 0 && state.AtlasAddedBytes == 0 && state.MergeAddedBytes == 0 &&
                 after.MaterialSlotCount == before.MaterialSlotCount &&
+                after.DistinctMaterialCount == before.DistinctMaterialCount &&
                 after.TextureBytes == before.TextureBytes &&
                 after.SwapOnlyBytes == before.SwapOnlyBytes &&
                 after.MeshBytes == before.MeshBytes &&

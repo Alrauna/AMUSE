@@ -166,6 +166,15 @@ namespace Alrauna.Amuse.Tests.Editor
         [TestCase("lightingToleranceSteps", "8")]
         [TestCase("allowAddedShaderWork", "false")]
         [TestCase("allowNativeShaderWork", "true")]
+        [TestCase("generateMergeShaders", "true")]
+        [TestCase("mapShaderSettings", "true")]
+        [TestCase("allowSimplerFallback", "true")]
+        [TestCase("mergeAnimatedInputs", "true")]
+        [TestCase("joinCompatibleRenderers", "true")]
+        [TestCase("mergePoiyomiOutlines", "true")]
+        [TestCase("consolidateTextureInputs", "true")]
+        [TestCase("allowSimplerFallbackImages", "true")]
+        [TestCase("baseFallbackRgbSteps", "8")]
         public void NativeConsentAndObsoleteSettingsAreNotPresetFields(string key, string value)
         {
             var json = WithSettings("\"settings\": {",

@@ -31,6 +31,17 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                     (row.NormalizedSourceHash == Main10029 || row.NormalizedSourceHash == Main10032));
         }
 
+        internal static string OutlineSurfaceRefusal(Material material)
+        {
+            if (!PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) || row.NormalizedSourceHash != Main10032)
+                return "The outline needs the verified Poiyomi 10.0.32 Main shader.";
+            return OpaqueRefusal(material) ?? (material.GetTag("VRCFallback", false, string.Empty) is "" or "Standard" or "Hidden"
+                ? null : "The outline fallback is not supported.");
+        }
+
+        internal static bool Surface(Material material) => Admits(material) && Opaque(material) &&
+            PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) && row.NormalizedSourceHash == Main10032;
+
         // _RimColor feeds only the _RIMSTYLE_LILTOON branch. The Study
         // may ignore secondary fallback RGB, never its alpha or base color.
         internal static bool RimInactive(Material m, Func<string, bool> written) =>
@@ -110,7 +121,20 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
 
         private static bool Binary(float value) => value == 0 || value == 1;
 
-        private static bool MultilayerOnly(Material m)
+        internal static bool SurfaceInput(Material m, string name) =>
+            m.GetFloat(name + "UV") == 0 && m.GetVector(name + "Pan").Equals(Vector4.zero) &&
+            (name == "_ShadowStrengthMask" ? m.GetFloat("_ShadowMaskType") == 0 && m.GetFloat("_ShadingEnabled") == 1 &&
+                m.IsKeywordEnabled("VIGNETTE_MASKED") && m.GetFloat("_LightingMode") == 1 && MultilayerOnly(m) :
+                name == "_BacklightColorTex" && m.GetFloat("_BacklightEnabled") == 1 && m.IsKeywordEnabled("POI_BACKLIGHT"));
+
+        internal static bool Tint(Material m) => m.GetFloat("_ColorThemeIndex") == 0 &&
+            m.GetFloat("_MainColorAdjustToggle") == 0 && !m.IsKeywordEnabled("COLOR_GRADING_HDR") &&
+            m.GetFloat("_BackFaceEnabled") == 0 && !m.IsKeywordEnabled("POI_BACKFACE") &&
+            m.GetFloat("_VideoEffectsEnable") == 0 && !m.IsKeywordEnabled("POI_VIDEO_EFFECTS") &&
+            m.GetFloat("_DecalEnabled") == 0 && m.GetFloat("_DecalEnabled1") == 0 &&
+            m.GetFloat("_DecalEnabled2") == 0 && m.GetFloat("_DecalEnabled3") == 0;
+
+        internal static bool MultilayerOnly(Material m)
         {
             const string multilayer = "_LIGHTINGMODE_MULTILAYER_MATH";
             if (!m.IsKeywordEnabled(multilayer)) return false;
@@ -120,10 +144,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             return true;
         }
 
-        private static bool Opaque(Material m) => m.GetFloat(PoiyomiProperties.Mode) == 0 &&
-            m.GetFloat(PoiyomiProperties.AlphaForceOpaque) == 1 &&
-            m.GetFloat(PoiyomiProperties.AlphaToCoverage) == 0 &&
-            m.GetFloat("_BSSEnabled") == 0 && !m.IsKeywordEnabled("POIBS_ENABLE");
+        private static bool Opaque(Material m) => OpaqueRefusal(m) == null;
+
+        private static string OpaqueRefusal(Material m)
+        {
+            if (m.GetFloat(PoiyomiProperties.Mode) != 0) return "The outline needs opaque mode.";
+            if (m.GetFloat(PoiyomiProperties.AlphaForceOpaque) != 1) return "The outline needs forced opacity.";
+            if (m.GetFloat(PoiyomiProperties.AlphaToCoverage) != 0) return "The outline cannot use alpha to coverage.";
+            if (m.GetFloat("_BSSEnabled") != 0 || m.IsKeywordEnabled("POIBS_ENABLE")) return "The outline cannot use BSS.";
+            return null;
+        }
 
         internal static IEnumerable<string> Scalars(Material m)
         {

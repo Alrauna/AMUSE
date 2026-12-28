@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Core.Merge;
@@ -75,6 +76,16 @@ namespace Alrauna.Amuse.Editor.Host
                 Sampler = new AtlasSamplerFacts(FilterMode.Bilinear, UnityEngine.TextureWrapMode.Repeat,
                     UnityEngine.TextureWrapMode.Repeat, 0, 0);
                 WrapW = UnityEngine.TextureWrapMode.Repeat;
+            }
+
+            internal Settings(ParameterLayout layout)
+            {
+                Image = (layout.Width, layout.Height, 1, layout.Encoding == ParameterEncoding.Unorm8
+                    ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.R16G16B16A16_SFloat, false);
+                Limit = (true, string.Empty);
+                Sampler = new AtlasSamplerFacts(FilterMode.Point, UnityEngine.TextureWrapMode.Clamp,
+                    UnityEngine.TextureWrapMode.Clamp, 0, 0);
+                WrapW = UnityEngine.TextureWrapMode.Clamp;
             }
 
             internal Settings(in Settings original, int width, int height, int mips, GraphicsFormat format)
@@ -174,7 +185,7 @@ namespace Alrauna.Amuse.Editor.Host
                 if (!request.done || request.hasError || request.layerCount != 1 ||
                     request.width != width || request.height != height) return false;
 
-                var size = width * height * (texture.format == TextureFormat.R8 ? 1 : 4);
+                var size = checked((int)UnityTextureFormats.Instance.TextureBytes(width, height, texture.graphicsFormat, 1));
                 var actual = request.GetData<byte>().AsReadOnlySpan();
                 if (size > data.Length || actual.Length != size) return false;
                 if (copyFromGpu) actual.CopyTo(data);
@@ -216,7 +227,33 @@ namespace Alrauna.Amuse.Editor.Host
         internal bool SameOutput(NativePixels other) =>
             other != null && _settings.Matches(other._settings) && _data.AsSpan().SequenceEqual(other._data);
 
-        internal Texture2D Create()
+        internal static NativePixels FromParameters(ParameterLayout layout) =>
+            new NativePixels(new Settings(layout), layout.Payload.ToArray());
+
+        internal static bool ParameterStorage(GraphicsFormat format) => SystemInfo.supportsAsyncGPUReadback &&
+            SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 &&
+            (format == GraphicsFormat.R8G8B8A8_UNorm || format == GraphicsFormat.R16G16B16A16_SFloat) &&
+#if UNITY_6000_0_OR_NEWER
+            SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.ReadPixels) &&
+            SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Sample);
+#else
+            SystemInfo.IsFormatSupported(format, FormatUsage.ReadPixels) && SystemInfo.IsFormatSupported(format, FormatUsage.Sample);
+#endif
+
+        internal bool TryCreateParameters(out Texture2D texture)
+        {
+            texture = null;
+            if (!ParameterStorage(_settings.Image.Format)) return false;
+            texture = Create(true);
+            return texture != null;
+        }
+
+        internal bool MatchesParameters(Texture2D table) => table != null && !table.streamingMipmaps &&
+            table.activeMipmapLimit == 0 && _settings.Matches(new Settings(table)) && MatchesGpu(table, _data);
+
+        internal Texture2D Create() => Create(false);
+
+        private Texture2D Create(bool parameters)
         {
             var image = _settings.Image;
             var limit = _settings.Limit;
@@ -240,6 +277,20 @@ namespace Alrauna.Amuse.Editor.Host
                 output.anisoLevel = sampler.AnisoLevel;
                 output.mipMapBias = sampler.MipBias;
 
+                if (parameters)
+                {
+                    if (!_settings.Matches(new Settings(output)) || output.streamingMipmaps || output.activeMipmapLimit != 0 ||
+                        !output.GetRawTextureData<byte>().AsReadOnlySpan().SequenceEqual(_data))
+                        throw new InvalidOperationException("Settings texture storage changed during creation.");
+                    if (!MatchesGpu(output, _data))
+                    {
+                        UnityEngine.Object.DestroyImmediate(output);
+                        return null;
+                    }
+                    output.Apply(false, true);
+                    if (!MatchesParameters(output)) throw new InvalidOperationException("Settings changed after upload.");
+                    return output;
+                }
                 if (format == TextureFormat.R8)
                 {
                     ValidateStrip(output);

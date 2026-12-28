@@ -32,7 +32,7 @@ namespace Alrauna.Amuse.Editor.Host
                 {
                     // One output per renderer, regardless of the number of
                     // groups. The largest submesh cannot duplicate itself.
-                    vertices += indices - largest;
+                    vertices = UpperBound(mesh, indices, largest);
                     if (mesh.GetVertexAttributeFormat(VertexAttribute.TexCoord0) != VertexAttributeFormat.Float32)
                         stride += 4 * mesh.GetVertexAttributeDimension(VertexAttribute.TexCoord0);
                     wide |= MeshIndexLimits.Requires32BitIndices(vertices);
@@ -46,6 +46,20 @@ namespace Alrauna.Amuse.Editor.Host
                 }
                 return vertices * stride + indices * (wide ? 4 : 2) + mesh.bindposeCount * 64L;
             }
+        }
+
+        private static long UpperBound(Mesh mesh, long indices, long largest) => checked(mesh.vertexCount + indices - largest);
+
+        internal static long RowBytes(Mesh mesh)
+        {
+            long indices = 0, largest = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++)
+            {
+                long count = mesh.GetIndexCount(s);
+                indices = checked(indices + count);
+                largest = Math.Max(largest, count);
+            }
+            return checked(4 * UpperBound(mesh, indices, largest));
         }
 
         // A stock clone replaces all its shared renderer bindings together.

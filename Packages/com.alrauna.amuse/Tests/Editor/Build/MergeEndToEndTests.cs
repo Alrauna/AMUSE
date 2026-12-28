@@ -157,6 +157,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     .FirstOrDefault();
                 context.GetState<MergeEndToEndProbe>().MeshBeforeMerge =
                     UnityRendererGeometryExtractor.SharedMeshOf(renderer);
+                context.GetState<MergeEndToEndProbe>().Before = context.AvatarRootObject
+                    .GetComponentsInChildren<MeshRenderer>(true).SelectMany(r => r.sharedMaterials).ToArray();
             }
         }
 
@@ -167,6 +169,110 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public sealed class MergeEndToEndProbe
         {
             internal Mesh MeshBeforeMerge;
+            internal Material[] Before;
+        }
+
+        [Test]
+        public void ARefusedStandardSiblingLeavesBothExactPairsAvailable()
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("Mixed", extraMemoryMegabytes: 8);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                JsonUtility.FromJsonOverwrite("{\"_allowDrawOrderChange\":true,\"_normalizationQuality\":1}",
+                    root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
+                var standard = Track(new Material(Shader.Find("Standard")));
+                var invalid = Track(new Material(standard));
+                invalid.SetFloat("_ZWrite", 0);
+                var pair = NewMeshRenderer(root, "Standard", Track(NewSplitQuadMesh(3)),
+                    standard, Track(new Material(standard)), invalid);
+                var toon = NewHiddenFallbackLilToon("toon", Color.white);
+                var sibling = NewMeshRenderer(root, "Toon", Track(NewSplitQuadMesh()), toon, toon);
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(pair.sharedMaterials, Is.EqualTo(new[] { standard, invalid }));
+                Assert.That(sibling.sharedMaterials, Is.EqualTo(new[] { toon }));
+                Assert.That(state.MergeGroups.Sum(g => g.DirectSlotReduction), Is.EqualTo(2));
+            }
+            finally { DestroyGenerated(state); UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [TestCase("gloss"), TestCase("texture"), TestCase("scale"), TestCase("offset"), TestCase("queue")]
+        [TestCase("keyword"), TestCase("pass"), TestCase("tag"), TestCase("fallback"), TestCase("mode")]
+        [TestCase("safe"), TestCase("local"), TestCase("protected"), TestCase("order"), TestCase("off"), TestCase("block")]
+        public void StandardOnlyMergesWithEveryPermissionAndAnExactStrictKey(string change)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("Exact", extraMemoryMegabytes: 8);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                JsonUtility.FromJsonOverwrite("{\"_allowDrawOrderChange\":true,\"_normalizationQuality\":2}", settings);
+                var first = Track(new Material(Shader.Find("Standard")));
+                var second = Track(new Material(first));
+                var mesh = Track(NewSplitQuadMesh());
+                var renderer = NewMeshRenderer(root, "Part", mesh, first, second);
+                switch (change)
+                {
+                    case "gloss": second.SetFloat("_Glossiness", .25f); break;
+                    case "texture": second.mainTexture = Texture2D.blackTexture; break;
+                    case "scale": second.mainTextureScale = Vector2.one * 2; break;
+                    case "offset": second.mainTextureOffset = Vector2.right; break;
+                    case "queue": second.renderQueue = 2001; break;
+                    case "keyword": second.EnableKeyword("_EMISSION"); break;
+                    case "pass": second.SetShaderPassEnabled("ShadowCaster", false); break;
+                    case "tag": second.SetOverrideTag("RenderType", "Cutout"); break;
+                    case "fallback": second.SetOverrideTag("VRCFallback", "Standard"); break;
+                    case "mode": second.SetFloat("_Mode", 2); break;
+                    case "safe": JsonUtility.FromJsonOverwrite("{\"_normalizationQuality\":0}", settings); break;
+                    case "local": case "protected":
+                        JsonUtility.FromJsonOverwrite(change == "local" ? "{\"_quality\":1}" : "{\"_protect\":true}",
+                            renderer.gameObject.AddComponent<Alrauna.Amuse.Runtime.AmuseMaterialPolicy>());
+                        break;
+                    case "order": JsonUtility.FromJsonOverwrite("{\"_allowDrawOrderChange\":false}", settings); break;
+                    case "off": JsonUtility.FromJsonOverwrite("{\"_materialMergingEnabled\":false}", settings); break;
+                    case "block":
+                        var block = new MaterialPropertyBlock();
+                        block.SetFloat("_Glossiness", .1f);
+                        renderer.SetPropertyBlock(block, 1);
+                        break;
+                }
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(renderer.sharedMaterials, Is.EqualTo(new[] { first, second }));
+                Assert.That(renderer.GetComponent<MeshFilter>().sharedMesh, Is.SameAs(mesh));
+            }
+            finally { DestroyGenerated(state); UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        [Test]
+        public void StandardSharingRespectsIsolationAndRejectsLateEditsBeforeWriting()
+        {
+            var root = Track(NewMergeOnlyRoot("Static", extraMemoryMegabytes: 8));
+            var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            JsonUtility.FromJsonOverwrite("{\"_allowDrawOrderChange\":true,\"_normalizationQuality\":1}", settings);
+            var m = Track(new Material(Shader.Find("Standard")));
+            var copy = Track(new Material(m));
+            var mesh = Track(NewSplitQuadMesh());
+            mesh.subMeshCount = 1;
+            var a = NewMeshRenderer(root, "A", mesh, m);
+            var b = NewMeshRenderer(root, "B", mesh, copy);
+            var rule = b.gameObject.AddComponent<Alrauna.Amuse.Runtime.AmuseMaterialPolicy>();
+            JsonUtility.FromJsonOverwrite("{\"_isolatedGroup\":1}", rule);
+            var bindings = GenericPlatformAnimatorBindings.Instance;
+            var graph = CommittedControllerGraph.Enumerate(root, bindings);
+            Assert.That(MergePass.NativeOf(settings, graph, bindings).ChangeCount, Is.Zero);
+            JsonUtility.FromJsonOverwrite("{\"_isolatedGroup\":0}", rule);
+            var plan = MergePass.NativeOf(settings, graph, bindings);
+            Assert.That(plan.ChangeCount, Is.EqualTo(1));
+            copy.SetFloat("_Glossiness", .2f);
+            Assert.Throws<InvalidOperationException>(() => plan.Apply(root, bindings, new HashSet<UnityEngine.Object>(), () => true));
+            Assert.That(a.sharedMaterial, Is.SameAs(m));
+            Assert.That(b.sharedMaterial, Is.SameAs(copy));
         }
 
         // --- fixtures ------------------------------------------------------
@@ -434,6 +540,66 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     before, AtlasEndToEndTests.RenderQuad(renderer)), Is.LessThanOrEqualTo(1));
                 Assert.That(new[] { MaterialDigest(first), MaterialDigest(second), MeshDigest(mesh),
                     TextureDigest(red), TextureDigest(other) }, Is.EqualTo(sources));
+            }
+            finally
+            {
+                DestroyGenerated(state);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false, false, 0), TestCase(false, true, 0), TestCase(true, false, 0), TestCase(true, true, 0)]
+        [TestCase(false, false, 1), TestCase(false, true, 1), TestCase(true, false, 1), TestCase(true, true, 1)]
+        [TestCase(false, false, 2), TestCase(false, true, 2), TestCase(true, false, 2), TestCase(true, true, 2)]
+        public void StandardDefaultsReachTheWindowsMergeCheckpointAndKeepTheirPixels(bool separate, bool repeated, int quality)
+        {
+            using var assets = new OverrideTemporaryDirectoryScope(null);
+            var root = NewMergeOnlyRoot("Standard", extraMemoryMegabytes: 8);
+            AmusePlatformFinishState state = null;
+            try
+            {
+                Assert.That(EditorUserBuildSettings.activeBuildTarget, Is.EqualTo(BuildTarget.StandaloneWindows64));
+                var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                JsonUtility.FromJsonOverwrite("{\"_allowDrawOrderChange\":true,\"_normalizationQuality\":" + Math.Max(quality, 1) +
+                    ",\"_materialMergingEnabled\":" + (quality == 0 ? "false" : "true") + "}", settings);
+                var first = Track(new Material(Shader.Find("Standard")));
+                first.EnableKeyword("_EMISSION");
+                first.SetColor("_EmissionColor", new Color(.6f, .15f, .1f));
+                var second = repeated ? first : Track(new Material(first));
+                var mesh = Track(NewSplitQuadMesh());
+                mesh.RecalculateNormals();
+                if (separate) mesh.subMeshCount = 1;
+                var renderer = NewMeshRenderer(root, "left", mesh, separate ? new[] { first } : new[] { first, second });
+                if (separate)
+                {
+                    var other = Track(UnityEngine.Object.Instantiate(mesh));
+                    other.SetTriangles(new[] { 2, 3, 1 }, 0);
+                    NewMeshRenderer(root, "right", other, second);
+                }
+                var digests = new[] { MaterialDigest(first), MaterialDigest(second), MeshDigest(mesh) };
+                var pixels = AtlasEndToEndTests.RenderQuad(renderer);
+                Assert.That(pixels.Count(p => p.r > 20), Is.GreaterThan(15000));
+                var preview = quality == 0 ? null : Alrauna.Amuse.Editor.DryRun.MergePreview.Compute(settings, BuildTarget.StandaloneWindows64);
+                var context = Build(root);
+                state = context.GetState<AmusePlatformFinishState>();
+                Assert.That(context.Successful, Is.True);
+                Assert.That(context.GetState<MergeEndToEndProbe>().Before, Is.EqualTo(new[] { first, second }));
+                var assigned = root.GetComponentsInChildren<MeshRenderer>().SelectMany(r => r.sharedMaterials).ToArray();
+                int direct = quality != 0 && !separate ? 1 : 0;
+                Assert.That(assigned.Length, Is.EqualTo(2 - direct));
+                Assert.That(assigned.Distinct().Count(), Is.EqualTo(quality == 0 && !repeated ? 2 : 1));
+                if (quality == 0) Assert.That(assigned, Is.EqualTo(new[] { first, second }));
+                else
+                {
+                    Assert.That(preview.DirectSlots, Is.EqualTo(direct));
+                    Assert.That(preview.NativeSlots.Count, Is.EqualTo(separate && !repeated ? 2 : 0));
+                    Assert.That(assigned, Is.All.SameAs(first));
+                }
+                Assert.That(state.AmuseOwnedObjects.OfType<Material>(), Is.Empty);
+                Assert.That(state.AmuseOwnedObjects.OfType<Texture>(), Is.Empty);
+                Assert.That(AtlasEndToEndTests.LargestChannelDifference(pixels, AtlasEndToEndTests.RenderQuad(renderer)),
+                    Is.LessThanOrEqualTo(1));
+                Assert.That(new[] { MaterialDigest(first), MaterialDigest(second), MeshDigest(mesh) }, Is.EqualTo(digests));
             }
             finally
             {

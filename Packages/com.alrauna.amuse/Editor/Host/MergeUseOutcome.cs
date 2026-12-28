@@ -21,7 +21,7 @@ namespace Alrauna.Amuse.Editor.Host
             CapturedMergeUse use,
             MergeUseRefusal refusal,
             Material material,
-            string detail)
+            string detail, bool outline = false)
         {
             Renderer = renderer;
             SlotIndex = slotIndex;
@@ -29,9 +29,11 @@ namespace Alrauna.Amuse.Editor.Host
             Refusal = refusal;
             Material = material;
             Detail = detail ?? string.Empty;
+            Outline = outline;
         }
 
         internal Renderer Renderer { get; }
+        internal bool Outline { get; }
 
         internal int SlotIndex { get; }
 

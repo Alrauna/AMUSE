@@ -259,7 +259,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
                 foreach (var field in new[]
                          { "_normalizeExact", "_bakeNativeTextures", "_approximateLighting", "_rankAware",
-                           "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                           "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels", "_generateMergeShaders",
+                           "_mapShaderSettings", "_allowSimplerFallback", "_mergeAnimatedInputs", "_joinCompatibleRenderers", "_mergePoiyomiOutlines", "_consolidateTextureInputs", "_allowSimplerFallbackImages",
                            "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval",
                            "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss" })
                 {
@@ -271,7 +272,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 }
                 foreach (var field in new[]
                          { "_lightingToleranceSteps", "_normalizationQuality", "_selectionObjective",
-                           "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps",
+                           "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps", "_baseFallbackRgbSteps",
                            "_hdrIntensitySteps", "_hdrChromaSteps", "_normalToleranceDegrees",
                            "_searchEffort", "_parameterMemoryMegabytes" })
                 {

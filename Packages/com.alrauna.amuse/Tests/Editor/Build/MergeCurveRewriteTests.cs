@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Build;
 using Alrauna.Amuse.Editor.Host;
+using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.Animations;
@@ -51,9 +52,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 AvatarAnimationRefusal.None,
                 new List<CommittedLayer> { LayerOf(0, committed), LayerOf(1, committed) });
 
-            MergeCurveRewrite.RewriteTupleSwaps(
+            var transfers = new List<CurveTransfer>();
+            MergeCurveRewrite.CollectTupleSwaps(
                 graph, Body, typeof(SkinnedMeshRenderer), 0,
-                new[] { 0, 1 }, TuplesOf((m[0], m[1]), (m[2], m[3])));
+                new[] { 0, 1 }, TuplesOf((m[0], m[1]), (m[2], m[3])), null, transfers);
+            MergeCurvePatch.Prepare(new BuildContext(Track(new GameObject()), null), graph, transfers).Apply();
 
             Assert.That(SwapsOf(source), Is.EqualTo(sourceBefore));
             Assert.That(Digest(source), Is.EqualTo(properties));
@@ -73,13 +76,15 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Swap(again, 0, (0.5f, darkRed));
             Swap(again, 1, (0.5f, darkBlue));
 
-            MergeCurveRewrite.RewriteTupleSwaps(
-                GraphOf(dark, again),
+            var graph = GraphOf(dark, again);
+            var transfers = new List<CurveTransfer>();
+            MergeCurveRewrite.CollectTupleSwaps(graph,
                 Body,
                 typeof(SkinnedMeshRenderer),
                 1,
                 new[] { 0, 1 },
-                TuplesOf((red, darkRed), (blue, darkBlue)));
+                TuplesOf((red, darkRed), (blue, darkBlue)), null, transfers);
+            MergeCurvePatch.Prepare(new BuildContext(Track(new GameObject()), null), graph, transfers).Apply();
 
             Assert.That(SwapsOf(dark), Is.EqualTo(new[] { "data[1]@0=" + darkRed.name + ",1=" + red.name }));
             Assert.That(SwapsOf(again), Is.EqualTo(new[] { "data[1]@0.5=" + darkRed.name }));
@@ -107,13 +112,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             foreach (var bad in new[] { mixed, partial, shifted })
             {
                 Assert.Throws<InvalidOperationException>(() =>
-                    MergeCurveRewrite.RewriteTupleSwaps(
+                    MergeCurveRewrite.CollectTupleSwaps(
                         GraphOf(good, bad),
                         Body,
                         typeof(SkinnedMeshRenderer),
                         0,
                         new[] { 0, 1 },
-                        TuplesOf((red, darkRed), (blue, darkBlue))),
+                        TuplesOf((red, darkRed), (blue, darkBlue)), null, new List<CurveTransfer>()),
                     bad.name);
                 Assert.That(SwapsOf(good), Is.EqualTo(goodBefore), "no clip changes before the throw");
             }

@@ -834,6 +834,7 @@ namespace Alrauna.Amuse.Editor.Build
             GameObject avatarRoot, AtlasPageSet pageSet)
         {
             var pageLines = new List<string>(pageSet.Pages.Count);
+            if (pageSet.SurfaceSummary.Length != 0) pageLines.Add(pageSet.SurfaceSummary);
             for (var index = 0; index < pageSet.Pages.Count; index++)
             {
                 pageLines.Add(AtlasPageLine(index, pageSet.Pages[index]));
@@ -1010,13 +1011,13 @@ namespace Alrauna.Amuse.Editor.Build
                     "Slot " +
                     use.Slot.ToString(CultureInfo.InvariantCulture) +
                     " of renderer '" +
-                    (use.Renderer != null
-                        ? use.Renderer.gameObject.name
-                        : "a removed renderer") +
+                    group.Labels[id] +
                     "': " + MaterialPhrase(use.Material) + ".");
                 AddDistinct(materials, use.Material);
             }
 
+            if (group.Destination >= 0)
+                slotLines.Add("Output slot " + group.Destination + ". Renderers removed: " + group.RemovedRenderers + ".");
             var contexts = new List<UnityEngine.Object>(materials)
             {
                 avatarRoot,
@@ -1135,7 +1136,9 @@ namespace Alrauna.Amuse.Editor.Build
                     Pair(ByteSizePhrase(before.StreamingEligibleBytes), ByteSizePhrase(after.StreamingEligibleBytes)),
                     Pair(before.UnknownTextureCount.ToString(CultureInfo.InvariantCulture),
                         after.UnknownTextureCount.ToString(CultureInfo.InvariantCulture)),
-                    Pair(ByteSizePhrase(before.MeshBytes), ByteSizePhrase(after.MeshBytes)),
+                    Pair(ByteSizePhrase(before.MeshBytes), ByteSizePhrase(after.MeshBytes)) +
+                        ". Distinct assigned materials: " + Pair(before.DistinctMaterialCount.ToString(CultureInfo.InvariantCulture),
+                            after.DistinctMaterialCount.ToString(CultureInfo.InvariantCulture)),
                     ByteSizePhrase(temporaryPeak),
                     ByteSizePhrase(addedBytes),
                 },

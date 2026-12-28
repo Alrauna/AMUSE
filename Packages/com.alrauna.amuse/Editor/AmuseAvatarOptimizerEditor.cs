@@ -610,9 +610,9 @@ namespace Alrauna.Amuse.Editor
                     pageBytes),
                 EditorStyles.wordWrappedLabel);
             if (preview.PageSets.Count > 0)
-                EditorGUILayout.LabelField("Pages and mesh copies: up to " + AmuseReports.ByteSizePhrase(preview.AddedBytes) +
+                EditorGUILayout.LabelField("Pages, settings and mesh copies: up to " + AmuseReports.ByteSizePhrase(preview.AddedBytes) +
                     ". Estimated temporary atlas peak: " + AmuseReports.ByteSizePhrase(preview.EditorPeak) +
-                    ". Strict fallback required. Atlasing alone removes no slots.", EditorStyles.wordWrappedMiniLabel);
+                    ". Atlasing alone removes no slots.", EditorStyles.wordWrappedMiniLabel);
 
             foreach (var pageSet in preview.PageSets)
             {
@@ -708,6 +708,17 @@ namespace Alrauna.Amuse.Editor
 
             EditorGUILayout.LabelField("Direct slot reduction: " + preview.DirectSlots +
                 ". Additional slots conditional on d4rk: " + preview.ConditionalSlots + ".", EditorStyles.wordWrappedLabel);
+            if (preview.ParameterLines.Count > 0)
+            {
+                using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+                {
+                    EditorGUILayout.LabelField("Shader settings", EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField("Settings textures: " + AmuseReports.ByteSizePhrase(preview.MappedParameterBytes),
+                        EditorStyles.wordWrappedMiniLabel);
+                    foreach (var line in preview.ParameterLines) EditorGUILayout.LabelField(line, EditorStyles.wordWrappedLabel);
+                    foreach (var use in preview.ParameterSlots) DrawInspection("Merge", use);
+                }
+            }
             if (preview.NativeLines.Count > 0)
             {
                 using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
@@ -861,6 +872,8 @@ namespace Alrauna.Amuse.Editor
                 EditorGUILayout.LabelField(
                     "Adds " + AmuseReports.ByteSizePhrase(group.AddedBytes));
                 EditorGUILayout.LabelField("Direct slot reduction: " + group.DirectSlotReduction);
+                if (group.Destination >= 0)
+                    EditorGUILayout.LabelField("Output slot: " + group.Destination + ". Renderers removed: " + group.RemovedRenderers);
                 if (group.D4rkDependent)
                 {
                     EditorGUILayout.LabelField(
@@ -872,7 +885,7 @@ namespace Alrauna.Amuse.Editor
                 {
                     var use = group.Uses[id];
                     DrawAtlasSlotFields(use.Renderer, use.Material, id > 0);
-                    if (!_mergePreview.NativeSlots.Contains(use)) DrawInspection("Merge", use);
+                    if (!_mergePreview.NativeSlots.Contains(use) && !_mergePreview.MappedGroup(use, out _)) DrawInspection("Merge", use);
                 }
             }
 
@@ -912,6 +925,8 @@ namespace Alrauna.Amuse.Editor
                     "Page set " + pageSet.GroupIndex + ": " +
                     pageSet.ShaderRowName,
                     EditorStyles.boldLabel);
+                if (pageSet.SurfaceSummary.Length != 0)
+                    EditorGUILayout.LabelField(pageSet.SurfaceSummary, EditorStyles.wordWrappedMiniLabel);
                 for (var index = 0; index < pageSet.Pages.Count; index++)
                 {
                     EditorGUILayout.LabelField(
@@ -1689,9 +1704,56 @@ namespace Alrauna.Amuse.Editor
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("_packNativeChannels"),
                         new GUIContent("Pack Native Channels", "Share compatible Poiyomi shadow and second MatCap masks without resampling or losing mip streaming."));
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("_generateParameterMaps"),
-                        new GUIContent("Generate Parameter Maps", "Encode static lilToon shadow strengths at existing UV0 coordinates. Uses the Parameter Maps limit inside Extra Memory."));
+                        new GUIContent("Generate Parameter Maps", "Store lilToon shadow strengths in a native strip. This does not enable Map Shader Settings."));
                     EditorGUILayout.PropertyField(serializedObject.FindProperty("_allowNativeShaderWork"),
-                        new GUIContent("Allow Added Shader Work", "Permit a new native texture sample. This does not authorize a new texture or shader."));
+                        new GUIContent("Allow Added Shader Work", "Permit extra texture reads. This does not authorize a new texture or shader."));
+                    var generate = serializedObject.FindProperty("_generateMergeShaders");
+                    EditorGUILayout.PropertyField(generate, new GUIContent("Generate Merge Shaders",
+                        "Generate a shader for different texture inputs or settings. Matching texture bindings do not need Atlasing. This can increase shader cost and build time."));
+                    if (generate.boolValue && !serializedObject.FindProperty("_allowNativeShaderWork").boolValue)
+                        MaterialWarning("Generate Merge Shaders needs Allow Added Shader Work.");
+                    var map = serializedObject.FindProperty("_mapShaderSettings");
+                    EditorGUILayout.PropertyField(map, new GUIContent("Map Shader Settings",
+                        "Store different static settings in a small texture. AMUSE can use spare UV0 components on a mesh copy. Stored values may be rounded."));
+                    var simpler = serializedObject.FindProperty("_allowSimplerFallback");
+                    EditorGUILayout.PropertyField(simpler, new GUIContent("Allow Simpler Fallback",
+                        "When the fallback shader cannot read the settings texture, let all parts share one set of fallback settings. This can change how the avatar looks with shaders blocked."));
+                    if (simpler.boolValue && !map.boolValue)
+                        MaterialWarning("Allow Simpler Fallback needs Map Shader Settings.");
+                    if (map.boolValue && (!generate.boolValue || !serializedObject.FindProperty("_allowNativeShaderWork").boolValue))
+                        MaterialWarning("Map Shader Settings needs Generate Merge Shaders and Allow Added Shader Work.");
+                    if (map.boolValue && (serializedObject.FindProperty("_parameterMemoryMegabytes").intValue <= 0 ||
+                        serializedObject.FindProperty("_extraMemoryMegabytes").intValue <= 0))
+                        MaterialWarning("Map Shader Settings needs space in both Parameter Maps and Extra Memory.");
+            var animated = serializedObject.FindProperty("_mergeAnimatedInputs");
+            EditorGUILayout.PropertyField(animated, new GUIContent("Merge Animated Inputs",
+                "Keep shared controls, independent settings and synchronized swaps. Independent controls need generated shader work."));
+            if (animated.boolValue)
+                MaterialWarning("Merge Animated Inputs can redirect material curves on the build copy. AMUSE keeps unsupported controls and swaps separate.");
+            var join = serializedObject.FindProperty("_joinCompatibleRenderers");
+            EditorGUILayout.PropertyField(join, new GUIContent("Join Compatible Renderers",
+                "Combine compatible meshes only when this removes a draw. Needs Allow Draw Order Change and Extra Memory."));
+            if (join.boolValue)
+                MaterialWarning("Join Compatible Renderers changes the build copy. Parts that switch separately stay separate.");
+            var outline = serializedObject.FindProperty("_mergePoiyomiOutlines");
+            EditorGUILayout.PropertyField(outline, new GUIContent("Merge Poiyomi Outlines",
+                "Keep the outline on the parts that use it. Mixed parts need Generate Merge Shaders and Allow Added Shader Work."));
+            if (outline.boolValue)
+            {
+                MaterialWarning("Merging outline passes can change which edge shows where parts overlap.");
+                if (!serializedObject.FindProperty("_allowDrawOrderChange").boolValue)
+                    MaterialWarning("Merge Poiyomi Outlines needs Allow Draw Order Change.");
+            }
+            var images = serializedObject.FindProperty("_consolidateTextureInputs");
+            EditorGUILayout.PropertyField(images, new GUIContent("Consolidate Texture Inputs",
+                "Combine base, normal, emission and mask images. Conversion needs Bake Native Textures and the matching permissions. Limits apply to input samples, not screen pixels."));
+            var simpleImages = serializedObject.FindProperty("_allowSimplerFallbackImages");
+            EditorGUILayout.PropertyField(simpleImages, new GUIContent("Allow Simpler Fallback Images",
+                "With shaders blocked, omit a routed normal or emission image. Keep the base image and alpha."));
+            if (images.boolValue && !serializedObject.FindProperty("_atlasingEnabled").boolValue)
+                MaterialWarning("Consolidate Texture Inputs needs Atlasing.");
+            if (simpleImages.boolValue && (!images.boolValue || !generate.boolValue || !serializedObject.FindProperty("_allowNativeShaderWork").boolValue))
+                MaterialWarning("Allow Simpler Fallback Images needs Consolidate Texture Inputs, Generate Merge Shaders and Allow Added Shader Work.");
                     if (serializedObject.FindProperty("_generateParameterMaps").boolValue)
                     {
                         if (!serializedObject.FindProperty("_allowNativeShaderWork").boolValue)
@@ -1743,9 +1805,20 @@ namespace Alrauna.Amuse.Editor
                     EditorGUILayout.LabelField("Native approximation limits", EditorStyles.boldLabel);
                     EditorGUILayout.HelpBox("Nonzero values opt in per input. Safe allows no change. Normal uses half, " +
                         "Aggressive the full limit. These are input differences, not final pixel limits.", MessageType.Info);
-                    Limit("_maskToleranceSteps", "Shadow strength", "Absolute change in shadow strength including the sampled mask.");
+                    Limit("_maskToleranceSteps", "Shadow strength", "Limit changes in shadow strength and reviewed masks under Consolidate Texture Inputs.");
                     Limit("_roughnessToleranceSteps", "Roughness", "Squared perceptual roughness.");
                     Limit("_displayToleranceSteps", "Backlight RGB", "Perceptual OKLab distance.");
+                    Limit("_baseFallbackRgbSteps", "Base and Fallback RGB",
+                        "A nonzero value allows tint baking within this color limit. It can change fallback colors. This is not a final screen pixel limit.");
+                    var tint = serializedObject.FindProperty("_baseFallbackRgbSteps").intValue > 0;
+                    if (tint && !serializedObject.FindProperty("_bakeNativeTextures").boolValue)
+                        MaterialWarning("Base and Fallback RGB needs Bake Native Textures.");
+                    if ((generate.boolValue || map.boolValue || tint) && (quality.intValue < 1 || quality.intValue > 2 ||
+                        !serializedObject.FindProperty("_materialMergingEnabled").boolValue ||
+                        !serializedObject.FindProperty("_allowDrawOrderChange").boolValue))
+                        MaterialWarning("Tint baking and generated shaders need Normal or Aggressive quality, Material Merging and Allow Draw Order Change.");
+                    if ((tint || generate.boolValue && !map.boolValue) && !serializedObject.FindProperty("_atlasingEnabled").boolValue)
+                        MaterialWarning("Tint baking and different texture bindings need Atlasing.");
                     Limit("_hdrIntensitySteps", "HDR intensity", "Relative change in the sum of linear RGB.");
                     Limit("_hdrChromaSteps", "HDR chromaticity", "Total variation of normalized linear RGB.");
                     Limit("_normalToleranceDegrees", "Normal angle", "Decoded tangent-space angle.", 180);

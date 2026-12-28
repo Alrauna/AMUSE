@@ -51,22 +51,18 @@ namespace Alrauna.Amuse.Editor.DryRun
             var slots = use.Renderer.sharedMaterials;
             if (use.Slot >= slots.Length || slots[use.Slot] != use.Material) return Changed;
             var bindings = PreviewAnimatorBindings.Instance;
-            if (settings.AtlasingEnabled)
+            if (SurfaceOffers.JoinEnabled(settings) || SurfaceOffers.AnimationEnabled(settings))
             {
-                var atlas = AtlasPreview.Compute(settings, target, AtlasBudgetLimits.Provider());
-                foreach (var set in atlas.PageSets)
+                var joined = MergePreview.Compute(settings, target);
+                if (joined.Groups.Any(g => g.Destination >= 0 && g.Uses.Contains(use)))
                 {
-                    if (!set.Members.Any(m => m.Renderer == use.Renderer && m.SlotIndex == use.Slot)) continue;
                     var state = new AmusePlatformFinishState { AnimatorBindings = bindings };
                     try
                     {
-                        var pages = AtlasPass.Prepare(settings.gameObject, state, settings, new List<Object>(),
-                            AtlasSourceImage.ReadResident, out _, set.GroupIndex);
-                        var output = pages?.Find(page => page.Renderer == use.Renderer && page.HasChange);
-                        if (output == null || output.NewSlots[use.Slot] == use.Material)
-                            return "Appearance unavailable: the selected pages could not be verified from resident texture data. " +
-                                "The preview never reimports textures.";
-                        return Render(output.NewMesh, output.NewSlots[use.Slot]);
+                        AtlasPass.Prepare(settings.gameObject, state, settings, new List<Object>(), AtlasSourceImage.ReadResident, out _);
+                        if (state.PreparedBatches == null || !state.PreparedBatches.TryInspection(use.Renderer, use.Slot,
+                            out var staged, out var output)) return Changed;
+                        return Render(staged, output, 0);
                     }
                     finally
                     {
@@ -74,9 +70,18 @@ namespace Alrauna.Amuse.Editor.DryRun
                     }
                 }
             }
+            if (settings.AtlasingEnabled)
+            {
+                var atlas = AtlasPreview.Compute(settings, target, AtlasBudgetLimits.Provider());
+                foreach (var set in atlas.PageSets)
+                    if (set.Members.Any(m => m.Renderer == use.Renderer && m.SlotIndex == use.Slot && m.Material == use.Material))
+                        return Prepared(set.GroupIndex);
+            }
+
 
             var consent = MaterialSelection.Inputs(settings);
             var preview = MergePreview.Compute(settings, target, out var native);
+            if (preview.MappedGroup(use, out var mapped)) return Prepared(mapped);
             var group = preview.Groups.FirstOrDefault(g => g.Uses.Contains(use));
             if (group == null && !preview.NativeSlots.Contains(use)) return Changed;
             var after = group == null ? use : group.Uses[group.CanonicalIndex];
@@ -89,7 +94,26 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
             return Render(mesh, material);
 
-            string Render(Mesh resultMesh, Material resultMaterial)
+            string Prepared(int selected)
+            {
+                var state = new AmusePlatformFinishState { AnimatorBindings = bindings };
+                try
+                {
+                    var pages = AtlasPass.Prepare(settings.gameObject, state, settings, new List<Object>(),
+                        AtlasSourceImage.ReadResident, out _, selected);
+                    var output = pages?.Find(page => page.Renderer == use.Renderer && page.HasChange);
+                    if (output == null || output.NewSlots[use.Slot] == use.Material)
+                        return "Appearance unavailable: AMUSE could not verify the selected settings or resident textures. " +
+                            "The preview never reimports textures.";
+                    return Render(output.NewMesh, output.NewSlots[use.Slot]);
+                }
+                finally
+                {
+                    foreach (var item in state.AmuseOwnedObjects) Object.DestroyImmediate(item);
+                }
+            }
+
+            string Render(Mesh resultMesh, Material resultMaterial, int destination = -1)
             {
                 var bounds = mesh.GetSubMesh(use.Slot).bounds;
                 if (bounds.size == Vector3.zero) bounds = mesh.bounds;
@@ -116,7 +140,7 @@ namespace Alrauna.Amuse.Editor.DryRun
                     utility.lights[1].intensity = .5f;
                     utility.lights[1].transform.rotation = camera.transform.rotation * Quaternion.Euler(-30, 130, 0);
                     Before = Still(mesh, use.Material);
-                    After = Still(resultMesh, resultMaterial);
+                    After = Still(resultMesh, resultMaterial, destination);
                     return null;
                 }
                 finally
@@ -125,10 +149,10 @@ namespace Alrauna.Amuse.Editor.DryRun
                     finally { RenderTexture.active = previous; }
                 }
 
-                Texture2D Still(Mesh drawMesh, Material drawMaterial)
+                Texture2D Still(Mesh drawMesh, Material drawMaterial, int index = -1)
                 {
                     utility.BeginStaticPreview(new Rect(0, 0, 256, 256));
-                    utility.DrawMesh(drawMesh, Matrix4x4.identity, drawMaterial, use.Slot, block);
+                    utility.DrawMesh(drawMesh, Matrix4x4.identity, drawMaterial, index < 0 ? use.Slot : index, block);
                     utility.Render();
                     var image = utility.EndStaticPreview();
                     image.hideFlags = HideFlags.HideAndDontSave;

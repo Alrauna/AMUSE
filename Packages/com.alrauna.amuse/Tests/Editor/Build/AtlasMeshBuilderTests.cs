@@ -181,6 +181,60 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
         [Test]
+        public void ARowOnlyMapPreservesBaseVertexAndLeavesTheSiblingAtZero()
+        {
+            var source = Track(CreateBaseVertexFixture());
+            var result = Track(AtlasMeshBuilder.Build(source, new[] { new AtlasSubmeshRemap(0, 4) }));
+            var values = new List<Vector3>();
+            result.GetUVs(0, values);
+            for (int s = 0; s < source.subMeshCount; s++)
+            {
+                var before = source.GetIndices(s);
+                var after = result.GetIndices(s);
+                for (int i = 0; i < before.Length; i++)
+                {
+                    var v = source.uv[before[i]];
+                    Assert.That(values[after[i]], Is.EqualTo(new Vector3(v.x, v.y, s == 0 ? 5 : 0)));
+                }
+            }
+            Assert.Throws<InvalidOperationException>(() => AtlasMeshBuilder.Build(result, new[] { new AtlasSubmeshRemap(0, 1) }));
+        }
+
+        // --- Falsifier 1: coincident UVs on a shared skinned vertex need distinct settings rows. ---
+        [Test]
+        public void SharedVerticesCarryTheRightRowWithoutChangingAnySourceCoordinates()
+        {
+            var maps = new[] { new AtlasSubmeshRemap(0, 0), new AtlasSubmeshRemap(1, 31) };
+            var result = Track(AtlasMeshBuilder.Build(fixture, maps));
+            Assert.That(result.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(3));
+            var uv = new List<Vector3>();
+            result.GetUVs(0, uv);
+            Assert.That(result.vertexCount, Is.EqualTo(6));
+            Assert.That(result.blendShapeCount, Is.EqualTo(fixture.blendShapeCount));
+            for (int s = 0; s < 2; s++)
+            {
+                var before = fixture.GetTriangles(s);
+                var after = result.GetTriangles(s);
+                for (int i = 0; i < before.Length; i++)
+                {
+                    var original = fixture.uv[before[i]];
+                    Assert.That(uv[after[i]], Is.EqualTo(new Vector3(original.x, original.y, s == 0 ? 1 : 32)));
+                    Assert.That(result.boneWeights[after[i]], Is.EqualTo(fixture.boneWeights[before[i]]));
+                    for (int c = 1; c <= 7; c++)
+                    {
+                        var a = new List<Vector4>();
+                        var b = new List<Vector4>();
+                        fixture.GetUVs(c, a);
+                        result.GetUVs(c, b);
+                        if (a.Count == 0) Assert.That(b, Is.Empty);
+                        else Assert.That(a[before[i]], Is.EqualTo(b[after[i]]));
+                    }
+                }
+            }
+            Assert.That(fixture.GetVertexAttributeDimension(VertexAttribute.TexCoord0), Is.EqualTo(2));
+        }
+
+        [Test]
         public void SharedVertexBetweenAtlasedAndKeptSlotsIsDuplicated()
         {
             var remaps = new List<AtlasSubmeshRemap>
@@ -222,6 +276,10 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             CollectionAssert.AreEqual(
                 new[] { 5, 4, 3 }, built.GetTriangles(1),
                 "the second placement uses the appended copies");
+            Assert.That(built.GetSubMesh(0).firstVertex, Is.Zero);
+            Assert.That(built.GetSubMesh(0).vertexCount, Is.EqualTo(3));
+            Assert.That(built.GetSubMesh(1).firstVertex, Is.EqualTo(3));
+            Assert.That(built.GetSubMesh(1).vertexCount, Is.EqualTo(3));
 
             var sourceUv = fixture.uv;
             Assert.AreEqual(MapUv(sourceUv[0], first), built.uv[0], "vertex 0 takes the first map");

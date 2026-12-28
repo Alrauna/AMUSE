@@ -103,13 +103,14 @@ namespace Alrauna.Amuse.Editor.Core.Merge
         /// <summary>The renderer transform path below the avatar root.</summary>
         internal string RendererPath { get; }
 
-        internal string ShaderRowName { get; }
+        internal string ShaderRowName { get; private set; }
 
         /// <summary>
         /// The material key under the dead set of the row, computed as
         /// the atlas computes it. Uses with equal keys render alike.
         /// </summary>
         internal string LiveValueKey { get; private set; }
+        internal bool GeneratedProjection { get; private set; }
 
         // Preview may project equivalence without changing the live evidence
         // needed at write time. All collections are immutable and safe to share.
@@ -118,6 +119,15 @@ namespace Alrauna.Amuse.Editor.Core.Merge
             if (key == null) throw new ArgumentNullException(nameof(key));
             var projected = (CapturedMergeUse)MemberwiseClone();
             projected.LiveValueKey = key;
+            // Projection only. Never consulted by live capture or a writer.
+            if (key.StartsWith("surface:", StringComparison.Ordinal))
+            {
+                projected.GeneratedProjection = true;
+                projected.ShaderRowName = "Hidden/AMUSE/Preview/" + key;
+                projected.HeaderKey = key.StartsWith("surface:parameters:", StringComparison.Ordinal)
+                    ? projected.ShaderRowName : projected.ShaderRowName + "\n" + HeaderKey;
+                projected.DrawsOneColorPass = false;
+            }
             return projected;
         }
 
@@ -127,7 +137,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
         /// enable states, the instancing flag, the VRChat fallback tag
         /// and the render state values. Spec section 6.4.
         /// </summary>
-        internal string HeaderKey { get; }
+        internal string HeaderKey { get; private set; }
 
         /// <summary>
         /// The stripped names of the material properties an animation
@@ -149,7 +159,13 @@ namespace Alrauna.Amuse.Editor.Core.Merge
         /// a key without a material. It is empty for a slot that does
         /// not swap. Spec section 6.9.
         /// </summary>
-        internal IReadOnlyList<(string ClipName, float Time, int MaterialInstanceId)> SwapKeys { get; }
+        internal IReadOnlyList<(string ClipName, float Time, int MaterialInstanceId)> SwapKeys { get; private set; }
+        internal CapturedMergeUse WithClipOrdinals(IEnumerable<(string, float, int)> keys)
+        {
+            var copy = (CapturedMergeUse)MemberwiseClone();
+            copy.SwapKeys = new List<(string, float, int)>(keys).AsReadOnly();
+            return copy;
+        }
 
         /// <summary>
         /// The evidence of each material of <see cref="SwapKeys"/> that
@@ -192,7 +208,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
         /// every light path. A row with a forward add pass, an outline
         /// pass or a second transparent pass draws more than one.
         /// </summary>
-        internal bool DrawsOneColorPass { get; }
+        internal bool DrawsOneColorPass { get; private set; }
 
         internal int MeshInstanceId { get; private set; }
 

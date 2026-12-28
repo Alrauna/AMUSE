@@ -17,6 +17,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// renderer. An empty slot counts as a slot.
         /// </summary>
         internal int MaterialSlotCount { get; }
+        internal int DistinctMaterialCount { get; }
 
         /// <summary>
         /// Known full-chain bytes, including all layers of existing arrays.
@@ -84,6 +85,7 @@ namespace Alrauna.Amuse.Editor.Host
                 AddMesh(collider.sharedMesh);
 
             // Visit defaults first so an overlapping clip can never claim their bytes.
+            DistinctMaterialCount = materials.Count;
             var assignedBytes = bytes;
             SwapCoverageKnown = graph != null && graph.Refusal == AvatarAnimationRefusal.None;
             if (SwapCoverageKnown && graph.Layers.Count != 0)

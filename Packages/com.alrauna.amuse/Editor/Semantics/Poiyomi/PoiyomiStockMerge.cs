@@ -29,24 +29,32 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         internal static IReadOnlyCollection<string> RenderState => Controls;
 
         internal static bool Admits(Material material, IReadOnlyList<string> animated,
-            IReadOnlyList<string> overrides)
-        {
-            if (!PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) ||
-                !PoiyomiSourceAttestation.SupportsStockMerge(row) ||
-                material.renderQueue > 2500 || !material.HasProperty("_Mode") ||
-                Controls.Overlaps(animated) || Controls.Overlaps(overrides))
-            {
-                return false;
-            }
+            IReadOnlyList<string> overrides) => RefusalDetail(material, animated, overrides) == null;
 
+        internal static string RefusalDetail(Material material, IReadOnlyList<string> animated,
+            IReadOnlyList<string> overrides) => ControlsRefusal(material, animated, overrides, false);
+
+        internal static string ControlsRefusal(Material material, IReadOnlyList<string> animated,
+            IReadOnlyList<string> overrides, bool outline)
+        {
+            if (!PoiyomiSourceAttestation.TryAttestMaterial(material, out var row))
+                return "The Poiyomi shader source could not be verified.";
+            if (!PoiyomiSourceAttestation.SupportsStockMerge(row)) return "This Poiyomi variant has no merge model.";
+            if (material.renderQueue > 2500) return "The render queue is " + material.renderQueue + ". The maximum is 2500.";
+            if (!material.HasProperty("_Mode")) return "The shader has no _Mode property.";
+            foreach (var name in animated)
+                if (Controls.Contains(name)) return name + " is animated.";
+            foreach (var name in overrides)
+                if (Controls.Contains(name)) return name + " is overridden on the renderer.";
             var mode = material.GetFloat("_Mode");
-            if (mode != 0f && mode != 1f) return false;
+            if (mode != 0 && mode != 1) return "_Mode must be 0 or 1.";
             foreach (var (name, value) in Required)
             {
-                if (!material.HasProperty(name) || material.GetFloat(name) != value) return false;
+                if (!material.HasProperty(name)) return "The shader has no " + name + " property.";
+                if (outline && name == "_EnableOutlines") continue;
+                if (material.GetFloat(name) != value) return name + " must be " + value + ".";
             }
-
-            return true;
+            return null;
         }
     }
 }

@@ -23,6 +23,10 @@ namespace Alrauna.Amuse.Editor.Build
         internal HostLifecycleCapability Lifecycle { get; set; }
         internal ArtistPolicyCapture ArtistPolicy { get; } = new ArtistPolicyCapture();
         internal long AtlasAddedBytes { get; set; }
+        internal long MappedParameterBytes { get; set; }
+        internal IReadOnlyList<string> ParameterLines { get; set; } = Array.Empty<string>();
+        internal GeneratedPageBindings GeneratedPages { get; set; }
+        internal PreparedRendererBatches PreparedBatches { get; set; }
         internal long NativeAddedBytes { get; set; }
         internal long AtlasTemporaryPeak { get; set; }
         internal HashSet<int> AtlasedSlots { get; set; }

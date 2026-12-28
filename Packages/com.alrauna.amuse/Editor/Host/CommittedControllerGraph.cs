@@ -31,7 +31,7 @@ namespace Alrauna.Amuse.Editor.Host
             AnimatorLayerBlendingMode blendingMode,
             IList<AnimationClip> clips,
             IList<StateMachineBehaviour> behaviours,
-            bool hasUnnormalizedDirectBlendTree, Animator nestedRoot = null)
+            bool hasUnnormalizedDirectBlendTree, Animator nestedRoot = null, bool hasAvatarMask = false)
         {
             ControllerName = controllerName;
             NestedRoot = nestedRoot;
@@ -42,6 +42,7 @@ namespace Alrauna.Amuse.Editor.Host
             Behaviours = new ReadOnlyCollection<StateMachineBehaviour>(
                 new List<StateMachineBehaviour>(behaviours));
             HasUnnormalizedDirectBlendTree = hasUnnormalizedDirectBlendTree;
+            HasAvatarMask = hasAvatarMask;
         }
 
         internal string ControllerName { get; }
@@ -51,6 +52,7 @@ namespace Alrauna.Amuse.Editor.Host
         internal IReadOnlyList<AnimationClip> Clips { get; }
         internal IReadOnlyList<StateMachineBehaviour> Behaviours { get; }
         internal bool HasUnnormalizedDirectBlendTree { get; }
+        internal bool HasAvatarMask { get; }
     }
 
     // TRANSIENT HOST OBSERVATION ONLY: successful results contain CommittedLayer
@@ -282,7 +284,7 @@ namespace Alrauna.Amuse.Editor.Host
                 layer.blendingMode,
                 clips,
                 behaviours,
-                hasUnnormalizedDirectBlendTree, nestedRoot);
+                hasUnnormalizedDirectBlendTree, nestedRoot, layer.avatarMask != null);
         }
 
         // Returns true when the walk met a machine slot that holds no

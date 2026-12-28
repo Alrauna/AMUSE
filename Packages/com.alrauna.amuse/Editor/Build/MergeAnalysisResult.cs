@@ -36,7 +36,7 @@ namespace Alrauna.Amuse.Editor.Build
             MaterialPolicies policies,
             ArtistPolicyCapture artist,
             StockSelection selection,
-            IPlatformAnimatorBindings bindings = null)
+            IPlatformAnimatorBindings bindings = null, GeneratedPageBindings generatedPages = null, bool hasBatches = false)
         {
             Graph = graph;
             Policies = policies;
@@ -51,7 +51,8 @@ namespace Alrauna.Amuse.Editor.Build
             D4rk = d4rk ?? throw new ArgumentNullException(nameof(d4rk));
             Renderers = ReadOnly(renderers);
             Bindings = bindings;
-            if (bindings == null || plan.Groups.Count == 0) return;
+            GeneratedPages = generatedPages;
+            if (bindings == null || !hasBatches && plan.Groups.Count == 0) return;
 
             // Even a renderer with no admitted use can share a mesh or
             // occupy a draw position in a d4rk group.
@@ -78,6 +79,7 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>Absent for projected preview inputs, which never authorize writes.</summary>
         internal IPlatformAnimatorBindings Bindings { get; }
+        internal GeneratedPageBindings GeneratedPages { get; }
         internal IReadOnlyList<Mesh> Meshes { get; }
         internal IReadOnlyDictionary<int, (int Queue, Shader Shader)> RefusedSlots { get; }
 

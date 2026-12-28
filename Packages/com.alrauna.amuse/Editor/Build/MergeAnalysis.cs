@@ -15,6 +15,49 @@ namespace Alrauna.Amuse.Editor.Build
     /// </summary>
     internal static class MergeAnalysis
     {
+        internal static IReadOnlyList<MergeUseOutcome> CaptureForMerge(GameObject root, CommittedControllerGraphResult graph,
+            IPlatformAnimatorBindings bindings, MaterialPolicies policies, GeneratedPageBindings generated = null)
+        {
+            HashSet<int> outline = null;
+            var settings = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            if (SurfaceOffers.OutlinesEnabled(settings))
+            {
+                int order = 0;
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                foreach (var material in renderer.sharedMaterials)
+                {
+                    var policy = policies[order];
+                    if (material != null && material.HasProperty("_EnableOutlines") && policy.Quality > 0 &&
+                        policy.Allows(Exclusion.Merge | Exclusion.Approximate) &&
+                        (material.GetFloat("_EnableOutlines") != 0 || MergeUseCapture.AdmitsOutline(material)))
+                        (outline ??= new HashSet<int>()).Add(order);
+                    ++order;
+                }
+            }
+            return MergeUseCapture.Capture(root, graph, bindings, generatedPages: generated, outlineOrders: outline,
+                standardPolicies: settings != null && MergePass.Consolidate(settings) ? policies : null);
+        }
+
+        internal static IReadOnlyList<MergeUseOutcome> WithOutlineRows(Alrauna.Amuse.Runtime.AmuseAvatarOptimizer settings,
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, MaterialPolicies policies,
+            IReadOnlyList<MergeUseOutcome> projected)
+        {
+            if (projected != null && !SurfaceOffers.OutlinesEnabled(settings)) return projected;
+            var fresh = CaptureForMerge(settings.gameObject, graph, bindings, policies);
+            if (projected == null) return fresh;
+            var result = new List<MergeUseOutcome>(projected);
+            for (int i = 0; i < result.Count; ++i)
+            {
+                var old = result[i];
+                var live = fresh[i];
+                if ((live.Outline || live.Refusal == MergeUseRefusal.NoMergeModel) &&
+                    old.Refusal == MergeUseRefusal.NoMergeModel && old.Use == null &&
+                    old.Material == live.Material && old.Renderer == live.Renderer && old.SlotIndex == live.SlotIndex)
+                    result[i] = live;
+            }
+            return result;
+        }
+
         internal static MergeAnalysisResult Analyze(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
@@ -23,7 +66,8 @@ namespace Alrauna.Amuse.Editor.Build
             D4rkCapture d4rk,
             IReadOnlyList<MergeUseOutcome> captured = null,
             ArtistPolicyCapture artist = null, ISet<Renderer> pageCopies = null,
-            MaterialSelection.Projection projection = null)
+            MaterialSelection.Projection projection = null, GeneratedPageBindings generatedPages = null,
+            ISet<int> reservedOrders = null)
         {
             if (avatarRoot == null)
             {
@@ -35,9 +79,9 @@ namespace Alrauna.Amuse.Editor.Build
                 throw new ArgumentNullException(nameof(d4rk));
             }
 
-            var outcomes = captured ?? MergeUseCapture.Capture(avatarRoot, graph, bindings);
             artist ??= new ArtistPolicyCapture();
             var policies = projection?.Policies ?? artist.Capture(avatarRoot, graph);
+            var outcomes = captured ?? CaptureForMerge(avatarRoot, graph, bindings, policies, generatedPages);
             // Even a refused use can be pinned. Absorbing an earlier slot
             // would move its index and rewrite all its swap curves.
             Dictionary<Renderer, int> lastPinned = null;
@@ -51,8 +95,10 @@ namespace Alrauna.Amuse.Editor.Build
             var admittedOutcomes = new List<MergeUseOutcome>();
             var uses = new List<CapturedMergeUse>();
             var refusals = new List<MergeUseRefusalRecord>();
-            foreach (var outcome in outcomes)
+            for (int order = 0; order < outcomes.Count; order++)
             {
+                if (reservedOrders?.Contains(order) == true) continue;
+                var outcome = outcomes[order];
                 if (lastPinned != null && lastPinned.TryGetValue(outcome.Renderer, out var last) &&
                     outcome.SlotIndex <= last)
                 {
@@ -79,7 +125,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             var renderers = projection?.Renderers ?? avatarRoot.GetComponentsInChildren<Renderer>(true);
-            var sharing = SharingOf(avatarRoot, d4rk, renderers);
+            var sharing = SharingOf(avatarRoot, d4rk, renderers, captured);
             var plan = KeepWritableGroups(
                 avatarRoot, renderers, uses, MergeGroupPlanner.Plan(uses, sharing, settings, policies),
                 graph, bindings, pageCopies);
@@ -97,12 +143,14 @@ namespace Alrauna.Amuse.Editor.Build
 
             return new MergeAnalysisResult(
                 graph, outcomes, admittedOutcomes, uses, plan, refusals, settings,
-                sharing, renderers, policies, artist, selection, captured == null && projection == null ? bindings : null);
+                sharing, renderers, policies, artist, selection, captured == null && projection == null ? bindings : null,
+                generatedPages, reservedOrders?.Count > 0);
         }
 
         /// <summary>Map d4rk's mesh renderer indices to the capture's all-renderer order.</summary>
-        private static MergeD4rkSharing SharingOf(
-            GameObject avatarRoot, D4rkCapture d4rk, IReadOnlyList<Renderer> renderers)
+        internal static MergeD4rkSharing SharingOf(
+            GameObject avatarRoot, D4rkCapture d4rk, IReadOnlyList<Renderer> renderers,
+            IReadOnlyList<MergeUseOutcome> projection = null)
         {
             if (d4rk.Presence != D4rkPresence.PendingStandard)
             {
@@ -151,6 +199,10 @@ namespace Alrauna.Amuse.Editor.Build
                         shaders[slot] = material == null || material.shader == null ? null : material.shader.name;
                     }
 
+                if (projection != null)
+                    foreach (var candidate in projection)
+                        if (candidate.Renderer == renderer && candidate.Use?.GeneratedProjection == true)
+                            shaders[candidate.SlotIndex] = candidate.Use.ShaderRowName;
                     slots.Add(index, (facts.Path, shaders));
                     members.Add(index);
                 }

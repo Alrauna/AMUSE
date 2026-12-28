@@ -289,6 +289,22 @@ namespace Alrauna.Amuse.Runtime
         [ToggleLeft]
         [SerializeField] internal bool _allowNativeShaderWork;
         [ToggleLeft]
+        [SerializeField] internal bool _generateMergeShaders;
+        [ToggleLeft]
+        [SerializeField] internal bool _mapShaderSettings;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowSimplerFallback;
+        [ToggleLeft]
+        [SerializeField] internal bool _mergeAnimatedInputs;
+        [ToggleLeft]
+        [SerializeField] internal bool _joinCompatibleRenderers;
+        [ToggleLeft]
+        [SerializeField] internal bool _mergePoiyomiOutlines;
+        [ToggleLeft]
+        [SerializeField] internal bool _consolidateTextureInputs;
+        [ToggleLeft]
+        [SerializeField] internal bool _allowSimplerFallbackImages;
+        [ToggleLeft]
         [SerializeField] internal bool _packNativeChannels;
         [ToggleLeft]
         [SerializeField] internal bool _foldStaticLayers;
@@ -316,6 +332,7 @@ namespace Alrauna.Amuse.Runtime
         [SerializeField] internal int _maskToleranceSteps;
         [SerializeField] internal int _roughnessToleranceSteps;
         [SerializeField] internal int _displayToleranceSteps;
+        [SerializeField] internal int _baseFallbackRgbSteps;
         [SerializeField] internal int _hdrIntensitySteps;
         [SerializeField] internal int _hdrChromaSteps;
         [SerializeField] internal int _normalToleranceDegrees;
@@ -397,6 +414,13 @@ namespace Alrauna.Amuse.Runtime
             _normalizeExact = false;
             _bakeNativeTextures = false;
             _generateParameterMaps = _allowNativeShaderWork = _packNativeChannels = false;
+            _generateMergeShaders = false;
+            _mapShaderSettings = _allowSimplerFallback = false;
+            _mergeAnimatedInputs = false;
+            _joinCompatibleRenderers = false;
+            _mergePoiyomiOutlines = false;
+            _consolidateTextureInputs = _allowSimplerFallbackImages = false;
+            _baseFallbackRgbSteps = 0;
             _foldStaticLayers = _simplifyStaticEffects = _allowApproximateRemoval = false;
             _allowResampling = _allowDownscaling = _allowRecompression = _allowStreamingLoss = false;
             _approximateLighting = false;

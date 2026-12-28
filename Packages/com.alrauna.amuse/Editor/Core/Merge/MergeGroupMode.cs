@@ -10,5 +10,6 @@ namespace Alrauna.Amuse.Editor.Core.Merge
 
         /// <summary>The uses of several renderers share one existing material, and d4rk merges the meshes.</summary>
         SharedForD4rk,
+        JoinedRenderers,
     }
 }

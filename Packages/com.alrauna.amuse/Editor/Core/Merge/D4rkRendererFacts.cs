@@ -153,5 +153,18 @@ namespace Alrauna.Amuse.Editor.Core.Merge
 
         /// <summary>The sorted paths of the material contact receivers that target the renderer.</summary>
         internal string MaterialContactReceivers { get; }
+
+        internal D4rkRendererFacts AfterJoin(int index, int vertices, int slots, bool widened, bool joined) =>
+            new D4rkRendererFacts(index, Path, IsSkinned, Excluded, HasCloth, OnRoot, IndependentToggles, Layer,
+                ShadowCasting, ReceiveShadows, RootBoneScaleSign, HasExtraMaterialSlots, joined ? slots : SubMeshCount,
+                ParticleSystemUses, DisableBatchingMaterial, AnimationCurveSignature, joined ? vertices : SharedMeshVertexCount,
+                joined || widened ? 1 : SharedMeshUserCount, HasRendererChildren, IsVisemeMesh, IsFaceTrackingMesh,
+                UsesUv0Zw || widened, MaterialContactReceivers, ExcludedBySubAnimatorOnly);
+
+        internal D4rkRendererFacts WithPrivateUv0Z() => new D4rkRendererFacts(RendererIndex, Path, IsSkinned,
+            Excluded, HasCloth, OnRoot, IndependentToggles, Layer, ShadowCasting, ReceiveShadows, RootBoneScaleSign,
+            HasExtraMaterialSlots, SubMeshCount, ParticleSystemUses, DisableBatchingMaterial, AnimationCurveSignature,
+            SharedMeshVertexCount, 1, HasRendererChildren, IsVisemeMesh, IsFaceTrackingMesh, true,
+            MaterialContactReceivers, ExcludedBySubAnimatorOnly);
     }
 }
