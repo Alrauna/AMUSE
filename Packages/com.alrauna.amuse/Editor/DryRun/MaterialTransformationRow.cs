@@ -402,6 +402,8 @@ namespace Alrauna.Amuse.Editor.DryRun
             {
                 case MergeGroupMode.WithinRenderer:
                     return "AMUSE joins the slots into one part of their mesh.";
+                case MergeGroupMode.JoinedRenderers:
+                    return "AMUSE joins compatible renderers on the build copy.";
                 case MergeGroupMode.SharedForD4rk:
                     return "The slots share a material. Further consolidation depends on d4rkAvatarOptimizer.";
                 default:

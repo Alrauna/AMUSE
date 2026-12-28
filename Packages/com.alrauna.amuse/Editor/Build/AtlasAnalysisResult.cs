@@ -21,7 +21,9 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<AtlasGroupPlan> plans,
             IReadOnlyList<AtlasBudgetVerdict> verdicts,
             IReadOnlyList<AtlasUseRefusalRecord> refusals,
-            MaterialPolicies policies, long addedBytes = 0, long editorPeak = 0)
+            MaterialPolicies policies, long addedBytes = 0, long editorPeak = 0,
+            IReadOnlyDictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>> recipes = null,
+            ParameterSelection parameters = null)
         {
             Outcomes = ReadOnly(outcomes);
             Policies = policies;
@@ -32,7 +34,17 @@ namespace Alrauna.Amuse.Editor.Build
             Refusals = ReadOnly(refusals);
             AddedBytes = addedBytes;
             EditorPeak = editorPeak;
+            Recipes = recipes ?? EmptyRecipes;
+            Parameters = parameters ?? ParameterSelection.Empty;
         }
+
+        private static readonly IReadOnlyDictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>> EmptyRecipes =
+            new ReadOnlyDictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>>(
+                new Dictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>>());
+        internal IReadOnlyDictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>> Recipes { get; }
+        internal ParameterSelection Parameters { get; }
+        internal IReadOnlyDictionary<int, ParameterOffer> ParameterOffers => Parameters.Offers;
+        internal long ParameterBytes => Parameters.Bytes;
 
         internal long AddedBytes { get; }
         internal long EditorPeak { get; }

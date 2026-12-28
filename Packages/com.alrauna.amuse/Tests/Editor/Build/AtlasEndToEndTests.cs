@@ -2290,6 +2290,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 Assert.That(details, Does.Not.Contain("{"));
                 Assert.That(details, Does.Contain("Estimated mesh data: " + AmuseReports.ByteSizePhrase(before.MeshBytes) +
                     " before and " + AmuseReports.ByteSizePhrase(after.MeshBytes) + " after"));
+            Assert.That(details, Does.Contain("Distinct assigned materials: " + before.DistinctMaterialCount +
+                " before and " + after.DistinctMaterialCount + " after"));
                 Assert.That(details, Does.Contain("Predicted temporary atlas peak: " + AmuseReports.ByteSizePhrase(state.AtlasTemporaryPeak)));
                 Assert.That(details, Does.Contain("Charged against Extra Memory: " + AmuseReports.ByteSizePhrase(state.AtlasAddedBytes)));
                 Assert.That(message, Does.Contain(

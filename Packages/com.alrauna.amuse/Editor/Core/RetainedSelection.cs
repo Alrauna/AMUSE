@@ -36,7 +36,7 @@ namespace Alrauna.Amuse.Editor.Core
             Safe, Objective, Thorough, RankAware, Slots, TextureBytes, PageLimit);
     }
 
-    internal enum ResourceKind { Native, Parameter, Page, Mesh }
+    internal enum ResourceKind { Native, Parameter, Page, Mesh, VertexRows, Fallback, JoinedMesh }
 
     // IDs are local to a single search and kind. An output shared by several
     // groups must describe the same storage. A replacement has no credit by
@@ -62,8 +62,10 @@ namespace Alrauna.Amuse.Editor.Core
     {
         internal readonly IReadOnlyList<int> Uses;
         internal readonly IReadOnlyList<ResourceCost> Costs;
-        internal readonly int Direct, Shared, Conditional, WorkSaved, Tier;
+        internal readonly int Direct, Shared, Conditional, WorkSaved, Tier, SettingsReads, FallbackInputs, ImageReads;
         internal readonly double Error;
+        internal readonly int RendererBatch = -1;
+        internal readonly bool MaterialOnly;
         internal readonly long EditorPeak;
         internal readonly IReadOnlyList<string> StockKeys;
         internal readonly IReadOnlyList<SelectionCandidate> Linked;
@@ -72,7 +74,8 @@ namespace Alrauna.Amuse.Editor.Core
         internal SelectionCandidate(IReadOnlyList<int> uses, IReadOnlyList<ResourceCost> costs,
             int direct = 0, int shared = 0, int conditional = 0, int workSaved = 0, int tier = 0,
             double error = 0, long editorPeak = 0, IReadOnlyList<string> stockKeys = null,
-            ISet<int> originalUvRenderers = null)
+            ISet<int> originalUvRenderers = null, int settingsReads = 0, int fallbackInputs = 0, int imageReads = 0, int rendererBatch = -1,
+            bool materialOnly = false)
         {
             if (uses.Count == 0 || direct < 0 || direct >= uses.Count || shared < 0 || conditional < 0 ||
                 tier < 0 || error < 0 || double.IsNaN(error) || double.IsInfinity(error) || editorPeak < 0)
@@ -87,6 +90,11 @@ namespace Alrauna.Amuse.Editor.Core
             Shared = shared;
             Conditional = conditional;
             WorkSaved = workSaved;
+            SettingsReads = settingsReads;
+            FallbackInputs = fallbackInputs;
+            ImageReads = imageReads;
+            RendererBatch = rendererBatch;
+            MaterialOnly = materialOnly;
             Tier = tier;
             Error = error;
             EditorPeak = editorPeak;
@@ -120,7 +128,7 @@ namespace Alrauna.Amuse.Editor.Core
         internal int DirectSlots { get; private set; }
         internal long TotalBytes { get; private set; }
         internal readonly int ConditionalSlots;
-        private readonly int shared, work, preference, tier;
+        private readonly int shared, work, preference, tier, settingsReads, fallbackInputs, imageReads;
         private readonly double error;
 
         private RetainedSelection() { indices = new List<int>(); }
@@ -144,6 +152,9 @@ namespace Alrauna.Amuse.Editor.Core
                 work = previous.work + group.WorkSaved;
                 preference = previous.preference + preferred;
                 tier = previous.tier + group.Tier;
+                settingsReads = previous.settingsReads + group.SettingsReads;
+                fallbackInputs = previous.fallbackInputs + group.FallbackInputs;
+                imageReads = previous.imageReads + group.ImageReads;
                 error = Math.Max(previous.error, group.Error);
             }
         }
@@ -157,88 +168,114 @@ namespace Alrauna.Amuse.Editor.Core
             var width = budget.Thorough ? 8 : 1;
             var empty = new RetainedSelection();
             ScoreStock(empty);
-            var beam = new List<RetainedSelection>(width + 1) { empty };
-            var next = new List<RetainedSelection>(width + 1);
-            var sizes = new Dictionary<(ResourceKind, int), long>();
-            var outputs = new HashSet<(ResourceKind, int)>();
-            var occupied = new HashSet<int>();
-            var preferred = new HashSet<int>();
-            for (var index = 0; index < groups.Count; index++)
-            {
-                var group = groups[index];
-                var parts = group.Linked;
-                var matches = 0;
-                var allowed = true;
-                var safe = !policies.HasOverrides && budget.Safe;
-                occupied.Clear();
-                for (var part = 0; part < (parts?.Count ?? 1); part++)
+            bool prioritizeDraws = false, materialOnly = false, other = false;
+            if (!budget.Safe && stock != null)
+                foreach (var group in groups)
                 {
-                    var uses = parts == null ? group.Uses : parts[part].Uses;
-                    var partition = policies[uses[0]].IsolatedGroup;
-                    preferred.Clear();
-                    foreach (var use in uses)
-                    {
-                        var policy = policies[use];
-                        if (policies.HasOverrides && policy.Quality == 0) safe = true;
-                        if (policy.IsolatedGroup != partition || !policy.Allows(Exclusion.None)) allowed = false;
-                        if (!occupied.Add(use)) throw new InvalidOperationException("A group contains the same slot twice.");
-                        if (policy.PreferredGroup > 0 && !preferred.Add(policy.PreferredGroup)) matches++;
-                    }
+                    prioritizeDraws |= group.Shared > 0;
+                    if (group.MaterialOnly) materialOnly = true;
+                    else other = true;
                 }
-                if (!allowed) continue;
-                foreach (var cost in group.Costs)
-                {
-                    if (safe && cost.Kind == ResourceKind.Parameter && cost.Bytes != 0) allowed = false;
-                    var id = (cost.Kind, cost.Id);
-                    if (sizes.TryGetValue(id, out var size) && size != cost.Bytes)
-                        throw new InvalidOperationException("Inconsistent size for a shared output.");
-                    sizes[id] = cost.Bytes;
-                }
-                if (!allowed) continue;
 
-                next.Clear();
-                next.AddRange(beam);
-                for (var b = 0; b <= beam.Count; b++)
+            // Fast retains only one path. Preserve the original alternatives even if a
+            // material-only offer crowded out an intermediate step of a better portfolio.
+            Dictionary<(RetainedSelection, int), RetainedSelection> cache = null;
+            if (!materialOnly || !other) return Search(false);
+            cache = new Dictionary<(RetainedSelection, int), RetainedSelection>();
+            var baseline = Search(true);
+            var expanded = Search(false);
+            return expanded.BetterThan(baseline, budget, prioritizeDraws) ? expanded : baseline;
+
+            RetainedSelection Search(bool skipMaterialOnly)
+            {
+                var beam = new List<RetainedSelection>(width + 1) { empty };
+                var next = new List<RetainedSelection>(width + 1);
+                var sizes = new Dictionary<(ResourceKind, int), long>();
+                var outputs = new HashSet<(ResourceKind, int)>();
+                var occupied = new HashSet<int>();
+                var preferred = new HashSet<int>();
+                for (var index = 0; index < groups.Count; index++)
                 {
-                    var path = b == beam.Count ? empty : beam[b];
-                    if (path == empty && b == beam.Count && beam[beam.Count - 1] == empty) continue;
-                    outputs.Clear();
-                    var conflict = false;
-                    foreach (var chosen in path.indices)
+                    var group = groups[index];
+                    if (skipMaterialOnly && group.MaterialOnly) continue;
+                    var parts = group.Linked;
+                    var matches = 0;
+                    var allowed = true;
+                    var safe = !policies.HasOverrides && budget.Safe;
+                    occupied.Clear();
+                    for (var part = 0; part < (parts?.Count ?? 1); part++)
                     {
-                        var prior = groups[chosen];
-                        if (ChangesUvs(prior, group) || ChangesUvs(group, prior)) { conflict = true; break; }
-                        foreach (var use in prior.Uses)
-                            if (occupied.Contains(use)) { conflict = true; break; }
-                        if (conflict) break;
-                        foreach (var cost in prior.Costs) outputs.Add((cost.Kind, cost.Id));
-                    }
-                    if (conflict) continue;
-                    long added = 0, maps = 0, pages = 0, mesh = 0;
-                    checked
-                    {
-                        foreach (var cost in group.Costs)
+                        var uses = parts == null ? group.Uses : parts[part].Uses;
+                        var partition = policies[uses[0]].IsolatedGroup;
+                        preferred.Clear();
+                        foreach (var use in uses)
                         {
-                            if (!outputs.Add((cost.Kind, cost.Id))) continue;
-                            added += cost.Bytes;
-                            if (cost.Kind == ResourceKind.Parameter) maps += cost.Bytes;
-                            if (cost.Kind == ResourceKind.Page) pages += cost.Bytes;
-                            if (cost.Kind == ResourceKind.Mesh) mesh += cost.Bytes;
+                            var policy = policies[use];
+                            if (policies.HasOverrides && policy.Quality == 0) safe = true;
+                            if (policy.IsolatedGroup != partition || !policy.Allows(Exclusion.None)) allowed = false;
+                            if (!occupied.Add(use)) throw new InvalidOperationException("A group contains the same slot twice.");
+                            if (policy.PreferredGroup > 0 && !preferred.Add(policy.PreferredGroup)) matches++;
                         }
                     }
-                    if (added > budget.Extra - path.Bytes || maps > budget.Parameter - path.ParameterBytes ||
-                        pages > budget.PageLimit - path.PageBytes) continue;
-                    var candidate = new RetainedSelection(path, index, group, added, maps, pages, mesh, matches);
-                    ScoreStock(candidate);
-                    var position = 0;
-                    while (position < next.Count && !candidate.BetterThan(next[position], budget)) position++;
-                    if (position >= width) continue;
-                    next.Insert(position, candidate);
-                    if (next.Count > width) next.RemoveAt(width);
+                    if (!allowed) continue;
+                    foreach (var cost in group.Costs)
+                    {
+                        if (safe && cost.Kind == ResourceKind.Parameter && cost.Bytes != 0) allowed = false;
+                        var id = (cost.Kind, cost.Id);
+                        if (sizes.TryGetValue(id, out var size) && size != cost.Bytes)
+                            throw new InvalidOperationException("Inconsistent size for a shared output.");
+                        sizes[id] = cost.Bytes;
+                    }
+                    if (!allowed) continue;
+
+                    next.Clear();
+                    next.AddRange(beam);
+                    for (var b = 0; b <= beam.Count; b++)
+                    {
+                        var path = b == beam.Count ? empty : beam[b];
+                        if (path == empty && b == beam.Count && beam[beam.Count - 1] == empty) continue;
+                        outputs.Clear();
+                        var conflict = false;
+                        foreach (var chosen in path.indices)
+                        {
+                            var prior = groups[chosen];
+                            if (ChangesUvs(prior, group) || ChangesUvs(group, prior)) { conflict = true; break; }
+                            foreach (var use in prior.Uses)
+                                if (occupied.Contains(use)) { conflict = true; break; }
+                            if (conflict) break;
+                            foreach (var cost in prior.Costs) outputs.Add((cost.Kind, cost.Id));
+                        }
+                        if (conflict) continue;
+                        long added = 0, maps = 0, pages = 0, mesh = 0;
+                        checked
+                        {
+                            foreach (var cost in group.Costs)
+                            {
+                                if (!outputs.Add((cost.Kind, cost.Id))) continue;
+                                added += cost.Bytes;
+                                if (cost.Kind == ResourceKind.Parameter) maps += cost.Bytes;
+                                if (cost.Kind == ResourceKind.Page) pages += cost.Bytes;
+                                if (cost.Kind == ResourceKind.JoinedMesh || cost.Kind == ResourceKind.Mesh || cost.Kind == ResourceKind.VertexRows) mesh += cost.Bytes;
+                            }
+                        }
+                        if (added > budget.Extra - path.Bytes || maps > budget.Parameter - path.ParameterBytes ||
+                            pages > budget.PageLimit - path.PageBytes) continue;
+                        if (cache == null || !cache.TryGetValue((path, index), out var candidate))
+                        {
+                            candidate = new RetainedSelection(path, index, group, added, maps, pages, mesh, matches);
+                            ScoreStock(candidate);
+                            if (skipMaterialOnly) cache.Add((path, index), candidate);
+                        }
+                        var position = 0;
+                        while (position < next.Count && !candidate.BetterThan(next[position], budget, prioritizeDraws)) position++;
+                        if (position >= width) continue;
+                        next.Insert(position, candidate);
+                        if (next.Count > width) next.RemoveAt(width);
+                    }
+                    (next, beam) = (beam, next);
                 }
-                (next, beam) = (beam, next);
+                return beam[0];
             }
-            return beam[0];
 
             // Stock is an alternative even for the empty representation set.
             // Recompute it for each branch with only that branch's remainder.
@@ -274,7 +311,7 @@ namespace Alrauna.Amuse.Editor.Core
                 textures <= 150L << 20 ? 3 : 4);
         }
 
-        private bool BetterThan(RetainedSelection other, SelectionBudget budget)
+        private bool BetterThan(RetainedSelection other, SelectionBudget budget, bool prioritizeDraws)
         {
             if (budget.RankAware && budget.TextureBytes.HasValue)
             {
@@ -282,6 +319,17 @@ namespace Alrauna.Amuse.Editor.Core
                 if (category != 0) return category < 0;
             }
             if (budget.Objective == SelectionObjective.Memory && TotalBytes != other.TotalBytes) return TotalBytes < other.TotalBytes;
+            if (prioritizeDraws)
+            {
+                if (DirectSlots != other.DirectSlots) return DirectSlots > other.DirectSlots;
+                if (shared != other.shared) return shared > other.shared;
+            }
+            // For an equal saving, keep the blocked-shader view when an
+            // independently authorized tint bake or stock route can provide it.
+            if (DirectSlots == other.DirectSlots && shared == other.shared && ConditionalSlots == other.ConditionalSlots &&
+                fallbackInputs != other.fallbackInputs) return fallbackInputs < other.fallbackInputs;
+                if (DirectSlots == other.DirectSlots && shared == other.shared && ConditionalSlots == other.ConditionalSlots &&
+                    imageReads != other.imageReads) return imageReads < other.imageReads;
             if (budget.Objective == SelectionObjective.Balanced && TotalBytes != other.TotalBytes)
             {
                 // Compare benefit per relative budget use. A complete allowance
@@ -292,6 +340,8 @@ namespace Alrauna.Amuse.Editor.Core
                 if (comparison != 0) return comparison > 0;
             }
             if (DirectSlots != other.DirectSlots) return DirectSlots > other.DirectSlots;
+            if (settingsReads != other.settingsReads && shared == other.shared && ConditionalSlots == other.ConditionalSlots)
+                return settingsReads < other.settingsReads;
             if (work != other.work) return work > other.work;
             if (shared != other.shared) return shared > other.shared;
             if (TotalBytes != other.TotalBytes) return TotalBytes < other.TotalBytes;

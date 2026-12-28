@@ -133,17 +133,34 @@ Material merging is experimental and off by default. Turn on **Material Merging 
 
 As of 2026-12-21, merging supports the exact lilToon 2.4.1 opaque, cutout, transparent, outline, one pass and two pass shaders. Version consent does not extend to merging. Other lilToon versions do not merge. lilToon Multi, fur, gem, refraction, tessellation, overlay and fake shadow shaders do not merge.
 
-AMUSE can also merge identical unlocked materials on the supported Poiyomi Toon 9.3 and 10.0 Main shaders. This includes slots that share a material after atlasing. Use opaque or cutout mode with depth writing and the usual opaque blend settings. Two Pass, outlines, EarlyZ and stencil writes are not supported. AMUSE keeps slots separate if animation or a property block can change these settings.
+AMUSE can also merge identical unlocked materials on the supported Poiyomi Toon 9.3 and 10.0 Main shaders. Use opaque or cutout mode with depth writing and the usual opaque blend settings. Two Pass, EarlyZ and stencil writes are not supported. **Merge Poiyomi Outlines** allows verified opaque outlines on 10.0.32 Main. If a check fails, the report names the unsupported setting.
 
-As of 2026-12-21, AMUSE uses the original shaders. It creates no shader, material ID, lookup table or texture array. Only **Atlasing** can create pages. Turn it off to keep the original UV layout. AMUSE still counts existing texture arrays.
+As of 2026-12-26, AMUSE tries the original shader first. Only **Atlasing** can create pages. Turn it off to keep the original texture coordinates. **Map Shader Settings** can still add a row number to a spare UV0 component on a mesh copy.
 
-For lilToon, AMUSE ignores proven inactive values but counts values a fallback shader can show. For Poiyomi, all saved values and keywords must match unless you allow a native transformation below.
+Normal and Aggressive can combine different opaque materials on lilToon 2.4.1 or unlocked Poiyomi Toon 10.0.32 Main. Turn on **Material Merging** and **Allow Draw Order Change**. Turn on **Atlasing** for different texture bindings or tint baking. Each group must use the same shader and compatible render settings. AMUSE keeps animated materials, swapped slots and renderer overrides out of these groups. Safe keeps the previous behavior.
+
+- **Base and Fallback RGB** starts at zero. Set a limit from 1 to 255 and turn on **Bake Native Textures** to let AMUSE bake static tints into the main texture. Normal uses half the limit and Aggressive uses the full limit in steps of 1/255. AMUSE checks sampled base and fallback colors in OKLab across protected mip levels. Alpha must stay the same. This is not a final screen pixel limit. Distant mip levels and lighting can still look different. Block compression also needs **Allow Recompression**.
+- **Generate Merge Shaders** starts off. It also needs **Allow Added Shader Work**. When a stock page cannot fit a shadow strength mask or backlight texture, a build-only shader can keep the two regions and their texture coordinates separate. Each routed input adds one sample at its sampling site. This can increase build time and shader cost. This setting does not allow tint baking.
+- **Map Shader Settings** starts off. It needs **Generate Merge Shaders**, **Allow Added Shader Work** and space in both **Parameter Maps** and **Extra Memory**. It works in linear color on Direct3D 11. It stores different static settings such as smoothness, metallic, normal strength and shadow color in a small texture. Each part keeps its own values. AMUSE uses atlas regions or a spare UV0.z to select a row. Matching textures need no atlas.
+- AMUSE packs four changing values per texture read. Normal allows up to 8 extra reads per fragment in each affected pass. Aggressive allows up to 16. AMUSE tries 8 bits per value and then 16 bits if needed. Rounding can change the look. These limits control storage error, not final pixels.
+- **Allow Simpler Fallback** starts off. If VRChat blocks the shader, this lets the first slot supply shared fallback settings. Check the listed settings before you enable it. This does not allow different alpha or render states.
+
+Open **Show Material Transformations** to see the chosen pages and mapped settings. The preview is a prediction. The build can reject a group if it cannot verify the textures or shader. Check the result under different lights and at a distance.
+
+For lilToon, AMUSE ignores proven inactive values but counts values a fallback shader can show. For Poiyomi, saved values and keywords must match except for the specific changes you allow.
 
 Transparent uses and uses that write no depth merge only in one case. Their render queue must be above 2500, and their shader must draw one color pass on every light path. On the admitted rows, only the one pass transparent shader without outline does that. Other rows draw a second pass under a pixel light, for the outline, or for the back faces. A merge would change the order of those passes where the slots overlap. In queue 2500 and below, Unity can draw the parts of one renderer out of their order. So a merge could change the overlap there too. lilToon's default transparent queue is 2460, so those materials never merge. The merge test fixtures measured both causes on Unity 6000.0.67f1.
 
-Two modes form groups:
+As of 2026-12-27, Normal and Aggressive can share materials across separate renderers with **Allow Draw Order Change**. AMUSE can spend the memory and shader work you allow to reduce the number of distinct assigned materials. It favors direct slot savings first unless your rank or memory settings take priority. Sharing alone saves no slots or draws. Safe keeps the previous rules.
+
+Clothing and accessories keep their own switches. **Consolidate Texture Inputs** can share resident textures across these parts. Streaming textures keep separate lifetimes. Sharing does not require d4rk.
+
+On Windows Editors 2022.3.22f1 and 6000.0.67f1, AMUSE can reuse identical static opaque **Unity Standard** materials in the Built-in Render Pipeline. It keeps the original shader and textures. Animated, swapped and overridden inputs stay separate.
+
+AMUSE reports these slot savings separately:
 
 - Within one renderer. AMUSE joins the uses of one renderer into one part of a cloned mesh. This mode always runs. It also covers renderers that AAO merged before AMUSE runs.
+- **Join Compatible Renderers** can combine compatible parts on the build copy. Parts that switch separately keep their renderers.
 - Shared material for d4rk. AMUSE predicts which renderers d4rkAvatarOptimizer will merge. Their uses get one shared material, and d4rk then merges the meshes and the slots. Each use renders as before on its own renderer, even when d4rk does not merge it. A wrong prediction only loses the saving. The report counts the merged uses whose saving needs d4rk.
 
 A merge keeps every animation. Every use shows the value it showed before, in every admitted state. While the animator runs, Unity writes one value of an animated property to every slot of a renderer. While it does not run, each slot shows its own material value. So inside one renderer, an animated property must have the same value on each merged slot. Material swaps merge inside one renderer. Each set of swap targets becomes one material, and the swap clips switch the merged slot between them. A clip that swaps some slots of a group must swap all of them. Swapped slots on different renderers do not merge.
@@ -157,7 +174,7 @@ As of 2026-12-23, the native recipes target lilToon 2.4.1 opaque and the reviewe
 - **Normalize Exact** can share inactive settings or replace a verified uniform binary shadow mask with its effective strength.
 - **Bake Native Textures** folds a binary backlight tint into its color map or shadow strength into its mask. In a linear project AMUSE checks the result against the effective imported texture at every mip. It can use verified PNG or TGA data, or supported effective texture data including desktop BC1 and BC3. **Allow Resampling**, **Allow Downscaling** and **Allow Recompression** are separate choices. Without resampling, downscaling needs an existing lower mip. Only **Allow Streaming Loss** lets a bake replace a fully available streaming input with a non-streaming output. This can increase memory use.
 - **Pack Native Channels** can share the red shadow mask and green second MatCap mask of compatible Poiyomi materials. Alpha must match at every mip.
-- **Generate Parameter Maps** can encode different lilToon shadow strengths in a small UV0 map. This also needs **Allow Added Shader Work** for the extra sample, enough space in **Parameter Maps** and **Extra Memory**, and a quality level that permits the cost.
+- **Generate Parameter Maps** can store different lilToon shadow strengths in a native UV0 map. It needs **Allow Added Shader Work** for the extra sample, enough space in **Parameter Maps** and **Extra Memory**, and a quality level that permits the cost. It does not turn on **Map Shader Settings**.
 - **Fold Static Layers** can combine non-overlapping second and third lilToon layers with matching point sampling. **Simplify Static Effects** can remove a transparent second layer or zero backlight. Removing weak but visible backlight also needs **Allow Approximate Removal** and a sufficient **Backlight RGB** limit.
 - **Approximate Lighting** and **Lighting Limit** control monochrome lighting. A nonzero limit under **Native approximation limits** opts in separately for shadow strength, roughness, backlight color, HDR intensity, HDR chromaticity or decoded normal angle. The limits start at zero. They use steps of 1/255 except the angle, in degrees. Safe allows no approximate change, Normal allows half the limit and Aggressive allows the full limit. AMUSE checks the cumulative change for each original. These are limits on shader inputs and responses, not final pixel error. No nonzero limit has visual approval yet.
 - **Allow Draw Order Change** allows a merge of opaque and cutout uses that write depth and do not draw next to each other in one renderer. Their draw order can then change. Overlapping parts at equal depth can then look different. Uses that blend or write no depth never merge this way.
@@ -191,7 +208,7 @@ The other causes keep one use apart. The use keeps its material, and the console
 - Another renderer uses the same mesh and merges it differently.
 - A swap would require changing a source animation clip.
 
-d4rkAvatarOptimizer 4.7.5 and 4.7.6 are pinned. AMUSE reads the d4rk settings and runs no d4rk code. Sharing across renderers requires one supported d4rk component with standard settings. Other configurations still allow stock merges within one renderer.
+AMUSE predicts d4rkAvatarOptimizer 4.7.5 and 4.7.6 with standard settings. It runs no d4rk code. A direct join can replace a whole predicted group with one draw if the other groups stay unchanged. The report does not count that saving twice.
 
 AAO Trace and Optimize runs before AMUSE. AMUSE merges inside the renderers that AAO merged. AAO does not merge a renderer whose material an animation swaps, so swapped slots merge only inside their own renderer.
 

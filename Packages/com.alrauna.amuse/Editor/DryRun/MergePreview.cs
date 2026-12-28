@@ -85,33 +85,35 @@ namespace Alrauna.Amuse.Editor.DryRun
 
             AtlasAnalysisResult atlas = null;
             HashSet<int> reserved = null;
-            Dictionary<int, string> pages = null;
-            if (optimizer.AtlasingEnabled && AtlasPass.AvatarGate(optimizer, target) == AtlasUseRefusal.None)
+            IReadOnlyDictionary<int, string> pages = null;
+            bool pagesEnabled = optimizer.AtlasingEnabled && AtlasPass.AvatarGate(optimizer, target) == AtlasUseRefusal.None;
+            if (pagesEnabled || SurfaceOffers.Standalone(optimizer))
             {
-                atlas = AtlasAnalysis.Analyze(root, graph, bindings, optimizer.MaximumAtlasPageSize,
-                    optimizer.ProtectedMipLevelCount, AtlasBudgetLimits.Provider());
-                pages = new Dictionary<int, string>();
-                for (var g = 0; g < atlas.Plans.Count; g++)
-                {
-                    if (atlas.Verdicts[g].Refusal != AtlasUseRefusal.None) continue;
-                    AtlasSelection.AddPageKeys(pages, g, atlas.Plans[g], atlas.Uses);
-                }
-                reserved = new HashSet<int>(pages.Keys);
+                atlas = AtlasAnalysis.Capture(root, graph, bindings, optimizer.MaximumAtlasPageSize,
+                    optimizer.ProtectedMipLevelCount, AtlasBudgetLimits.Provider(), AmuseBuildPath.NonPlayNdmfBuild,
+                    pagesEnabled)(null);
+                pages = atlas.Parameters.Keys;
+                reserved = atlas.Parameters.ReservedOrders;
             }
             var spent = atlas?.AddedBytes ?? 0;
             native = MergePass.NativeEnabled(optimizer)
-                ? MergePass.NativeOf(optimizer, graph, bindings, spent: spent, reserved: reserved, existingPages: pages) : null;
+                ? MergePass.NativeOf(optimizer, graph, bindings, spent: spent, reserved: reserved, existingPages: pages,
+                    parameterSpent: atlas?.ParameterBytes ?? 0, batchOrders: atlas?.Parameters.BatchOrders) : null;
             if (!optimizer.MaterialMergingEnabled)
                 return MergePreviewResult.Computed(native.Projected.Count, 0,
-                    Array.Empty<MergeGroupRecord>(), Array.Empty<MergeUseRefusalRecord>(), native);
+                    Array.Empty<MergeGroupRecord>(), Array.Empty<MergeUseRefusalRecord>(), native, atlas?.Parameters);
 
             var d4rk = MergePass.CaptureD4rk(
                 root, bindings, AmuseBuildPath.NonPlayNdmfBuild);
             var projected = native?.Projected;
+            if (SurfaceOffers.OutlinesEnabled(optimizer))
+                projected = MergeAnalysis.WithOutlineRows(optimizer, graph, bindings,
+                    native?.Policies ?? new ArtistPolicyCapture().Capture(root, graph), projected);
             HashSet<UnityEngine.Renderer> pageCopies = null;
             if (reserved != null && reserved.Count != 0)
             {
-                var slots = new List<MergeUseOutcome>(projected ?? MergeUseCapture.Capture(root, graph, bindings));
+                var slots = new List<MergeUseOutcome>(projected ?? MergeAnalysis.CaptureForMerge(root, graph, bindings,
+                    new ArtistPolicyCapture().Capture(root, graph)));
                 pageCopies = new HashSet<UnityEngine.Renderer>();
                 foreach (var pair in pages)
                 {
@@ -125,9 +127,10 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
             var analysis = MergeAnalysis.Analyze(
                 root, graph, bindings, MergePass.SettingsOf(optimizer, spent + (native?.AddedBytes ?? 0)),
-                d4rk, projected, pageCopies: pageCopies);
-            var groups = MergeGroupRecord.RecordsOf(
-                analysis, analysis.Plan.Groups);
+                d4rk, projected, pageCopies: pageCopies, reservedOrders: atlas?.Parameters.BatchOrders);
+            var groups = new List<MergeGroupRecord>(MergeGroupRecord.RecordsOf(analysis, analysis.Plan.Groups));
+            if (atlas != null)
+                foreach (var batch in atlas.Parameters.SelectedBatches) groups.AddRange(batch.Records(batch.Bytes));
             var merged = 0;
             foreach (var group in groups)
             {
@@ -135,7 +138,7 @@ namespace Alrauna.Amuse.Editor.DryRun
             }
 
             return MergePreviewResult.Computed(
-                analysis.Outcomes.Count, merged, groups, analysis.Refusals, native);
+                analysis.Outcomes.Count, merged, groups, analysis.Refusals, native, atlas?.Parameters);
         }
 
         private static MergePreviewResult AvatarRefusalBanner(

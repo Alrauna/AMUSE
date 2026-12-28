@@ -96,6 +96,23 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
         internal string ShaderRowName { get; }
 
         internal int SourceTextureInstanceId { get; }
+        internal int PreparedSourceId { get; private set; }
+        internal bool BakedTint { get; private set; }
+
+        internal CapturedAtlasUse Prepare(int id, bool tint)
+        {
+            var copy = (CapturedAtlasUse)MemberwiseClone();
+            copy.PreparedSourceId = id;
+            copy.BakedTint = tint;
+            return copy;
+        }
+
+        internal CapturedAtlasUse WithMaterialKey(string key)
+        {
+            var copy = (CapturedAtlasUse)MemberwiseClone();
+            copy.MaterialKey = key;
+            return copy;
+        }
 
         /// <summary>
         /// The graphics format of the member source, with its sRGB or
@@ -117,7 +134,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
         /// The deterministic material key of the slot material. Two
         /// uses with equal keys can share one page material.
         /// </summary>
-        internal string MaterialKey { get; }
+        internal string MaterialKey { get; private set; }
 
         /// <summary>
         /// The stripped property names of the animated material
@@ -155,6 +172,25 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
         /// signatures never share a group.
         /// </summary>
         internal string RouteSignature { get; }
+        internal CapturedAtlasUse WithImages(SurfaceImages images)
+        {
+            var pages = new List<CapturedAtlasCompanion>(Companions.Count);
+            foreach (var companion in Companions)
+            {
+                var image = images.Find(CaptureOrder, companion.Property);
+                if (image == null) { pages.Add(companion); continue; }
+                if (image.SourceId != companion.SourceTextureInstanceId || !image.Sampler.Equals(companion.Sampler) ||
+                    image.Width != companion.SourceWidth || image.Height != companion.SourceHeight ||
+                    image.Format != companion.SourceFormat || image.Mips != companion.SourceMipCount)
+                    throw new InvalidOperationException("A projected companion changed.");
+                if (image.Mode == SurfaceImageMode.PreparedPage) pages.Add(companion.Prepare(image));
+                else if (image.Mode == SurfaceImageMode.Page) pages.Add(companion);
+            }
+            return new CapturedAtlasUse(RendererIndex, SlotIndex, SubmeshIndex, ShaderRowName, SourceTextureInstanceId,
+                SourceFormat, SourceWidth, SourceHeight, SourceMipCount, Sampler, UvRect, MaterialKey,
+                AnimatedPropertyNames, CaptureOrder, pages, PageAliasProperties);
+        }
+
 
         internal CapturedAtlasUse(
             int rendererIndex,
@@ -179,6 +215,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
             SubmeshIndex = submeshIndex;
             ShaderRowName = shaderRowName;
             SourceTextureInstanceId = sourceTextureInstanceId;
+            PreparedSourceId = sourceTextureInstanceId;
             SourceFormat = sourceFormat;
             SourceWidth = sourceWidth;
             SourceHeight = sourceHeight;
@@ -212,7 +249,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
             {
                 parts.Add(
                     "page:" + companion.Property + ":" +
-                    companion.SourceFormat + ":" + companion.ScaleShift +
+                    companion.PreparedFormat + ":" + companion.ScaleShift +
                     ":" + companion.Sampler.Filter + ":" +
                     companion.Sampler.WrapU + ":" + companion.Sampler.WrapV +
                     ":" + companion.Sampler.AnisoLevel + ":" +

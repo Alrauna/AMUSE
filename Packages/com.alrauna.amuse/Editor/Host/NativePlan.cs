@@ -43,6 +43,7 @@ namespace Alrauna.Amuse.Editor.Host
         private readonly IReadOnlyList<MergeUseOutcome> sources;
         private readonly Func<CommittedControllerGraphResult, MaterialPolicies> recapture;
         internal MaterialPolicies Policies { get; }
+        private readonly bool consolidate;
         private bool practicalStudy;
         private readonly MergeUseOutcome[] projected;
         private readonly Dictionary<int, string> keys = new Dictionary<int, string>();
@@ -55,12 +56,13 @@ namespace Alrauna.Amuse.Editor.Host
         internal long AddedBytes { get; private set; }
         internal RetainedSelection Selection { get; private set; }
 
-        private NativePlan(IReadOnlyList<MergeUseOutcome> outcomes, CommittedControllerGraphResult graph,
+        private NativePlan(IReadOnlyList<MergeUseOutcome> outcomes, MaterialPolicies policies, bool consolidate,
             Func<CommittedControllerGraphResult, MaterialPolicies> capture)
         {
             sources = outcomes;
             recapture = capture;
-            Policies = capture(graph);
+            Policies = policies;
+            this.consolidate = consolidate;
             projected = outcomes.ToArray();
         }
 
@@ -94,8 +96,9 @@ namespace Alrauna.Amuse.Editor.Host
         {
             MergeUseCapture.RefreshAttestation();
             var nativeOnly = new Dictionary<int, string>();
-            var slots = MergeUseCapture.Capture(root, graph, bindings, nativeOnly);
-            var plan = new NativePlan(slots, graph, capture) { practicalStudy = practicalStudy };
+            var policies = capture(graph);
+            var slots = MergeUseCapture.Capture(root, graph, bindings, nativeOnly, standardPolicies: consolidate ? policies : null);
+            var plan = new NativePlan(slots, policies, consolidate, capture) { practicalStudy = practicalStudy };
             foreach (var pair in nativeOnly)
             {
                 var slot = slots[pair.Key];
@@ -146,6 +149,11 @@ namespace Alrauna.Amuse.Editor.Host
                         ". Check Material Protection and local quality.");
                     continue;
                 }
+                if (slot.Use.ShaderRowName == "Standard")
+                {
+                    if (Across(i)) eligible.Add(i);
+                    continue;
+                }
                 if ((LilToonNative.Admits(slot.Material) && !LilToonMergeModel.RenderStateProperties(slot.Use.ShaderRowName)
                     .Any(property => Written(slot.Use, property))) || PoiyomiNative.Admits(slot.Material))
                     eligible.Add(i);
@@ -176,10 +184,11 @@ namespace Alrauna.Amuse.Editor.Host
                 if (members.Count == 0) continue;
                 var policy = plan.Policies[members[0]];
                 bool multiple = members.Count >= 2 && members.Any(i => slots[i].Material != slots[members[0]].Material);
-                if (multiple && (exact || bake || limits.Enabled))
+                bool identityOnly = slots[members[0]].Use.ShaderRowName == "Standard";
+                if (!identityOnly && multiple && (exact || bake || limits.Enabled))
                     plan.Propose(members, references, exact && policy.Allows(Exclusion.Exact),
                         bake && policy.Allows(Exclusion.Bake), limits, proposals, budget, samples, textures);
-                if (maps.Allowed(policy))
+                if (!identityOnly && maps.Allowed(policy))
                 {
                     var optionsForRow = maps;
                     if (row.Key.Remapped)
@@ -216,7 +225,7 @@ namespace Alrauna.Amuse.Editor.Host
             return plan;
         }
 
-        private static Dictionary<Material, int> ReferenceCounts(
+        internal static Dictionary<Material, int> ReferenceCounts(
             IReadOnlyList<MergeUseOutcome> slots, CommittedControllerGraphResult graph)
         {
             var references = new Dictionary<Material, int>();
@@ -656,6 +665,9 @@ namespace Alrauna.Amuse.Editor.Host
                 for (int g = start; g < end; g++)
                 {
                     var group = groups[g];
+                    if (sources[group.Indices[0]].Use.ShaderRowName == "Standard" &&
+                        (group.Action != NativeAction.None || CreatesMaterial(group) || group.Reuse != null))
+                        throw new InvalidOperationException("Standard only supports exact material reuse.");
                     var first = Source(group.Reuse != null ? group.ReuseIndex : group.Indices[0]);
                     var output = first;
                     if (CreatesMaterial(group))
@@ -726,8 +738,10 @@ namespace Alrauna.Amuse.Editor.Host
                 // and shader features, including sources that preparation has read.
                 MergeUseCapture.RefreshAttestation();
                 var graph = CommittedControllerGraph.Enumerate(root, bindings);
-                var fresh = MergeUseCapture.Capture(root, graph, bindings, new Dictionary<int, string>());
-                Policies.Revalidate(recapture(graph));
+                var current = recapture(graph);
+                Policies.Revalidate(current);
+                var fresh = MergeUseCapture.Capture(root, graph, bindings, new Dictionary<int, string>(),
+                    standardPolicies: consolidate ? current : null);
                 var counts = ReferenceCounts(fresh, graph);
                 var samples = new NativeSamples();
                 var textures = new NativeTextureValidation(NativeTextureSource.Read);
@@ -759,7 +773,9 @@ namespace Alrauna.Amuse.Editor.Host
                             !fresh[i].Use.AnimatedPropertyNames.SequenceEqual(sources[i].Use.AnimatedPropertyNames) ||
                             !fresh[i].Use.SwapKeys.SequenceEqual(sources[i].Use.SwapKeys) ||
                             MergeUseCapture.StockKey(m) != keys[i] ||
-                            !(LilToonNative.Admits(m) || PoiyomiNative.Admits(m)))
+                            (sources[i].Use.ShaderRowName == "Standard"
+                                ? fresh[i].Use.ShaderRowName != "Standard" || fresh[i].Use.LiveValueKey != sources[i].Use.LiveValueKey
+                                : !(LilToonNative.Admits(m) || PoiyomiNative.Admits(m))))
                             throw new InvalidOperationException("Native material inputs changed during preparation.");
                         if (group.Inputs != null)
                         {

@@ -87,5 +87,14 @@ namespace Alrauna.Amuse.Editor.Core.Merge
 
         /// <summary>The facts of each renderer, in capture order.</summary>
         internal IReadOnlyList<D4rkRendererFacts> Renderers { get; }
+
+        internal D4rkCapture WithPrivateUv0Z(ISet<int> rendererIndices)
+        {
+            var facts = new List<D4rkRendererFacts>(Renderers.Count);
+            foreach (var renderer in Renderers)
+                facts.Add(rendererIndices.Contains(renderer.RendererIndex) ? renderer.WithPrivateUv0Z() : renderer);
+            return new D4rkCapture(Presence, MergeStaticMeshesAsSkinned, MMDCompatibility, AllowMeshDataDuplication,
+                SharedMeshVertexCountExclusionThreshold, MergeBarrierPaths, facts);
+        }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using Alrauna.Amuse.Editor.Core;
 using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using Alrauna.Amuse.Editor.Semantics.LilToon;
@@ -928,6 +929,44 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             AssertRefused(outcomes[2], MergeUseRefusal.UnattestedShader);
         }
 
+        [TestCase("opaque"), TestCase("alpha"), TestCase("queue"), TestCase("fallback"), TestCase("keyword")]
+        [TestCase("blend"), TestCase("depth"), TestCase("pass"), TestCase("writer"), TestCase("swap"), TestCase("block")]
+        public void StandardIsOnlyAStaticOpaqueOptInRow(string scenario)
+        {
+            var root = NewRoot();
+            var m = Track(new Material(Shader.Find("Standard")));
+            var renderer = AddSkinnedRenderer(root, "Part", m);
+            var clip = NewClip("Control");
+            switch (scenario)
+            {
+                case "alpha": m.SetFloat("_Mode", 1); break;
+                case "queue": m.renderQueue = 2001; break;
+                case "fallback": m.SetOverrideTag("VRCFallback", "Hidden"); break;
+                case "keyword": m.EnableKeyword("_ALPHATEST_ON"); break;
+                case "blend": m.SetFloat("_DstBlend", 1); break;
+                case "depth": m.SetFloat("_ZWrite", 0); break;
+                case "pass": m.SetShaderPassEnabled("ForwardBase", false); break;
+                case "writer": AnimateFloat(clip, "Part", typeof(SkinnedMeshRenderer), "material._Glossiness"); break;
+                case "swap": AnimateSwap(clip, "Part", 0, Track(new Material(m))); break;
+                case "block":
+                    var block = new MaterialPropertyBlock();
+                    block.SetFloat("_Glossiness", .25f);
+                    renderer.SetPropertyBlock(block);
+                    break;
+            }
+            var bindings = new StubBindings(ControllerOf(clip));
+            var graph = CommittedControllerGraph.Enumerate(root, bindings);
+            var policies = new MaterialPolicies(new MaterialPolicy(Exclusion.None, 1));
+            var slot = MergeUseCapture.Capture(root, graph, bindings, standardPolicies: policies).Single();
+            if (scenario == "opaque")
+            {
+                Assert.That(slot.Use.ShaderRowName, Is.EqualTo("Standard"));
+                Assert.That(MergeUseCapture.IsStockMaterial(m), Is.False);
+                Assert.That(MergeUseCapture.StaticSurface(slot), Is.False);
+            }
+            else AssertRefused(slot, MergeUseRefusal.NoMergeModel);
+        }
+
         [Test]
         public void StandaloneAdmissionRejectsAChangedStampOrUnsafePass()
         {
@@ -957,6 +996,36 @@ namespace Alrauna.Amuse.Tests.Editor.Host
                 Is.EqualTo(AssertCaptured(outcomes[1]).LiveValueKey));
         }
 
+        [Test]
+        public void OnlyExplicitlyAuthorizedOrdersCanUseTheOpaqueOutlineProof()
+        {
+            var m = Track(new Material(LoadShaderOfGuid(PoiyomiSourceAttestation.TenZeroMainShaderGuid)));
+            m.SetFloat("_AlphaForceOpaque", 1);
+            m.SetFloat("_EnableOutlines", 1);
+            m.SetFloat("_OutlineZTest", 2);
+            m.SetFloat("_OutlineBlendOpAlpha", 0);
+            m.SetFloat("_OutlineDstBlendAlpha", 10);
+            var root = NewRoot();
+            AddSkinnedRenderer(root, "Body", m, m);
+            var bindings = new StubBindings();
+            var graph = CommittedControllerGraph.Enumerate(root, bindings);
+            string AuthorizedHeader()
+            {
+                var slots = MergeUseCapture.Capture(root, graph, bindings, outlineOrders: new HashSet<int> { 1 });
+                AssertRefused(slots[0], MergeUseRefusal.NoMergeModel);
+                return AssertCaptured(slots[1]).HeaderKey;
+            }
+            var alternate = AuthorizedHeader();
+            AssertRefused(CaptureUses(root)[1], MergeUseRefusal.NoMergeModel);
+            m.SetFloat("_OutlineZTest", 4);
+            m.SetFloat("_OutlineBlendOpAlpha", 4);
+            m.SetFloat("_OutlineDstBlendAlpha", 0);
+            Assert.That(AuthorizedHeader(), Is.Not.EqualTo(alternate));
+            AssertRefused(CaptureUses(root)[1], MergeUseRefusal.NoMergeModel);
+            Assert.That(PoiyomiOutline.Refusal(m, new[] { "_LineWidth" }, Array.Empty<string>()), Is.Not.Null);
+            Assert.That(PoiyomiOutline.Refusal(m, Array.Empty<string>(), new[] { "_OutlineMaskUV" }), Is.Not.Null);
+        }
+
         [TestCase("_ZWrite", 0f)]
         [TestCase("_DstBlend", 1f)]
         [TestCase("_EnableOutlines", 1f)]
@@ -970,7 +1039,24 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             material.SetFloat(name, value);
             var root = NewRoot();
             AddSkinnedRenderer(root, "Body", material, material);
-            foreach (var outcome in CaptureUses(root)) AssertRefused(outcome, MergeUseRefusal.NoMergeModel);
+            foreach (var outcome in CaptureUses(root))
+            {
+                AssertRefused(outcome, MergeUseRefusal.NoMergeModel);
+                Assert.That(outcome.Detail, Does.Contain(name));
+            }
+        }
+
+        [Test]
+        public void PoiyomiQueueRefusalPrecedesPassControls()
+        {
+            var material = Track(new Material(LoadShaderOfGuid(PoiyomiSourceAttestation.TenZeroMainShaderGuid)));
+            material.renderQueue = 3000;
+            material.SetFloat("_EnableOutlines", 1);
+            var root = NewRoot();
+            AddSkinnedRenderer(root, "Body", material);
+            var outcome = CaptureUses(root).Single();
+            AssertRefused(outcome, MergeUseRefusal.NoMergeModel);
+            Assert.That(outcome.Detail, Does.Contain("queue").And.Contain("3000"));
         }
 
         [Test]
@@ -982,7 +1068,10 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             var clip = NewClip("Depth");
             AnimateFloat(clip, "Body", typeof(SkinnedMeshRenderer), "material._ZWrite", 0f);
             foreach (var outcome in CaptureUses(root, GraphOf(root, clip)))
+            {
                 AssertRefused(outcome, MergeUseRefusal.NoMergeModel);
+                Assert.That(outcome.Detail, Does.Contain("animated").And.Contain("_ZWrite"));
+            }
         }
 
         /// <summary>
@@ -1054,6 +1143,7 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(outcomes, Has.Count.EqualTo(2));
             AssertRefused(outcomes[0], MergeUseRefusal.NoMergeModel);
             AssertRefused(outcomes[1], MergeUseRefusal.NoMergeModel);
+            Assert.That(outcomes[0].Detail, Does.Contain("overridden").And.Contain("_EnableOutlines"));
         }
 
         // --- particle systems ------------------------------------------------

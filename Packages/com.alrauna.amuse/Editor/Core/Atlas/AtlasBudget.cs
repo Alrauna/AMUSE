@@ -248,6 +248,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                 var seenSources = new HashSet<int>();
                 long largestCloneBytes = 0;
                 long largestDecodeBytes = 0;
+                long largestPreparation = 0;
                 foreach (AtlasPlacement placement in page.Placements)
                 {
                     if (!seenSources.Add(placement.SourceTextureInstanceId))
@@ -257,6 +258,14 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
 
                     AtlasSourceShape source =
                         FindSource(uses, placement.SourceTextureInstanceId);
+                    var member = uses[placement.UseIndices[0]];
+                    if (member.BakedTint && placement.SourceTextureInstanceId == member.PreparedSourceId)
+                        largestPreparation = Math.Max(largestPreparation, TintScratch(member, formats, protectedMipLevelCount));
+                    foreach (var companion in member.Companions)
+                    {
+                        if (companion.PreparedSourceId != placement.SourceTextureInstanceId || companion.Image == null) continue;
+                        total += ImageScratch(companion.Image, formats, protectedMipLevelCount);
+                    }
 
                     total += formats.TextureBytes(
                         source.Width,
@@ -292,6 +301,7 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
                 total += largestCloneBytes;
                 total += 4L * page.Width * page.Height;
                 total += largestDecodeBytes;
+                total += largestPreparation;
 
                 return total;
             }
@@ -302,13 +312,29 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
         /// one use and a companion of another, and both report the same
         /// texture facts.
         /// </summary>
+        // One preparation at a time: input held alongside the prepared image,
+        // decoded neighbors, encode/decode scratch and texture upload copies.
+        internal static long TintScratch(CapturedAtlasUse use, ITextureFormatQueries formats, int levels) =>
+            checked(formats.TextureBytes(use.SourceWidth, use.SourceHeight, use.SourceFormat, levels) +
+                32L * use.SourceWidth * use.SourceHeight);
+
+        internal static long ImageScratch(SurfaceImageBinding image, ITextureFormatQueries formats, int levels)
+        {
+            checked
+            {
+                long area = Math.Max((long)image.Width * image.Height, (long)image.TargetWidth * image.TargetHeight);
+                return formats.TextureBytes(image.Width, image.Height, image.Format, levels + image.MipOffset) +
+                    formats.TextureBytes(image.Width, image.Height, image.Format, image.Mips) + 80L * area;
+            }
+        }
+
         private static AtlasSourceShape FindSource(
             IReadOnlyList<CapturedAtlasUse> uses,
             int sourceTextureInstanceId)
         {
             foreach (CapturedAtlasUse use in uses)
             {
-                if (use.SourceTextureInstanceId == sourceTextureInstanceId)
+                if (use.PreparedSourceId == sourceTextureInstanceId)
                 {
                     return new AtlasSourceShape(
                         use.SourceWidth,
@@ -319,13 +345,13 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
 
                 foreach (var companion in use.Companions)
                 {
-                    if (companion.SourceTextureInstanceId ==
+                    if (companion.PreparedSourceId ==
                         sourceTextureInstanceId)
                     {
                         return new AtlasSourceShape(
-                            companion.SourceWidth,
-                            companion.SourceHeight,
-                            companion.SourceFormat,
+                            companion.PreparedWidth,
+                            companion.PreparedHeight,
+                            companion.PreparedFormat,
                             companion.SourceMipCount);
                     }
                 }

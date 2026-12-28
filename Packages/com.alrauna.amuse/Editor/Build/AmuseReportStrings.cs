@@ -895,6 +895,7 @@ namespace Alrauna.Amuse.Editor.Build
 
             ["amuse.merge.Mode.WithinRenderer"] =
                 "AMUSE joined the slots into one part of their mesh.",
+                ["amuse.merge.Mode.JoinedRenderers"] = "AMUSE joins compatible renderers on the build copy.",
             ["amuse.merge.Mode.SharedForD4rk"] =
                 "The slots share a material. Further consolidation depends on d4rk merging their meshes.",
             ["amuse.merge.UseRefused"] =

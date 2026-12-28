@@ -388,6 +388,12 @@ namespace Alrauna.Amuse.Tests.Editor
         {
             var component = NewHiddenComponent();
             JsonUtility.FromJsonOverwrite("{\"_generateParameterMaps\":true,\"_allowNativeShaderWork\":false," +
+                "\"_generateMergeShaders\":true,\"_baseFallbackRgbSteps\":8," +
+                "\"_mapShaderSettings\":true,\"_allowSimplerFallback\":true," +
+                "\"_mergeAnimatedInputs\":true," +
+                "\"_joinCompatibleRenderers\":true," +
+                "\"_mergePoiyomiOutlines\":true," +
+                "\"_consolidateTextureInputs\":true,\"_allowSimplerFallbackImages\":true," +
                 "\"_simplifyStaticEffects\":true,\"_allowApproximateRemoval\":false,\"_allowStreamingLoss\":true," +
                 "\"_bakeNativeTextures\":false,\"_normalToleranceDegrees\":181,\"_normalizationQuality\":9}", component);
             var original = EditorJsonUtility.ToJson(component);
@@ -398,6 +404,12 @@ namespace Alrauna.Amuse.Tests.Editor
             finally { Alrauna.Amuse.Editor.AmuseAvatarOptimizerEditor.OnHelpBoxDrawnForTest = null; }
             Assert.That(EditorJsonUtility.ToJson(component), Is.EqualTo(original));
             Assert.That(string.Join("\n", warnings), Does.Contain("Allow Added Shader Work").And.Contain("Normal angle"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Generate Merge Shaders").And.Contain("Base and Fallback RGB"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Map Shader Settings").And.Contain("Parameter Maps"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Merge Animated Inputs"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Join Compatible Renderers"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Merging outline passes"));
+            Assert.That(string.Join("\n", warnings), Does.Contain("Allow Simpler Fallback Images"));
         }
 
         [UnityTest]

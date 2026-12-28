@@ -36,6 +36,15 @@ namespace Alrauna.Amuse.Editor.Core.Atlas
         /// holds for the heights.
         /// </summary>
         internal int ScaleShift { get; }
+        internal SurfaceImageBinding Image { get; private set; }
+        internal int PreparedSourceId => Image?.PreparedId ?? SourceTextureInstanceId;
+        internal GraphicsFormat PreparedFormat => Image?.TargetFormat ?? SourceFormat;
+        internal int PreparedWidth => Image?.TargetWidth ?? SourceWidth;
+        internal int PreparedHeight => Image?.TargetHeight ?? SourceHeight;
+
+        internal CapturedAtlasCompanion Prepare(SurfaceImageBinding image) =>
+            new CapturedAtlasCompanion(Property, SourceTextureInstanceId, SourceFormat, SourceWidth, SourceHeight,
+                SourceMipCount, Sampler, image.Shift) { Image = image };
 
         internal CapturedAtlasCompanion(
             string property,

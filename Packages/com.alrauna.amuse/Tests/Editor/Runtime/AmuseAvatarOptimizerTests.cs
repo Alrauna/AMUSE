@@ -203,6 +203,29 @@ namespace Alrauna.Amuse.Tests.Editor
                 using var settings = new SerializedObject(component);
                 Assert.That(settings.FindProperty("_allowNativeShaderWork").boolValue, Is.False,
                     "A former preset must not authorize a new native sample.");
+                JsonUtility.FromJsonOverwrite("{\"_allowNativeShaderWork\":true,\"_displayToleranceSteps\":8}", component);
+                settings.Update();
+                Assert.That(settings.FindProperty("_generateMergeShaders"), Is.Not.Null);
+                Assert.That(settings.FindProperty("_generateMergeShaders").boolValue, Is.False);
+                foreach (var field in new[] { "_mapShaderSettings", "_allowSimplerFallback", "_mergeAnimatedInputs", "_joinCompatibleRenderers", "_mergePoiyomiOutlines", "_consolidateTextureInputs", "_allowSimplerFallbackImages" })
+                {
+                    Assert.That(settings.FindProperty(field), Is.Not.Null, field);
+                    Assert.That(settings.FindProperty(field).boolValue, Is.False, field);
+                    settings.FindProperty(field).boolValue = true;
+                }
+                Assert.That(settings.FindProperty("_baseFallbackRgbSteps").intValue, Is.Zero);
+                settings.FindProperty("_baseFallbackRgbSteps").intValue = 8;
+                settings.FindProperty("_generateMergeShaders").boolValue = true;
+                settings.ApplyModifiedProperties();
+                var json = EditorJsonUtility.ToJson(component);
+                typeof(AmuseAvatarOptimizer).GetMethod("Reset", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(component, null);
+                EditorJsonUtility.FromJsonOverwrite(json, component);
+                settings.Update();
+                Assert.That(settings.FindProperty("_baseFallbackRgbSteps").intValue, Is.EqualTo(8));
+                Assert.That(settings.FindProperty("_generateMergeShaders").boolValue, Is.True);
+                Assert.That(settings.FindProperty("_mapShaderSettings").boolValue, Is.True);
+                Assert.That(settings.FindProperty("_allowSimplerFallback").boolValue, Is.True);
             }
             finally
             {
@@ -364,7 +387,8 @@ namespace Alrauna.Amuse.Tests.Editor
                 serializedObject.FindProperty("_normalizeExact").boolValue = true;
                 serializedObject.FindProperty("_bakeNativeTextures").boolValue = true;
                 var flags = new[] { "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss",
-                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels", "_generateMergeShaders",
+                    "_mapShaderSettings", "_allowSimplerFallback", "_mergeAnimatedInputs", "_joinCompatibleRenderers", "_mergePoiyomiOutlines", "_consolidateTextureInputs", "_allowSimplerFallbackImages",
                     "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval" };
                 foreach (string field in flags)
                 {
@@ -373,6 +397,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 }
                 serializedObject.FindProperty("_approximateLighting").boolValue = true;
                 serializedObject.FindProperty("_lightingToleranceSteps").intValue = 255;
+                serializedObject.FindProperty("_baseFallbackRgbSteps").intValue = 8;
                 serializedObject.FindProperty("_normalizationQuality").intValue = 2;
                 serializedObject.ApplyModifiedProperties();
                 Assert.That(component.ExtraMemoryMegabytes, Is.EqualTo(100));
@@ -397,6 +422,7 @@ namespace Alrauna.Amuse.Tests.Editor
                 Assert.That(component.BakeNativeTextures, Is.False);
                 serializedObject.Update();
                 foreach (string field in flags) Assert.That(serializedObject.FindProperty(field).boolValue, Is.False, field);
+                Assert.That(serializedObject.FindProperty("_baseFallbackRgbSteps").intValue, Is.Zero);
                 Assert.That(component.ApproximateLighting, Is.False);
                 Assert.That(component.LightingToleranceSteps, Is.Zero);
                 Assert.That(component.NormalizationQuality, Is.Zero);

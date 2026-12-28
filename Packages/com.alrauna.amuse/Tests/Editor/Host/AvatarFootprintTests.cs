@@ -90,6 +90,21 @@ namespace Alrauna.Amuse.Tests.Editor.Host
         }
 
         [Test]
+        public void AssignedMaterialsExcludeEmptySlotsRepeatedReferencesAndClipOnlyKeys()
+        {
+            var root = NewMeshRoot();
+            var renderer = root.GetComponentInChildren<MeshRenderer>();
+            var a = renderer.sharedMaterial;
+            renderer.sharedMaterials = new[] { a, a, null };
+            root.GetComponentInChildren<SkinnedMeshRenderer>().sharedMaterial = Track(new Material(a));
+            var graph = new CommittedControllerGraphResult(AvatarAnimationRefusal.None,
+                new[] { Layer(0, Curve("m_Materials.Array.data[0]", NewArrayMaterial())) });
+            var result = AvatarFootprint.Capture(root, graph);
+            Assert.That(result.MaterialSlotCount, Is.EqualTo(4));
+            Assert.That(result.DistinctMaterialCount, Is.EqualTo(2));
+        }
+
+        [Test]
         public void CountsSwapMaterialsAndDirectTextureKeysOnlyBeyondAssignedStorage()
         {
             var root = NewMeshRoot();

@@ -28,11 +28,8 @@ namespace Alrauna.Amuse.Editor.Build
 
         internal int SlotCount => Slots.Length;
 
-        /// <summary>
-        /// The use indices of this renderer, by their position in the
-        /// admitted uses list, in capture order.
-        /// </summary>
-        internal List<int> UseIndices { get; } = new List<int>();
+        // Original capture orders, independent of the number of competing layouts.
+        internal List<int> Orders { get; } = new List<int>();
         internal bool KeepOriginalIndices { get; set; }
 
         internal Mesh NewMesh { get; set; }

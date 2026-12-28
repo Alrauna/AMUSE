@@ -48,6 +48,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// </summary>
         internal string Detail { get; }
         internal string Cohort { get; }
+        internal bool TargetOverride { get; }
 
         internal AtlasUseOutcome(
             Renderer renderer,
@@ -56,7 +57,7 @@ namespace Alrauna.Amuse.Editor.Host
             AtlasUseRefusal refusal,
             Material material,
             Texture memberTexture,
-            string detail, string cohort = null)
+            string detail, string cohort = null, bool targetOverride = false)
         {
             Renderer = renderer;
             SlotIndex = slotIndex;
@@ -66,6 +67,7 @@ namespace Alrauna.Amuse.Editor.Host
             MemberTexture = memberTexture;
             Detail = detail ?? string.Empty;
             Cohort = cohort;
+            TargetOverride = targetOverride;
         }
     }
 
@@ -125,7 +127,22 @@ namespace Alrauna.Amuse.Editor.Host
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings,
-            int protectedMipLevelCount)
+            int protectedMipLevelCount) => CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, null);
+
+        internal static IReadOnlyList<AtlasUseOutcome> CaptureSurfaces(GameObject avatarRoot,
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, int protectedMipLevelCount,
+            SurfaceChanges changes, IReadOnlyDictionary<int, ParameterProjection> projections = null, bool independentVisibility = false) =>
+            CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, changes, projections, independentVisibility: independentVisibility);
+
+        internal static IReadOnlyList<AtlasUseOutcome> CaptureImages(GameObject root, CommittedControllerGraphResult graph,
+            IPlatformAnimatorBindings bindings, int levels, IReadOnlyDictionary<int, SurfaceImageProjection> projections,
+            bool independentVisibility = false) =>
+            CaptureAll(root, graph, bindings, levels, SurfaceChanges.None, images: projections, independentVisibility: independentVisibility);
+
+        private static IReadOnlyList<AtlasUseOutcome> CaptureAll(GameObject avatarRoot,
+            CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, int protectedMipLevelCount,
+            SurfaceChanges? surface, IReadOnlyDictionary<int, ParameterProjection> projections = null,
+            IReadOnlyDictionary<int, SurfaceImageProjection> images = null, bool independentVisibility = false)
         {
             if (avatarRoot == null)
             {
@@ -168,6 +185,8 @@ namespace Alrauna.Amuse.Editor.Host
                     var refusal = AtlasUseRefusal.None;
                     Texture memberTexture = null;
                     var detail = string.Empty;
+                    SurfaceImageProjection image = null;
+                    images?.TryGetValue(captureOrder, out image);
                     if (!graphReady)
                     {
                         refusal =
@@ -189,7 +208,8 @@ namespace Alrauna.Amuse.Editor.Host
                             animation,
                             protectedMipLevelCount,
                             declaredKeywords,
-                            captureOrder,
+                            captureOrder, image?.Changes ?? surface, image?.Parameters ??
+                                (projections != null && projections.TryGetValue(captureOrder, out var projection) ? projection : null), image,
                             out use,
                             out refusal,
                             out memberTexture,
@@ -199,15 +219,15 @@ namespace Alrauna.Amuse.Editor.Host
                     string cohort = null;
                     if (use != null)
                     {
-                        // Do not tie a hidden or independently switched branch to
-                        // another renderer's streaming and visibility lifetime.
+                        // A routed or unused assigned texture can stream even if the main page cannot.
                         var key = new StringBuilder();
-                        if (animation.VisibilityAnimated || !renderer.enabled ||
-                            !renderer.gameObject.activeInHierarchy || renderer.forceRenderingOff)
-                            key.Append(rendererIndex);
+                        bool separate = animation.VisibilityAnimated || !renderer.enabled || !renderer.gameObject.activeInHierarchy;
+                        bool resident = independentVisibility && Resident(image?.Target ?? slots[slotIndex]);
+                        if (renderer.forceRenderingOff || separate && !resident) key.Append(rendererIndex);
+                        if (independentVisibility && !resident) key.Append(":lifetime");
                         var compatible = AppendStreaming(key, (Texture2D)memberTexture);
                         foreach (var companion in use.Companions)
-                            compatible &= AppendStreaming(key, (Texture2D)slots[slotIndex].GetTexture(companion.Property));
+                            compatible &= AppendStreaming(key, (Texture2D)(image?.Target ?? slots[slotIndex]).GetTexture(companion.Property));
                         if (!compatible)
                         {
                             refusal = AtlasUseRefusal.Layout;
@@ -222,9 +242,9 @@ namespace Alrauna.Amuse.Editor.Host
                         slotIndex,
                         use,
                         refusal,
-                        slots[slotIndex],
+                        image?.Target ?? slots[slotIndex],
                         memberTexture,
-                        detail, cohort);
+                        detail, cohort, image?.Target != null && image.Target != slots[slotIndex]);
                     if (use != null && IsToonStandardFallback(outcome.Material))
                     {
                         var unmapped = MaterialKeyWalker.UnmappedFallback(outcome);
@@ -238,6 +258,16 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             return outcomes;
+        }
+
+        private static bool Resident(Material material)
+        {
+            foreach (int property in material.GetTexturePropertyNameIDs())
+            {
+                var texture = material.GetTexture(property);
+                if (texture != null && (texture is not Texture2D image || image.streamingMipmaps)) return false;
+            }
+            return true;
         }
 
         private static bool AppendStreaming(StringBuilder key, Texture2D texture)
@@ -257,7 +287,7 @@ namespace Alrauna.Amuse.Editor.Host
             RendererAnimationFacts animation,
             int protectedMipLevelCount,
             Dictionary<Shader, HashSet<string>> declaredKeywords,
-            int captureOrder,
+            int captureOrder, SurfaceChanges? surface, ParameterProjection projection, SurfaceImageProjection image,
             out CapturedAtlasUse use,
             out AtlasUseRefusal refusal,
             out Texture memberTexture,
@@ -329,64 +359,22 @@ namespace Alrauna.Amuse.Editor.Host
                 return;
             }
 
-            var material = slots[slotIndex];
+            var material = image?.Target ?? slots[slotIndex];
             if (material == null)
             {
                 refusal = AtlasUseRefusal.MissingMaterial;
                 return;
             }
 
-            if (animation.SwappedSlots.Contains(slotIndex))
+            if (image?.Animation == null && animation.SwappedSlots.Contains(slotIndex))
             {
                 refusal = AtlasUseRefusal.AnimatedMaterialSlot;
                 return;
             }
 
-            if (LockedMaterialIdentity.Classify(
-                    SerializationOf(material)).IsLocked)
-            {
-                refusal = AtlasUseRefusal.LockedShader;
-                detail = AtlasRefusalDetail.Shader(material.shader);
-                return;
-            }
-
-            var rowRefusal =
-                AttestRow(material, out var shaderRowName, out var table);
-            if (rowRefusal != AtlasUseRefusal.None)
-            {
-                refusal = rowRefusal;
-                detail = AtlasRefusalDetail.Shader(material.shader);
-                return;
-            }
-
-            var disallowedKeywords = DisallowedKeywords(
-                material, table, DeclaredKeywordsOf(
-                    material.shader, declaredKeywords));
-            if (disallowedKeywords.Count > 0)
-            {
-                refusal = AtlasUseRefusal.KeywordNotAllowed;
-                detail = AtlasRefusalDetail.KeywordNotAllowed(
-                    disallowedKeywords);
-                return;
-            }
-
-            var unsetSet = FirstUnsetKeywordSet(material, table);
-            if (unsetSet != null)
-            {
-                refusal = AtlasUseRefusal.KeywordSetUnset;
-                detail = AtlasRefusalDetail.KeywordSetUnset(unsetSet);
-                return;
-            }
-
-            var meshChannelReads = new AtlasMeshChannelReads();
-            var unheldValue = table.UnheldRequiredValue(
-                material, meshChannelReads);
-            if (unheldValue != null)
-            {
-                refusal = AtlasUseRefusal.RequiredValueNotHeld;
-                detail = unheldValue;
-                return;
-            }
+            PreRoute(material, declaredKeywords, out var shaderRowName, out var table, out var meshChannelReads,
+                out refusal, out detail);
+            if (refusal != AtlasUseRefusal.None) return;
 
             // A model exists only on a reviewed row. A toon standard
             // fallback tag swaps the shader at runtime, so every value
@@ -411,7 +399,7 @@ namespace Alrauna.Amuse.Editor.Host
             var unassignedRoutes = hasBlock || animation.TextureWriters != null ? new List<string>() : null;
             var resolution = ResolveRouteTextures(
                 material, table, outlineRow, deadProperties,
-                unassignedRoutes, switchIsDynamic, meshChannelReads);
+                unassignedRoutes, switchIsDynamic, meshChannelReads, surface, image != null);
             if (resolution.Unlisted.Count > 0)
             {
                 refusal = AtlasUseRefusal.UnlistedTexture;
@@ -616,7 +604,7 @@ namespace Alrauna.Amuse.Editor.Host
                 texture2D,
                 sampler,
                 protectedMipLevelCount,
-                companions,
+                companions, image, captureOrder,
                 out detail);
             if (refusal != AtlasUseRefusal.None)
             {
@@ -641,11 +629,12 @@ namespace Alrauna.Amuse.Editor.Host
                     deadProperties,
                     liveValues,
                     skipStaleSavedNames,
-                    toonStandardFallback),
-                animation.AnimatedMaterialPropertyNames,
+                    toonStandardFallback, surface.GetValueOrDefault(), projection),
+                image?.Animation == null ? animation.AnimatedMaterialPropertyNames : Array.Empty<string>(),
                 captureOrder,
                 companions,
                 resolution.AliasProperties);
+            if (image?.Images != null) use = use.WithImages(image.Images);
         }
 
         /// <summary>
@@ -705,7 +694,7 @@ namespace Alrauna.Amuse.Editor.Host
             Texture2D main,
             AtlasSamplerFacts mainSampler,
             int protectedMipLevelCount,
-            List<CapturedAtlasCompanion> companions,
+            List<CapturedAtlasCompanion> companions, SurfaceImageProjection image, int captureOrder,
             out string detail)
         {
             detail = string.Empty;
@@ -717,6 +706,7 @@ namespace Alrauna.Amuse.Editor.Host
                 foreach (var transform in route.TransformProperties)
                 {
                     var value = material.GetVector(transform.Property);
+                    if (transform.Property == route.Property + "_ST" && image?.Projects(route.Property) == true) continue;
                     if (value.x != transform.Identity.x ||
                         value.y != transform.Identity.y ||
                         value.z != transform.Identity.z ||
@@ -829,7 +819,7 @@ namespace Alrauna.Amuse.Editor.Host
 
                 var scaleShift = ScaleShiftOf(
                     main.width, main.height, texture2D.width, texture2D.height);
-                if (scaleShift < 0)
+                if (scaleShift < 0 && image?.AlternateGrid(captureOrder, route.Property) != true)
                 {
                     detail = AtlasRefusalDetail.RouteTexture(
                         route.Property,
@@ -951,7 +941,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// it, so the runtime acquisition cannot clone it. The rule is
         /// per use. Design section 4 condition 6.
         /// </summary>
-        private static string SourceAssetProblem(Texture2D texture)
+        internal static string SourceAssetProblem(Texture2D texture)
         {
             var path = AssetDatabase.GetAssetPath(texture);
             if (string.IsNullOrEmpty(path))
@@ -1044,6 +1034,75 @@ namespace Alrauna.Amuse.Editor.Host
         {
             var value = material.GetTag(tagName, true, null);
             return string.IsNullOrEmpty(value) ? null : value;
+        }
+
+        internal static bool SupportsParameters(Material material)
+        {
+            PreRoute(material, new Dictionary<Shader, HashSet<string>>(), out _, out _, out _, out var refusal, out _, identicalBindings: true);
+            return refusal == AtlasUseRefusal.None;
+        }
+
+        private static void PreRoute(Material material, Dictionary<Shader, HashSet<string>> declaredKeywords,
+            out string shaderRowName, out AtlasRouteTable table, out AtlasMeshChannelReads meshChannelReads,
+            out AtlasUseRefusal refusal, out string detail, bool identicalBindings = false)
+        {
+            shaderRowName = null;
+            table = null;
+            meshChannelReads = null;
+            detail = string.Empty;
+            refusal = AtlasUseRefusal.None;
+            if (LockedMaterialIdentity.Classify(
+                    SerializationOf(material)).IsLocked)
+            {
+                refusal = AtlasUseRefusal.LockedShader;
+                detail = AtlasRefusalDetail.Shader(material.shader);
+                return;
+            }
+
+            var rowRefusal =
+                AttestRow(material, out shaderRowName, out table);
+            if (rowRefusal != AtlasUseRefusal.None)
+            {
+                refusal = rowRefusal;
+                detail = AtlasRefusalDetail.Shader(material.shader);
+                return;
+            }
+
+            var disallowedKeywords = DisallowedKeywords(
+                material, table, DeclaredKeywordsOf(
+                    material.shader, declaredKeywords));
+            // The second Poiyomi normal uses its own UVs. It cannot ride the main
+            // atlas transform. A table-only program changes neither UV.xy nor the
+            // binding, and the route still checks the exact controller/keyword pair.
+            if (identicalBindings && disallowedKeywords.Contains("POI_BUMP2NDMAP") &&
+                PoiyomiNative.Surface(material) && material.GetFloat("_UseBump2ndMap") == 1 &&
+                material.GetTexture("_Bump2ndMap") != null)
+                disallowedKeywords.Remove("POI_BUMP2NDMAP");
+            if (disallowedKeywords.Count > 0)
+            {
+                refusal = AtlasUseRefusal.KeywordNotAllowed;
+                detail = AtlasRefusalDetail.KeywordNotAllowed(
+                    disallowedKeywords);
+                return;
+            }
+
+            var unsetSet = FirstUnsetKeywordSet(material, table);
+            if (unsetSet != null)
+            {
+                refusal = AtlasUseRefusal.KeywordSetUnset;
+                detail = AtlasRefusalDetail.KeywordSetUnset(unsetSet);
+                return;
+            }
+
+            meshChannelReads = new AtlasMeshChannelReads();
+            var unheldValue = table.UnheldRequiredValue(
+                material, meshChannelReads);
+            if (unheldValue != null)
+            {
+                refusal = AtlasUseRefusal.RequiredValueNotHeld;
+                detail = unheldValue;
+                return;
+            }
         }
 
         /// <summary>
@@ -1298,7 +1357,7 @@ namespace Alrauna.Amuse.Editor.Host
             ISet<string> deadProperties,
             List<string> unassignedRoutes,
             Func<string, bool> switchIsDynamic,
-            AtlasMeshChannelReads meshChannelReads)
+            AtlasMeshChannelReads meshChannelReads, SurfaceChanges? surface, bool images)
         {
             var resolution = new AtlasRouteResolution();
             var shader = material.shader;
@@ -1332,7 +1391,16 @@ namespace Alrauna.Amuse.Editor.Host
                     continue;
                 }
 
+                if (surface.HasValue && SurfaceRecipe.Routed(surface.Value, name))
+                {
+                    resolution.ConditionProperties.Add(name);
+                    continue;
+                }
+
                 var route = RouteOf(table, name);
+                if (surface.HasValue && texture != null && route == null)
+                    route = SurfaceInputs.Companion(material, name);
+                if (images && route == null && name == "_EmissionBlendMask") route = SurfaceInputs.EmissionMask(material);
                 if (route == null)
                 {
                     if (texture != null)
@@ -1486,7 +1554,7 @@ namespace Alrauna.Amuse.Editor.Host
             return false;
         }
 
-        private static AtlasCompanionRoute RouteOf(
+        internal static AtlasCompanionRoute RouteOf(
             AtlasRouteTable table,
             string name)
         {
@@ -1658,14 +1726,14 @@ namespace Alrauna.Amuse.Editor.Host
             ISet<string> deadProperties,
             AtlasLiveValueModel liveValues,
             bool skipStaleSavedNames,
-            bool keepInvalidKeywords)
+            bool keepInvalidKeywords, SurfaceChanges surface, ParameterProjection projection)
         {
             return new MaterialKeyWalker(
                     skippedTextureProperties,
-                    deadProperties,
+                projection == null ? deadProperties : NoDeadProperties,
                     liveValues,
-                    skipStaleSavedNames,
-                    keepInvalidKeywords)
+                projection == null && skipStaleSavedNames,
+                projection != null || keepInvalidKeywords, surface: surface, parameters: projection)
                 .Walk(material);
         }
 

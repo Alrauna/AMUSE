@@ -10,6 +10,71 @@ namespace Alrauna.Amuse.Tests.Editor.Analysis
         private static SelectionCandidate Offer(int[] slots, int direct, params ResourceCost[] costs) =>
             new SelectionCandidate(slots, costs, direct);
 
+        // --- Falsifier: a material-only choice consumes half of two disjoint direct wins in Fast. ---
+        [TestCase(false), TestCase(true)]
+        public void SharingCannotDisplaceTwoIndependentDrawSavings(bool first)
+        {
+            var direct = Offer(new[] { 0, 1 }, 1);
+            var other = Offer(new[] { 2, 3 }, 1);
+            var table = new SelectionCandidate(new[] { 0, 2, 4, 5 }, new[] { new ResourceCost(ResourceKind.Parameter, 1, 4) },
+                shared: 3, materialOnly: true);
+            var options = first ? new[] { table, direct, other } : new[] { direct, other, table };
+            var choice = RetainedSelection.Choose(new SelectionBudget(8, 8, safe: false), options,
+                stock: (selected, _) => (Count(selected), 0L));
+            Assert.That(choice.DirectSlots, Is.EqualTo(2));
+            Assert.That(choice.Indices, Is.EqualTo(first ? new[] { 1, 2 } : new[] { 0, 1 }));
+
+            int Count(IReadOnlyList<int> chosen)
+            {
+                int count = 0;
+                foreach (int i in chosen) count += options[i].Direct;
+                return count;
+            }
+        }
+
+        [TestCase(0, 1), TestCase(1, 1), TestCase(2, 0)]
+        public void OnlyMemoryFirstPrefersFewerSavingsAtZeroCost(int objective, int expected)
+        {
+            var free = new SelectionCandidate(new[] { 0, 1 }, Array.Empty<ResourceCost>(), shared: 1);
+            var table = new SelectionCandidate(new[] { 0, 1, 2 }, new[] { new ResourceCost(ResourceKind.Parameter, 1, 8) },
+                shared: 2, materialOnly: true);
+            var budget = new SelectionBudget(8, 8, false, objective);
+            Assert.That(RetainedSelection.Choose(budget, new[] { free, table }, stock: (_, __) => (0, 0L)).Indices,
+                Is.EqualTo(new[] { expected }));
+            var equal = new SelectionCandidate(table.Uses, table.Costs, shared: 1, materialOnly: true);
+            Assert.That(RetainedSelection.Choose(budget, new[] { equal, free }, stock: (_, __) => (0, 0L)).Indices,
+                Is.EqualTo(new[] { 1 }));
+        }
+
+        // --- Falsifier 1: native strips and settings tables compete for one sublimit. ---
+        [TestCase(84, 16, 3), TestCase(83, 16, 2), TestCase(84, 15, 2)]
+        public void RowsAndTablesShareCostsButNotNativeResourceIds(int extra, int parameter, int slots)
+        {
+            var mesh = new ResourceCost(ResourceKind.Mesh, 0, 40);
+            var rows = new ResourceCost(ResourceKind.VertexRows, 0, 28);
+            var map = new ResourceCost(ResourceKind.Parameter, -1, 8);
+            var native = new ResourceCost(ResourceKind.Parameter, 0, 8);
+            var result = RetainedSelection.Choose(new SelectionBudget(extra, parameter, safe: false), new[] {
+                Offer(new[] { 0, 1 }, 1, mesh, rows, map), Offer(new[] { 2, 3 }, 1, mesh, rows, map),
+                Offer(new[] { 4, 5 }, 1, native) });
+            Assert.That(result.DirectSlots, Is.EqualTo(slots));
+            Assert.That(result.MeshBytes, Is.EqualTo(68));
+            Assert.That(result.ParameterBytes, Is.EqualTo(slots == 3 ? 16 : 8));
+            Assert.That(result.PageBytes, Is.Zero);
+            Assert.That(result.Bytes, Is.EqualTo(68 + result.ParameterBytes));
+        }
+
+        [Test]
+        public void AStripCannotDependOnTheOriginalUvsOfAPrivateWidenedMesh()
+        {
+            var mapped = Offer(new[] { 0, 1 }, 1, new ResourceCost(ResourceKind.Mesh, 7, 8),
+                new ResourceCost(ResourceKind.VertexRows, 7, 4));
+            var strip = new SelectionCandidate(new[] { 2, 3 }, new[] { new ResourceCost(ResourceKind.Parameter, 0, 8) },
+                direct: 1, originalUvRenderers: new HashSet<int> { 7 });
+            foreach (var offers in new[] { new[] { mapped, strip }, new[] { strip, mapped } })
+                Assert.That(RetainedSelection.Choose(new SelectionBudget(100, 100, false), offers).DirectSlots, Is.EqualTo(1));
+        }
+
         [TestCase(0, false, 0)]
         [TestCase(6, true, 0)]
         [TestCase(6, false, 1)]

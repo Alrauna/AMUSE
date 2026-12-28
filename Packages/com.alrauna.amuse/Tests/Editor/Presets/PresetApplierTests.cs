@@ -266,9 +266,10 @@ namespace Alrauna.Amuse.Tests.Editor
                 serialized.FindProperty("_normalizeExact").boolValue = enabled;
                 serialized.FindProperty("_bakeNativeTextures").boolValue = enabled;
                 var flags = new[] { "_allowResampling", "_allowDownscaling", "_allowRecompression", "_allowStreamingLoss",
-                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels",
+                    "_generateParameterMaps", "_allowNativeShaderWork", "_packNativeChannels", "_generateMergeShaders",
+                    "_mapShaderSettings", "_allowSimplerFallback", "_mergeAnimatedInputs", "_joinCompatibleRenderers", "_mergePoiyomiOutlines", "_consolidateTextureInputs", "_allowSimplerFallbackImages",
                     "_foldStaticLayers", "_simplifyStaticEffects", "_allowApproximateRemoval" };
-                var limits = new[] { "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps",
+                var limits = new[] { "_maskToleranceSteps", "_roughnessToleranceSteps", "_displayToleranceSteps", "_baseFallbackRgbSteps",
                     "_hdrIntensitySteps", "_hdrChromaSteps", "_normalToleranceDegrees", "_parameterMemoryMegabytes" };
                 foreach (string field in limits) serialized.FindProperty(field).intValue = enabled ? 13 : 0;
                 foreach (string field in flags) serialized.FindProperty(field).boolValue = enabled;

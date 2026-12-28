@@ -31,6 +31,19 @@ namespace Alrauna.Amuse.Editor.Build
             if (settings.AmuseDisabled || !settings.AtlasingEnabled && !settings.MaterialMergingEnabled &&
                 !MergePass.NativeEnabled(settings)) return key.ToString();
             if (settings.MaterialMergingEnabled) D4rkSettingsCapture.AppendPreviewInputs(settings.gameObject, key);
+            if (SurfaceOffers.JoinEnabled(settings))
+            {
+                foreach (var component in settings.GetComponentsInChildren<Component>(true))
+                {
+                    Append(component);
+                    if (component is Transform t)
+                    {
+                        key.Append(t.name).Append(':').Append(t.gameObject.layer);
+                        var matrix = t.localToWorldMatrix;
+                        for (int i = 0; i < 16; ++i) key.Append(':').Append(System.BitConverter.SingleToInt32Bits(matrix[i]));
+                    }
+                }
+            }
             var seen = new HashSet<Object>();
             var slots = new List<Material>();
             var properties = new List<int>();
@@ -38,7 +51,7 @@ namespace Alrauna.Amuse.Editor.Build
             {
                 Append(renderer);
                 Append(UnityRendererGeometryExtractor.SharedMeshOf(renderer));
-                key.Append(renderer.HasPropertyBlock()).Append(renderer.enabled).Append(renderer.gameObject.activeInHierarchy);
+                key.Append(renderer.HasPropertyBlock()).Append(renderer.enabled).Append(renderer.forceRenderingOff).Append(renderer.gameObject.activeInHierarchy);
                 renderer.GetSharedMaterials(slots);
                 foreach (var material in slots) AppendMaterial(material);
             }
@@ -196,6 +209,12 @@ namespace Alrauna.Amuse.Editor.Build
         {
             var branches = settings.GetComponentsInChildren<AmuseMaterialPolicy>(true);
             var key = new StringBuilder();
+            key.Append(settings._generateMergeShaders).Append(':').Append(settings._baseFallbackRgbSteps).Append('|');
+            key.Append(settings._mapShaderSettings).Append(':').Append(settings._allowSimplerFallback).Append('|');
+            key.Append(settings._mergeAnimatedInputs).Append('|');
+            key.Append(settings._joinCompatibleRenderers).Append('|');
+            key.Append(settings._mergePoiyomiOutlines).Append('|');
+            key.Append(settings._consolidateTextureInputs).Append('|').Append(settings._allowSimplerFallbackImages).Append('|');
             key.Append(settings._selectionObjective).Append(':').Append(settings._searchEffort)
                 .Append(':').Append(settings._rankAware).Append(':').Append(settings._parameterMemoryMegabytes).Append('|');
             key.Append(settings._maskToleranceSteps).Append(':').Append(settings._roughnessToleranceSteps)

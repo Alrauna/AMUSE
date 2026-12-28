@@ -1,7 +1,10 @@
 using System;
+
+using System.Linq;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Core;
 using Alrauna.Amuse.Editor.Core.Atlas;
+using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Host;
 using nadena.dev.ndmf.animator;
 using UnityEngine;
@@ -30,14 +33,14 @@ namespace Alrauna.Amuse.Editor.Build
             IPlatformAnimatorBindings bindings,
             int maximumPageSize,
             int protectedMipLevelCount,
-            AtlasBudgetLimits limits)
+            AtlasBudgetLimits limits, AmuseBuildPath path = AmuseBuildPath.NonPlayNdmfBuild, bool pagesEnabled = true)
         {
             var policies = new ArtistPolicyCapture().Capture(avatarRoot, graph);
-            var outcomes = AtlasUseCapture.Capture(
+            var outcomes = pagesEnabled ? AtlasUseCapture.Capture(
                 avatarRoot,
                 graph,
                 bindings,
-                protectedMipLevelCount);
+                protectedMipLevelCount) : Array.Empty<AtlasUseOutcome>();
 
             var refusals = new List<AtlasUseRefusalRecord>();
             var admittedOutcomes = new List<AtlasUseOutcome>();
@@ -71,7 +74,8 @@ namespace Alrauna.Amuse.Editor.Build
                 uses.Add(outcome.Use);
             }
 
-            if (uses.Count == 0)
+            var optimizer = avatarRoot.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            if (uses.Count == 0 && !SurfaceOffers.Enabled(optimizer) && !SurfaceOffers.Standalone(optimizer))
             {
                 return _ => new AtlasAnalysisResult(
                     outcomes,
@@ -82,8 +86,8 @@ namespace Alrauna.Amuse.Editor.Build
                     refusals, policies);
             }
 
-            var rectangles = AtlasPlacementPlanner.Plan(UnityTextureFormats.Instance, uses, maximumPageSize,
-                protectedMipLevelCount, policies, admittedOutcomes.ConvertAll(o => o.Cohort));
+            var rectangles = pagesEnabled ? AtlasPlacementPlanner.Plan(UnityTextureFormats.Instance, uses, maximumPageSize,
+                protectedMipLevelCount, policies, admittedOutcomes.ConvertAll(o => o.Cohort)) : Array.Empty<AtlasGroupPlan>();
             var plans = new List<AtlasGroupPlan>(rectangles);
             var islandReasons = new string[rectangles.Count];
             var rectangleFailures = new string[rectangles.Count];
@@ -97,6 +101,41 @@ namespace Alrauna.Amuse.Editor.Build
                 alternatives.Add(g, plans.Count);
                 plans.Add(alternative);
             }
+            var observation = new SurfaceObservation(avatarRoot, graph, bindings, policies, path);
+            if ((SurfaceOffers.JoinEnabled(optimizer) || SurfaceOffers.AnimationEnabled(optimizer)) && graph != null &&
+                graph.Refusal == AvatarAnimationRefusal.None && bindings != null)
+            {
+                if (SurfaceOffers.AnimationEnabled(optimizer))
+                    observation.Animation = SurfaceAnimationCapture.Capture(avatarRoot, graph, bindings, observation.Slots);
+                var facts = RendererJoinCapture.Capture(avatarRoot, graph, bindings, observation.Slots, policies,
+                    observation.D4rk, observation.Animation);
+                bool Active(RendererJoinFacts f) => observation.Animation?.Active(f.Path) == true;
+                if (SurfaceOffers.JoinEnabled(optimizer))
+                    observation.Joins = RendererJoinPlan.Plan(facts.Where(f => !Active(f)).ToArray(), policies, optimizer._searchEffort == 1);
+                if (observation.Animation != null)
+                {
+                    var animated = facts.Where(f => Active(f) && f.Refusal == RendererJoinRefusal.None && f.Orders.Count >= 2)
+                        .Select(f => new RendererJoinPlan(new[] { f })).ToList();
+                    if (SurfaceOffers.JoinEnabled(optimizer))
+                        animated.AddRange(RendererJoinPlan.Plan(facts, policies, optimizer._searchEffort == 1).Where(j => j.Members.Any(Active)));
+                    observation.AnimatedCohorts = animated;
+                    foreach (var f in facts)
+                    {
+                        var why = observation.Animation.Refusal(f.Path);
+                        if (why == SurfaceAnimationRefusal.None || f.Orders.All(i => observation.Slots[i].Use == null ||
+                            !observation.Slots[i].Use.Swapped && observation.Slots[i].Use.AnimatedPropertyNames.Count == 0)) continue;
+                        foreach (int i in f.Orders) observation.AnimationRefusals.TryAdd(i, why);
+                    }
+                }
+            }
+            if (pagesEnabled) SurfaceOffers.Append(observation, plans, uses, admittedOutcomes, outcomes, maximumPageSize, protectedMipLevelCount);
+            var parameters = ParameterOffers.Append(observation, pagesEnabled, maximumPageSize, protectedMipLevelCount,
+                plans, uses, admittedOutcomes, out var parameterRefusals);
+            observation.Parameters = parameters;
+            observation.FinalizeOffers(plans.Count);
+            RendererJoinOffers.Append(observation, plans, uses, admittedOutcomes, pagesEnabled, maximumPageSize, protectedMipLevelCount);
+            var recipes = new System.Collections.ObjectModel.ReadOnlyDictionary<int, IReadOnlyDictionary<int, SurfaceRecipe>>(observation.Recipes);
+            var conditional = observation.Conditional;
             var storage = new Dictionary<AtlasGroupPlan, (long Bytes, long Peak)>();
             var admitted = AdmitOrSkip(plans, uses, protectedMipLevelCount, limits, storage);
             for (int g = 0; g < rectangles.Count; g++)
@@ -108,14 +147,55 @@ namespace Alrauna.Amuse.Editor.Build
                 var verdicts = (AtlasBudgetVerdict[])admitted.Clone();
                 if (withdrawn != null)
                     foreach (var index in withdrawn)
-                        verdicts[index] = new AtlasBudgetVerdict(AtlasUseRefusal.SourceAcquisitionFailed, 0, 0);
+                        if (index < verdicts.Length) verdicts[index] = new AtlasBudgetVerdict(AtlasUseRefusal.SourceAcquisitionFailed, 0, 0);
                 var selected = AtlasSelection.Choose(avatarRoot, graph, bindings, plans, uses, admittedOutcomes,
-                    policies, verdicts, storage, limits);
+                    policies, verdicts, storage, limits, recipes, conditional, observation, parameters, parameterRefusals, withdrawn);
                 refusals.RemoveRange(captureRefusals, refusals.Count - captureRefusals);
                 CollectRefusals(rectangles.Count, plans, alternatives, verdicts, admittedOutcomes, maximumPageSize,
                     rectangleFailures, islandReasons, refusals);
+                var reported = refusals;
+                if (recipes.Count != 0 || selected.Parameters.Selected.Count != 0)
+                {
+                    var winners = new HashSet<(Renderer, int)>();
+                    foreach (var item in selected.Parameters.Winners)
+                        foreach (int order in item.Orders)
+                        {
+                            var slot = observation.Slots[order];
+                            winners.Add((slot.Renderer, slot.SlotIndex));
+                        }
+                    for (int g = 0; g < plans.Count; ++g)
+                        if (verdicts[g].Refusal == AtlasUseRefusal.None)
+                            foreach (var i in plans[g].AdmittedUseIndices)
+                                winners.Add((admittedOutcomes[i].Renderer, admittedOutcomes[i].SlotIndex));
+                    // A complete surface offer can fail its budget even when
+                    // each unmodified material would be a singleton. Report the
+                    // actual constraint once, never a losing proposal on a winner.
+                    var blocked = new Dictionary<(Renderer, int), AtlasBudgetVerdict>();
+                    foreach (int g in recipes.Keys)
+                    {
+                        var verdict = verdicts[g];
+                        if (verdict.Refusal != AtlasUseRefusal.AvatarBudget && verdict.Refusal != AtlasUseRefusal.PeakBudget &&
+                            verdict.Refusal != AtlasUseRefusal.GroupBudget) continue;
+                        foreach (int i in plans[g].AdmittedUseIndices)
+                        {
+                            var slot = admittedOutcomes[i];
+                            var key = (slot.Renderer, slot.SlotIndex);
+                            if (!blocked.ContainsKey(key)) blocked.Add(key, verdict);
+                        }
+                    }
+                    reported = new List<AtlasUseRefusalRecord>();
+                    foreach (var refusal in refusals)
+                    {
+                        var key = (refusal.Renderer, refusal.Slot);
+                        if (winners.Contains(key)) continue;
+                        reported.Add(blocked.TryGetValue(key, out var budget)
+                            ? new AtlasUseRefusalRecord(refusal.Renderer, refusal.Slot, budget.Refusal, refusal.Material,
+                                refusal.Texture, string.Empty, budget.ValueBytes, budget.LimitBytes)
+                            : refusal);
+                    }
+                }
                 return new AtlasAnalysisResult(outcomes, admittedOutcomes, uses, plans, verdicts,
-                    refusals, policies, selected.Bytes, selected.Peak);
+                    reported, policies, selected.Bytes, selected.Peak, recipes, selected.Parameters);
             };
         }
 
@@ -247,7 +327,7 @@ namespace Alrauna.Amuse.Editor.Build
         /// </summary>
         internal static AtlasPageSet PageSetOf(
             AtlasAnalysisResult analysis,
-            int groupIndex)
+            int groupIndex, double? worst = null)
         {
             var plan = analysis.Plans[groupIndex];
             var sources = new HashSet<int>();
@@ -318,7 +398,34 @@ namespace Alrauna.Amuse.Editor.Build
                 sources.Count,
                 AtlasBudget.SourceBytes(UnityTextureFormats.Instance, plan, analysis.Uses),
                 pages,
-                members, plan.Pages.Count != 0 && plan.Pages[0].Compact);
+                members, plan.Pages.Count != 0 && plan.Pages[0].Compact, Summary());
+
+            string Summary()
+            {
+                if (!analysis.Recipes.TryGetValue(groupIndex, out var map)) return "Stock atlas.";
+                var recipe = map[analysis.Uses[plan.AdmittedUseIndices[0]].CaptureOrder];
+                bool mapped = analysis.ParameterOffers.TryGetValue(groupIndex, out var offer);
+                var summary = recipe.Generated ? "Generated texture inputs: " : mapped ? string.Empty : "Stock atlas.";
+                if (recipe.Generated)
+                {
+                    var names = new List<string>();
+                    if (recipe.Mask.Id != 0) names.Add(recipe.Mask.Property);
+                    if (recipe.Light.Id != 0) names.Add(recipe.Light.Property);
+                    summary += string.Join(", ", names) + ". Extra samples per site: " + names.Count + ".";
+                }
+                if (recipe.Tint)
+                {
+                    summary += " Baked base tint. Base and fallback RGB limit: " + Number(recipe.RgbLimit) + ".";
+                    if (worst.HasValue) summary += " Worst sampled difference: " + Number(worst.Value) + ".";
+                }
+                if (mapped) summary = (summary + " " + ParameterOffers.Summary(offer, worst.HasValue)).Trim();
+                if (mapped && offer.Images != null && worst.HasValue && !recipe.Tint)
+                    summary += " Worst image error as a fraction of the input limit: " + Number(worst.Value) + ".";
+                else if (!worst.HasValue && (recipe.Tint || recipe.Generated)) summary += " Pending build verification.";
+                return summary;
+
+                string Number(double value) => value.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture);
+            }
         }
 
         private static string PlacementDetail(

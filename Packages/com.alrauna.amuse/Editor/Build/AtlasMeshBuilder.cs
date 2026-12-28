@@ -20,6 +20,7 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>True when the submesh carries a map.</summary>
         internal bool HasRemap { get; }
+        internal int ParameterRow { get; } = -1;
 
         internal int SourceWidth { get; }
         internal int SourceHeight { get; }
@@ -38,6 +39,12 @@ namespace Alrauna.Amuse.Editor.Build
             SubmeshIndex = submeshIndex;
         }
 
+        internal AtlasSubmeshRemap(int submeshIndex, int parameterRow) : this(submeshIndex)
+        {
+            if ((uint)parameterRow >= 32) throw new ArgumentOutOfRangeException(nameof(parameterRow));
+            ParameterRow = parameterRow;
+        }
+
         internal AtlasSubmeshRemap(
             int submeshIndex,
             int sourceWidth,
@@ -47,10 +54,12 @@ namespace Alrauna.Amuse.Editor.Build
             int pageX,
             int pageY,
             int pageWidth,
-            int pageHeight)
+            int pageHeight, int parameterRow = -1)
         {
             SubmeshIndex = submeshIndex;
             HasRemap = true;
+            if (parameterRow < -1 || parameterRow > 31) throw new ArgumentOutOfRangeException(nameof(parameterRow));
+            ParameterRow = parameterRow;
             SourceWidth = sourceWidth;
             SourceHeight = sourceHeight;
             SourceX = sourceX;
@@ -75,7 +84,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal bool SameMap(AtlasSubmeshRemap other)
         {
             if (islands != null || other.islands != null) return ReferenceEquals(this, other);
-            return SourceWidth == other.SourceWidth
+            return ParameterRow == other.ParameterRow && HasRemap == other.HasRemap && SourceWidth == other.SourceWidth
                 && SourceHeight == other.SourceHeight
                 && SourceX == other.SourceX
                 && SourceY == other.SourceY
@@ -117,6 +126,9 @@ namespace Alrauna.Amuse.Editor.Build
             }
 
             var remapBySubmesh = ReadRemaps(current.subMeshCount, remaps);
+            bool rows = Array.Exists(remapBySubmesh, r => r != null && r.ParameterRow >= 0);
+            keepOriginalIndices |= rows;
+            if (rows && !HasSpareRow(current)) throw new InvalidOperationException("UV0 cannot carry a settings row.");
 
             var sourceData = Mesh.AcquireReadOnlyMeshData(current);
             try
@@ -162,7 +174,7 @@ namespace Alrauna.Amuse.Editor.Build
                 {
                     var output = writable[0];
                     var attributes = current.GetVertexAttributes();
-                    SetOutputLayout(output, attributes, outputVertexCount);
+                    SetOutputLayout(output, attributes, outputVertexCount, rows);
                     CopyVertexStreams(
                         source, output, attributes, vertexOrigin, vertexMap);
 
@@ -185,6 +197,19 @@ namespace Alrauna.Amuse.Editor.Build
                         // base vertex stays zero. The authored bounds
                         // carry over without a recalculation.
                         descriptor.bounds = submesh.bounds;
+                        // DontRecalculateBounds also disables Unity's vertex-range
+                        // calculation. An empty range can cull a dynamic batch.
+                        if (submesh.indexCount != 0)
+                        {
+                            int first = indices[indexStart], last = first;
+                            for (int i = indexStart + 1; i < indexStart + submesh.indexCount; ++i)
+                            {
+                                first = Math.Min(first, indices[i]);
+                                last = Math.Max(last, indices[i]);
+                            }
+                            descriptor.firstVertex = first;
+                            descriptor.vertexCount = last - first + 1;
+                        }
                         output.SetSubMesh(
                             s, descriptor,
                             MeshUpdateFlags.DontRecalculateBounds);
@@ -202,6 +227,7 @@ namespace Alrauna.Amuse.Editor.Build
                     {
                         CopyBoneWeights(current, built, vertexOrigin);
                         CopyBlendShapes(current, built, vertexOrigin);
+                    if (rows) ValidateRows(current, built, remapBySubmesh);
                     }
                     catch
                     {
@@ -222,6 +248,46 @@ namespace Alrauna.Amuse.Editor.Build
             finally
             {
                 sourceData.Dispose();
+            }
+        }
+
+        internal static bool HasSpareRow(Mesh mesh)
+        {
+            const VertexAttribute uv = VertexAttribute.TexCoord0;
+            if (!mesh.HasVertexAttribute(uv) || mesh.GetVertexAttributeDimension(uv) != 2 || !mesh.isReadable) return false;
+            var format = mesh.GetVertexAttributeFormat(uv);
+            if (format != VertexAttributeFormat.Float16 && format != VertexAttributeFormat.Float32) return false;
+            using var data = Mesh.AcquireReadOnlyMeshData(mesh);
+            var source = data[0];
+            int stream = source.GetVertexAttributeStream(uv), offset = source.GetVertexAttributeOffset(uv);
+            int stride = source.GetVertexBufferStride(stream);
+            var bytes = source.GetVertexData<byte>(stream);
+            for (int i = 0; i < source.vertexCount; i++, offset += stride)
+                if (!float.IsFinite(ReadComponent(bytes, offset, format)) ||
+                    !float.IsFinite(ReadComponent(bytes, offset + FormatSize(format), format))) return false;
+            return true;
+        }
+
+        private static void ValidateRows(Mesh original, Mesh output, AtlasSubmeshRemap[] maps)
+        {
+            var xy = new List<Vector2>();
+            var uv = new List<Vector3>();
+            original.GetUVs(0, xy);
+            output.GetUVs(0, uv);
+            var before = new List<int>();
+            var after = new List<int>();
+            for (int s = 0; s < maps.Length; s++)
+            {
+                original.GetIndices(before, s);
+                output.GetIndices(after, s);
+                var map = maps[s];
+                if (before.Count != after.Count) throw new InvalidOperationException("Settings changed index count.");
+                for (int i = 0; i < after.Count; i++)
+                {
+                    var v = uv[after[i]];
+                    if (v.z != (map?.ParameterRow ?? -1) + 1 || map?.HasRemap != true && !xy[before[i]].Equals((Vector2)v))
+                        throw new InvalidOperationException("A vertex lost its settings row or original UV.");
+                }
             }
         }
 
@@ -273,7 +339,7 @@ namespace Alrauna.Amuse.Editor.Build
             var needsRoute = false;
             for (var s = 0; s < remapBySubmesh.Length; s++)
             {
-                if (remapBySubmesh[s] != null && remapBySubmesh[s].HasRemap)
+                if (Normalize(remapBySubmesh[s]) != null)
                 {
                     needsRoute = true;
                     break;
@@ -394,7 +460,7 @@ namespace Alrauna.Amuse.Editor.Build
         private static void SetOutputLayout(
             Mesh.MeshData output,
             VertexAttributeDescriptor[] attributes,
-            int vertexCount)
+            int vertexCount, bool rows)
         {
             var layout = new VertexAttributeDescriptor[attributes.Length];
             for (var i = 0; i < attributes.Length; i++)
@@ -408,7 +474,7 @@ namespace Alrauna.Amuse.Editor.Build
                 layout[i] = new VertexAttributeDescriptor(
                     attributes[i].attribute,
                     format,
-                    attributes[i].dimension,
+                    rows && attributes[i].attribute == VertexAttribute.TexCoord0 ? 3 : attributes[i].dimension,
                     attributes[i].stream);
             }
 
@@ -509,6 +575,7 @@ namespace Alrauna.Amuse.Editor.Build
             var fromStride = source.GetVertexBufferStride(descriptor.stream);
             var toStride = output.GetVertexBufferStride(descriptor.stream);
             var componentSize = FormatSize(descriptor.format);
+            bool widened = output.GetVertexAttributeDimension(VertexAttribute.TexCoord0) > descriptor.dimension;
             for (var j = 0; j < vertexOrigin.Length; j++)
             {
                 var fromBase = vertexOrigin[j] * fromStride + fromOffset;
@@ -518,12 +585,12 @@ namespace Alrauna.Amuse.Editor.Build
                 {
                     var value = ReadComponent(
                         from, fromBase + c * componentSize, descriptor.format);
-                    if (map != null && c == 0)
+                    if (map?.HasRemap == true && c == 0)
                     {
                         value = (float)((value * (double)map.SourceWidth - map.SourceX + map.PageX)
                             / map.PageWidth);
                     }
-                    else if (map != null && c == 1)
+                    else if (map?.HasRemap == true && c == 1)
                     {
                         value = (float)((value * (double)map.SourceHeight - map.SourceY + map.PageY)
                             / map.PageHeight);
@@ -531,6 +598,7 @@ namespace Alrauna.Amuse.Editor.Build
 
                     WriteFloat(to, toBase + 4 * c, value);
                 }
+                if (widened) WriteFloat(to, toBase + 8, (map?.ParameterRow ?? -1) + 1);
             }
         }
 
@@ -757,10 +825,10 @@ namespace Alrauna.Amuse.Editor.Build
 
         private static AtlasSubmeshRemap Normalize(AtlasSubmeshRemap remap)
         {
-            return remap != null && remap.HasRemap ? remap : null;
+            return remap != null && (remap.HasRemap || remap.ParameterRow >= 0) ? remap : null;
         }
 
-        private static float ReadComponent(
+        internal static float ReadComponent(
             NativeArray<byte> stream,
             int index,
             VertexAttributeFormat format)
@@ -800,7 +868,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        private static void WriteFloat(
+        internal static void WriteFloat(
             NativeArray<byte> stream,
             int index,
             float value)
@@ -846,7 +914,7 @@ namespace Alrauna.Amuse.Editor.Build
             return BitConverter.Int32BitsToSingle(result);
         }
 
-        private static int FormatSize(VertexAttributeFormat format)
+        internal static int FormatSize(VertexAttributeFormat format)
         {
             switch (format)
             {

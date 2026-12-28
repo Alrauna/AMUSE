@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using Alrauna.Amuse.Editor.Core.Merge;
+using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.Core.Semantics;
 using Alrauna.Amuse.Editor.ShaderSupport;
 using UnityEditor;
@@ -36,6 +38,8 @@ namespace Alrauna.Amuse.Editor.Host
         private readonly float projectedValue;
         private readonly NativeResponse response;
         private readonly string clearedTexture;
+        private readonly SurfaceChanges surface;
+        private readonly ParameterProjection parameters;
         private readonly HashSet<string> shaderPropertyNames =
             new HashSet<string>();
         private readonly StringBuilder builder =
@@ -50,12 +54,15 @@ namespace Alrauna.Amuse.Editor.Host
             string projectedScalar = null,
             float projectedValue = 0,
             NativeResponse response = default,
-            string clearedTexture = null)
+            string clearedTexture = null, SurfaceChanges surface = SurfaceChanges.None,
+            ParameterProjection parameters = null)
         {
+            this.parameters = parameters;
             this.projectedScalar = projectedScalar;
             this.projectedValue = projectedValue;
             this.response = response;
             this.clearedTexture = clearedTexture;
+            this.surface = surface;
             this.skippedTextureProperties = skippedTextureProperties;
             this.deadProperties = deadProperties;
             this.liveValues = liveValues;
@@ -82,6 +89,7 @@ namespace Alrauna.Amuse.Editor.Host
 
             AppendEffectiveQueue(material);
             AppendSavedProperties(serialized);
+            if (parameters != null) builder.Append(parameters.Canonical);
             return builder.ToString();
         }
 
@@ -133,6 +141,18 @@ namespace Alrauna.Amuse.Editor.Host
 
         private bool Visit(SerializedProperty property)
         {
+            if (parameters?.BacklightKeyword == true && property.propertyPath == "m_ValidKeywords")
+            {
+                if (!property.isArray) throw new InvalidOperationException("Invalid keyword serialization.");
+                for (int i = 0; i < property.arraySize; i++)
+                {
+                    var keyword = property.GetArrayElementAtIndex(i);
+                    if (keyword.propertyType != SerializedPropertyType.String)
+                        throw new InvalidOperationException("Invalid keyword entry.");
+                    if (keyword.stringValue != "POI_BACKLIGHT") builder.Append("kw:").Append(keyword.stringValue).Append(';');
+                }
+                return false;
+            }
             if (IsSkippedSubtree(property.propertyPath))
             {
                 return false;
@@ -356,6 +376,7 @@ namespace Alrauna.Amuse.Editor.Host
                 var name = ReadSavedName(cursor);
                 if (!cursor.Next(false) || cursor.depth != pairDepth + 1 || cursor.name != "second")
                     throw new InvalidOperationException("Expected a saved material property value in " + array.propertyPath);
+                if (parameters != null && parameters.Contains(name)) continue;
                 if (deadProperties.Contains(name))
                 {
                     continue;
@@ -398,6 +419,7 @@ namespace Alrauna.Amuse.Editor.Host
         private string TexEnvValueOf(
             string name, SerializedProperty second)
         {
+            if (parameters?.Images?.Projects(name) == true || SurfaceRecipe.Routed(surface, name)) return "routed";
             var texture = second
                 .FindPropertyRelative("m_Texture")
                 .objectReferenceValue;
@@ -446,8 +468,75 @@ namespace Alrauna.Amuse.Editor.Host
             string name, SerializedProperty second)
         {
             var color = name == response.Property && response.IsTint ? response.Tint : second.colorValue;
+            if (name == "_Color" && (surface & SurfaceChanges.Tint) != 0) color.r = color.g = color.b = 1;
             return Bits(color.r) + "," + Bits(color.g) + "," +
                    Bits(color.b) + "," + Bits(color.a);
+        }
+
+        internal static bool TryParameters(SerializedObject serialized, IReadOnlyList<ParameterField> fields,
+            out IReadOnlyList<ParameterValue> values)
+        {
+            values = null;
+            var material = (Material)serialized.targetObject;
+            var wanted = new Dictionary<string, ParameterField>(fields.Count, StringComparer.Ordinal);
+            foreach (var field in fields) wanted.Add(field.Name, field);
+            var saved = new Dictionary<string, Vector4>(fields.Count, StringComparer.Ordinal);
+            if (!Read(FloatsSectionName) || !Read(ColorsSectionName) || !Read(IntsSectionName) || !Read(TexEnvsSectionName))
+                return false;
+            var result = new List<ParameterValue>(fields.Count);
+            foreach (var f in fields)
+            {
+                bool color = f.Kind == ParameterKind.Color;
+                if (!saved.TryGetValue(f.Name, out var raw))
+                {
+                    int index = material.shader.FindPropertyIndex(f.Name);
+                    raw = color ? material.shader.GetPropertyDefaultVectorValue(index) :
+                        new Vector4(material.shader.GetPropertyDefaultFloatValue(index), 0, 0, 0);
+                }
+                Vector4 value = raw;
+                if (color)
+                {
+                    Color original = raw;
+                    Color effective = material.GetColor(f.Name);
+                    if (!effective.Equals(original) && !effective.Equals(original.linear.gamma)) return false;
+                    if (!f.Hdr || f.Gamma) value = original.linear;
+                    if (float.IsNaN(value.w) || float.IsInfinity(value.w)) return false;
+                }
+                else
+                {
+                    if (f.Gamma) value.x = Mathf.GammaToLinearSpace(raw.x);
+                    float effective = material.GetFloat(f.Name);
+                    if (effective != raw.x && (!f.Gamma || effective != Mathf.LinearToGammaSpace(value.x))) return false;
+                    if (f.Kind == ParameterKind.Gain && value.x != 0 && value.x != 1) return false;
+                }
+                for (int i = 0; i < (color ? 3 : 1); i++)
+                    if (!(raw[i] >= f.Min && raw[i] <= f.Max && value[i] >= f.Min && value[i] <= f.Max) ||
+                        BitConverter.SingleToInt32Bits(raw[i]) == int.MinValue) return false;
+                result.Add(new ParameterValue(f, value, raw));
+            }
+            values = result.AsReadOnly();
+            return true;
+
+            bool Read(string section)
+            {
+                var entries = serialized.FindProperty(SavedPropertiesPath + "." + section);
+                int count = entries?.arraySize ?? 0;
+                if (count == 0) return true;
+                using var cursor = entries.GetArrayElementAtIndex(0);
+                for (int i = 0; i < count; i++)
+                {
+                    if (i != 0 && !cursor.Next(false) || !cursor.Next(true) || cursor.name != "first") return false;
+                    var name = ReadSavedName(cursor);
+                    if (!cursor.Next(false) || cursor.name != "second") return false;
+                    if (!wanted.TryGetValue(name, out var f)) continue;
+                    if (saved.ContainsKey(name)) return false;
+                    if (f.Kind == ParameterKind.Color && section == ColorsSectionName) saved.Add(name, cursor.colorValue);
+                    else if (f.Kind != ParameterKind.Color && section == FloatsSectionName)
+                        saved.Add(name, new Vector4(cursor.floatValue, 0, 0, 0));
+                    else return false;
+                }
+                return true;
+            }
         }
 
         // GetColor returns a linear -> gamma round trip, not the saved
@@ -499,7 +588,7 @@ namespace Alrauna.Amuse.Editor.Host
 
         // Equal bindings alone are insufficient for a relocated UV: even
         // an inert shader input can still sample UV0 in the fallback.
-        internal static string UnmappedFallback(AtlasUseOutcome slot)
+        internal static string UnmappedFallback(AtlasUseOutcome slot, SurfaceImages images = null)
         {
             var material = slot.Material;
             foreach (string name in FallbackPropertyNames)
@@ -527,6 +616,7 @@ namespace Alrauna.Amuse.Editor.Host
             bool Mapped(string name)
             {
                 if (name == "_MainTex") return true;
+                if (images?.Find(slot.Use.CaptureOrder, name)?.Mode == SurfaceImageMode.Routed) return true;
                 foreach (var property in slot.Use.PageAliasProperties) if (name == property) return true;
                 foreach (var companion in slot.Use.Companions) if (name == companion.Property) return true;
                 return false;
