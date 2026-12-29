@@ -40,19 +40,20 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // --- the row gate ------------------------------------------------
 
         /// <summary>
-        /// All four measured rows use the 10.0 table, never a 9.3 table.
+        /// All six measured rows use the 10.0 table, never a 9.3 table.
         /// </summary>
         [Test]
-        public void BothMeasuredReleasesTakeTheTenZeroTable()
+        public void AllMeasuredReleasesTakeTheTenZeroTable()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
                 .ToList();
-            Assert.That(tenZero, Has.Count.EqualTo(4));
+            Assert.That(tenZero, Has.Count.EqualTo(6));
             Assert.That(tenZero.Select(row => row.NormalizedSourceHash), Is.EquivalentTo(new[]
             {
                 TenZeroSource.Main29, TenZeroSource.TwoPass29,
                 TenZeroSource.Main32, TenZeroSource.TwoPass32,
+                TenZeroSource.Main33, TenZeroSource.TwoPass33,
             }));
             foreach (var row in tenZero)
             {

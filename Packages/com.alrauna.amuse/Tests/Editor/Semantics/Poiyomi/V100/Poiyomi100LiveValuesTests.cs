@@ -824,8 +824,8 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Scan(StripComments(text));
         }
 
-        // Both measured releases are attested, but the development
-        // installation must match the 10.0.32 pair.
+        // Keep the older pins independent of the installed release.
+        // The development installation must match the 10.0.33 pair.
         internal const string Main29 =
             "86241bb5aa720be7b281c0f9a701fbb735a753c5e50278445bf65566e1413448";
         internal const string TwoPass29 =
@@ -834,10 +834,14 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
         internal const string TwoPass32 =
             "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d";
+        internal const string Main33 =
+            "6cb47305113f23266127aae7dc84b1c19a8eff625f0b8d0caf2e74242f47d542";
+        internal const string TwoPass33 =
+            "14be21bc7370127592d7c15b65f24a795c5e0404d90fe07aefc44b7b1d94d5bb";
 
         internal static string ExpectedHash(bool twoPass)
         {
-            return twoPass ? TwoPass32 : Main32;
+            return twoPass ? TwoPass33 : Main33;
         }
 
         internal static TenZeroSource Load(bool twoPass)
@@ -858,7 +862,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
             Assert.That(
                 PoiyomiSourceAttestation.ComputeNormalizedSourceHash(raw),
                 Is.EqualTo(ExpectedHash(twoPass)),
-                path + " must match Poiyomi Toon 10.0.32");
+                path + " must match Poiyomi Toon 10.0.33");
             return raw.Replace("\r\n", "\n").Replace('\r', '\n');
         }
 

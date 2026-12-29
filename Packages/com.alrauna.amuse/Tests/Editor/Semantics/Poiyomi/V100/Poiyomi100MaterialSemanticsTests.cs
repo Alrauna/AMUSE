@@ -34,12 +34,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         }
 
         [Test]
-        public void BothMeasuredReleasesAdmitTheTenZeroAlphaRules()
+        public void AllMeasuredReleasesAdmitTheTenZeroAlphaRules()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
                 .ToList();
-            Assert.That(tenZero, Has.Count.EqualTo(4));
+            Assert.That(tenZero, Has.Count.EqualTo(6));
             Assert.That(
                 tenZero.Where(row => row.AlphaSeparationAdmitted)
                     .Select(row => row.NormalizedSourceHash),
@@ -47,6 +47,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
                 {
                     TenZeroSource.Main29, TenZeroSource.TwoPass29,
                     TenZeroSource.Main32, TenZeroSource.TwoPass32,
+                    TenZeroSource.Main33, TenZeroSource.TwoPass33,
                 }));
             Assert.That(
                 tenZero.All(row => !row.AdmitsNineThreeAlpha), Is.True,

@@ -5,6 +5,7 @@ All notable changes to AMUSE are documented in this file.
 ## [Unreleased]
 
 ### Changed
+- 2026-12-28. AMUSE supports Poiyomi Toon 10.0.33 Main and Two Pass. Only Main supports opaque conversion and material merging.
 - 2026-12-27. Normal and Aggressive can share materials without joining renderers. Clothing switches stay independent. The report separates assigned materials from slot savings. A direct join can replace a complete predicted d4rk group. Poiyomi outline refusals name the failed check.
 - 2026-12-23. AMUSE supports NDMF 1.15.4 without a version prompt. Native material changes now support Poiyomi Toon 10.0.32 Main. Alpha separation reads committed animation curves once per build instead of once per renderer.
 - 2026-12-21. Material merging now uses stock shaders only. AMUSE no longer creates texture arrays, shader tables or material IDs. Only Atlasing can create atlas pages.

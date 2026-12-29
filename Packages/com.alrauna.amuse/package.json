@@ -19,7 +19,7 @@
     "com.vrchat.avatars": ">=3.10.4 <4.0.0-a"
   },
   "dependencies": {
-    "com.unity.nuget.newtonsoft-json": "3.2.1"
+    "com.unity.nuget.newtonsoft-json": "3.2.2"
   },
   "vrchatVersion": "2022.1.1",
   "author": {

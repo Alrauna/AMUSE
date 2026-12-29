@@ -84,7 +84,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             }
             if (programs != 5 || inspector != 1 || pipeline != 1 || removed.Count != Markers.Length)
                 throw new InvalidOperationException("The reviewed Poiyomi pass structure changed.");
-            if (parameters != null) Map(lines, parameters, active.Contains("_RIMSTYLE_LILTOON"));
+            if (parameters != null) Map(lines, parameters, active.Contains("_RIMSTYLE_LILTOON"),
+                row.NormalizedSourceHash == PoiyomiSourceAttestation.TenZero33MainNormalizedSourceHash);
             text = string.Join("\n", lines);
             bool declared = false;
             Route(SurfaceRecipe.Shadow, SurfaceProgram.MaskB);
@@ -108,8 +109,39 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             }
         }
 
-        private static void Map(string[] lines, SurfaceProgramLayout layout, bool lilRim)
+        // The existing sites are one-based lines of the attested 10.0.32 Main shader.
+        // All 194 targets have identical text in 10.0.33. Only their positions moved.
+        private static class Patch33
         {
+            internal static readonly IReadOnlyDictionary<string, int[]> Reads = PoiyomiParameters.Reads
+                .ToDictionary(pair => pair.Key, pair => Array.ConvertAll(pair.Value, Line), StringComparer.Ordinal);
+
+            internal static int Line(int site) => site + (site switch
+            {
+                8805 => 59,
+                >= 11139 and <= 11162 => 64,
+                >= 12347 and <= 16307 => 66,
+                >= 24456 and <= 24479 => 88,
+                25713 => 90,
+                >= 28170 and <= 40685 => 94,
+                >= 41330 and <= 41864 => 113,
+                >= 47353 and <= 47376 => 118,
+                48610 => 120,
+                >= 51067 and <= 60777 => 124,
+                >= 61408 and <= 61787 => 143,
+                >= 67553 and <= 67576 => 165,
+                >= 68785 and <= 68810 => 167,
+                >= 71034 and <= 77052 => 171,
+                77824 => 190,
+                >= 79909 and <= 79932 => 195,
+                >= 81151 and <= 84836 => 197,
+                _ => throw new InvalidOperationException("Unreviewed Poiyomi 10.0.33 site: " + site),
+            });
+        }
+
+        private static void Map(string[] lines, SurfaceProgramLayout layout, bool lilRim, bool patch33)
+        {
+            int Line(int site) => patch33 ? Patch33.Line(site) : site;
             var touched = new HashSet<int>();
             foreach (var role in layout.Routes)
             {
@@ -133,15 +165,16 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             void Replace(SurfaceImageRole role, string expression, params int[] sites)
             {
                 string read = ParameterProgram.Sample(layout, role, "poiMesh.uv[0].xy", "sampler_MainTex");
-                foreach (int site in sites)
+                foreach (int original in sites)
                 {
+                    int site = Line(original);
                     lines[site - 1] = SurfaceProgram.Replace(lines[site - 1], expression, read, 1);
                     touched.Add(site);
                 }
             }
             if (layout.MixedOutline)
             {
-                const int init = 68785, clip = 71257;
+                int init = Line(68785), clip = Line(71257);
                 if (lines[init - 1].Trim() != "POI_INITIALIZE_VERTEX_OUTPUT_STEREO(o);" ||
                     lines[clip - 1].Trim() != "clip(_EnableOutlines - 0.01);")
                     throw new InvalidOperationException("The reviewed outline gate changed.");
@@ -154,12 +187,13 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 lines[clip - 1] += $"\nclip({enabled} - 0.5);";
                 touched.Add(clip);
             }
-            touched.UnionWith(ParameterProgram.Substitute(lines, layout, true, PoiyomiParameters.Reads, lilRim));
-            int[] starts = { 8805, 16307, 41864, 61787, 77824 };
-            int[] loads = { 15944, 40440, 60532, 76807, 84836 };
-            int[] inputs = { 11139, 24456, 47353, 67553, 79909 };
-            int[] outputs = { 11162, 24479, 47376, 67576, 79932 };
-            int[] copies = { 12347, 25713, 48610, 68810, 81151 };
+            var reads = patch33 ? Patch33.Reads : PoiyomiParameters.Reads;
+            touched.UnionWith(ParameterProgram.Substitute(lines, layout, true, reads, lilRim));
+            int[] starts = { Line(8805), Line(16307), Line(41864), Line(61787), Line(77824) };
+            int[] loads = { Line(15944), Line(40440), Line(60532), Line(76807), Line(84836) };
+            int[] inputs = { Line(11139), Line(24456), Line(47353), Line(67553), Line(79909) };
+            int[] outputs = { Line(11162), Line(24479), Line(47376), Line(67576), Line(79932) };
+            int[] copies = { Line(12347), Line(25713), Line(48610), Line(68810), Line(81151) };
             if (layout.Address == ParameterAddress.Uv0Z && lines.Any(s => s.Contains("TEXCOORD15")))
                 throw new InvalidOperationException("Settings interpolator is occupied.");
             for (int i = 0; i < starts.Length; i++)

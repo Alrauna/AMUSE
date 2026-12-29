@@ -163,6 +163,11 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
         private const string TenZero32TwoPassNormalizedSourceHash =
             "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d";
+        // 2026-12-28 Poiyomi 10.0.33 review, docs/decisions.md, Attestation.
+        internal const string TenZero33MainNormalizedSourceHash =
+            "6cb47305113f23266127aae7dc84b1c19a8eff625f0b8d0caf2e74242f47d542";
+        private const string TenZero33TwoPassNormalizedSourceHash =
+            "14be21bc7370127592d7c15b65f24a795c5e0404d90fe07aefc44b7b1d94d5bb";
 
         private static readonly PoiyomiAdmittedSource[] AdmittedSourceRows =
         {
@@ -259,6 +264,24 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 alphaSeparationAdmitted: true,
                 lockedOriginalAdmitted: true,
                 atlasRouteReviewed: true),
+            new PoiyomiAdmittedSource(
+                PoiyomiToonShaderName,
+                false,
+                TenZeroMainShaderGuid,
+                TenZero33MainNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: true),
+            new PoiyomiAdmittedSource(
+                PoiyomiTwoPassShaderName,
+                true,
+                TenZeroTwoPassShaderGuid,
+                TenZero33TwoPassNormalizedSourceHash,
+                PoiyomiShaderGeneration.V100,
+                alphaSeparationAdmitted: true,
+                lockedOriginalAdmitted: true,
+                atlasRouteReviewed: true),
         };
 
         // A read-only view. A caller cannot cast it back to the array and
@@ -347,7 +370,8 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
             return !row.IsTwoPass && (row.NormalizedSourceHash == ReleaseMainNormalizedSourceHash ||
                 row.NormalizedSourceHash == BundledMainNormalizedSourceHash ||
                 row.NormalizedSourceHash == TenZero29MainNormalizedSourceHash ||
-                row.NormalizedSourceHash == TenZero32MainNormalizedSourceHash);
+                row.NormalizedSourceHash == TenZero32MainNormalizedSourceHash ||
+                row.NormalizedSourceHash == TenZero33MainNormalizedSourceHash);
         }
 
         // One row must equal all three values. Ordinal compare (K1.4).

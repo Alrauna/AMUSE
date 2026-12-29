@@ -36,29 +36,29 @@
       "sha256": "bb29e5d3bf337421f5a23f14a52e1e66bc2567fb69a18abf06b716775305ac01"
     },
     "com.vrcfury.vrcfury": {
-      "version": "1.1564.0",
+      "version": "1.1565.0",
       "sha256": null,
       "unhashedReason": "no hash route"
     },
     "nadena.dev.modular-avatar": {
-      "version": "1.20.1",
-      "sha256": "ea6610f7599ee9a6466effa35c99acf6519e96af045c2afc7eee9e220e287732"
+      "version": "1.20.2",
+      "sha256": "2517586813309cd85df05dac5862abac8494cdaeec6f7c1b6cb1414455cdb3be"
     },
     "red.sim.lightvolumes": {
       "version": "3.0.1",
       "sha256": "8e74519c4b0ef103fe6af2342a26625dff0cb92191f59d99ff3e89c10a69a09b"
     },
     "com.poiyomi.toon": {
-      "version": "10.0.32",
-      "sha256": "e6cafd6d0f4dc43573874e38874d1caa211e8043ce0b6720efa08cbeaf506b60"
+      "version": "10.0.33",
+      "sha256": "439a17bcfa589b56d32f692870579a12e5ac93570509191b7881bd026c484f38"
     },
     "at.pimaker.ltcgi": {
       "version": "1.7.4",
       "sha256": "55067158747b39892fce90cc65707883e3845d5099e1690a305185f731f2e67f"
     },
     "com.poiyomi.thryeditor": {
-      "version": "2.74.4",
-      "sha256": "546842cc47c228482dcfc25c960c77f4c9cc42f21bf0921cd3f9f9411b0a6e88"
+      "version": "2.74.5",
+      "sha256": "d5a3d36bc76c627ed797215d7ab570baafd7872506f8e2b53c7a7d0284c1fd8f"
     },
     "dev.limitex.avatar-compressor": {
       "version": "0.9.0",
