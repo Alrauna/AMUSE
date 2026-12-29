@@ -666,12 +666,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi.V100
         // --- Falsifier 12: only .29 can attest a 10.0 locked original. ---
         // 2026-12-19 Poiyomi 10.0.32 lock review, P10-LK-022 to 024.
         [Test]
-        public void BothMeasuredReleasesAdmitLockedOriginals()
+        public void AllMeasuredReleasesAdmitLockedOriginals()
         {
             var tenZero = PoiyomiSourceAttestation.AdmittedSources()
                 .Where(row => row.Generation == PoiyomiShaderGeneration.V100)
                 .ToList();
-            Assert.That(tenZero.Count, Is.EqualTo(4), "fixture precondition");
+            Assert.That(tenZero.Count, Is.EqualTo(6), "fixture precondition");
             foreach (var row in tenZero)
             {
                 Assert.That(

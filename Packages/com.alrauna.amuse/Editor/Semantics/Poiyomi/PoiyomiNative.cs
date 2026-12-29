@@ -18,6 +18,9 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
         // Native equation review: docs/decisions.md, 2026-12-23.
         private const string Main10032 = "585c588c59cdd4e6f16db6b44c9c485718cbdd95f73c66fbfa4819ffcd2f883d";
 
+        private static bool ReviewedSurface(string hash) =>
+            hash == Main10032 || hash == PoiyomiSourceAttestation.TenZero33MainNormalizedSourceHash;
+
         internal static bool Admits(Material m)
         {
             if (m == null || !PoiyomiStockMerge.Admits(m, Array.Empty<string>(), Array.Empty<string>()) ||
@@ -28,19 +31,19 @@ namespace Alrauna.Amuse.Editor.Semantics.Poiyomi
                 !string.Equals(fallback, "toonstandard", StringComparison.OrdinalIgnoreCase)) return false;
             return (row.Generation == PoiyomiShaderGeneration.V93 && row.NormalizedSourceHash == Bundled93) ||
                    (row.Generation == PoiyomiShaderGeneration.V100 &&
-                    (row.NormalizedSourceHash == Main10029 || row.NormalizedSourceHash == Main10032));
+                    (row.NormalizedSourceHash == Main10029 || ReviewedSurface(row.NormalizedSourceHash)));
         }
 
         internal static string OutlineSurfaceRefusal(Material material)
         {
-            if (!PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) || row.NormalizedSourceHash != Main10032)
-                return "The outline needs the verified Poiyomi 10.0.32 Main shader.";
+            if (!PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) || !ReviewedSurface(row.NormalizedSourceHash))
+                return "The outline needs a verified Poiyomi 10.0.32 or 10.0.33 Main shader.";
             return OpaqueRefusal(material) ?? (material.GetTag("VRCFallback", false, string.Empty) is "" or "Standard" or "Hidden"
                 ? null : "The outline fallback is not supported.");
         }
 
         internal static bool Surface(Material material) => Admits(material) && Opaque(material) &&
-            PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) && row.NormalizedSourceHash == Main10032;
+            PoiyomiSourceAttestation.TryAttestMaterial(material, out var row) && ReviewedSurface(row.NormalizedSourceHash);
 
         // _RimColor feeds only the _RIMSTYLE_LILTOON branch. The Study
         // may ignore secondary fallback RGB, never its alpha or base color.

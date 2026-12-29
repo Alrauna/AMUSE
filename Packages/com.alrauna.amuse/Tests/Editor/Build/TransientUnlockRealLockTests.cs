@@ -81,7 +81,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         private const string TwoPassRowLabel = "Two Pass";
 
-        private const string TenZeroRelease = "10.0.32";
+        private const string TenZeroRelease = "10.0.33";
 
         // The gate disclosure. It names what the tests do, the disposable
         // dev project requirement, the vendor usage counter call, and the

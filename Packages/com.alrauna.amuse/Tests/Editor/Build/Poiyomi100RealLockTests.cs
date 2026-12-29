@@ -321,27 +321,28 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             Assert.That(clone.GetFloat(Specular), Is.EqualTo(specular));
             var ifex = source.Blocks.Where(block => block.Kind == LockedBlockKind.Ifex).ToArray();
             var conditions = ifex.Where(block => block.ConditionOrKeyword.Contains(Specular)).ToArray();
-            Assert.That(conditions.Length, Is.EqualTo(twoPass ? 30 : 16));
+            // 10.0.33 adds a grayscale highlight block to each light volume pass.
+            Assert.That(conditions.Length, Is.EqualTo(twoPass ? 35 : 19));
             // The BRDF wrappers are off. No disjunction is evaluated in
             // these real pairs. Falsifier 13 exercises each arm separately.
             var nested = conditions.Where(block => block.ConditionOrKeyword.Contains("||")).ToArray();
             Assert.That(nested.Length, Is.EqualTo(twoPass ? 20 : 10));
             Assert.That(nested.All(block => block.Outcome == LockedBlockOutcome.NotEvaluated), Is.True);
             var evaluated = conditions.Where(block => block.Outcome != LockedBlockOutcome.NotEvaluated).ToArray();
-            Assert.That(evaluated.Length, Is.EqualTo(twoPass ? 8 : 4));
+            // Three specular blocks are under the disabled outline wrapper.
+            Assert.That(evaluated.Length, Is.EqualTo(twoPass ? 12 : 6));
             var outcome = specular == 0f ? LockedBlockOutcome.Removed : LockedBlockOutcome.Kept;
             Assert.That(evaluated.All(block => block.Outcome == outcome), Is.True);
 
             // --- Falsifier 11: drop the new EarlyZ descendants (P10-LK-023). ---
-            // Both files have 351 ifex starts before the 79 new sites
-            // (Main :13264-16255, Two Pass :13396-16387). Use source order
-            // because the aligner counts CR and LF separately.
+            // The 79 EarlyZ sites still follow 351 ifex starts. Use
+            // source order because the aligner counts CR and LF separately.
             var enabled = shape == Shape.EarlyZ;
             Assert.That(clone.GetFloat(EarlyZ), Is.EqualTo(enabled ? 1f : 0f));
             var wrapper = ifex.Single(block => block.ConditionOrKeyword.Contains(EarlyZ));
             Assert.That(wrapper.Outcome, Is.EqualTo(enabled ? LockedBlockOutcome.Kept : LockedBlockOutcome.Removed));
-            // Two Pass :61985 is a comment (////ifex), not a directive.
-            Assert.That(ifex.Length, Is.EqualTo(twoPass ? 3999 : 2598));
+            // Count only directives, not the commented-out ////ifex.
+            Assert.That(ifex.Length, Is.EqualTo(twoPass ? 4004 : 2601));
             var added = ifex.Skip(351).Take(79).ToArray();
             Assert.That(added.First().ConditionOrKeyword, Does.Contain("_StochasticMode"));
             Assert.That(added.Last().ConditionOrKeyword, Does.Contain("_FXProximityColor"));

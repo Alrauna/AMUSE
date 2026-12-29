@@ -501,7 +501,7 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
 
             Assert.That(
                 rows.Count,
-                Is.EqualTo(8),
+                Is.EqualTo(10),
                 "A new row needs its dated measurement first.");
 
             for (var i = 0; i < 4; i++)
@@ -573,9 +573,9 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 "design, flipped on 2026-10-30");
 
             // The 10.0 rows (2026-12-17 Poiyomi 10.0 row measurement,
-            // docs/decisions.md "Attestation"): 10.0.29, then 10.0.32.
-            // Both releases admit alpha, atlas and locked originals
-            // (2026-12-19 Poiyomi 10.0.32 lock review).
+            // docs/decisions.md "Attestation"): 10.0.29, 10.0.32 and 10.0.33.
+            // All three releases admit alpha, atlas and locked originals
+            // (lock reviews dated 2026-12-19 and 2026-12-28).
             var tenZero = new[]
             {
                 (".poiyomi/Poiyomi Toon", false,
@@ -590,6 +590,12 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
                 (".poiyomi/Poiyomi Toon Two Pass", true,
                     "997f84ffc30f9ca439a796739ced421c",
                     "498eea2c86f0d4549956e2efe83067ee7401c3fc53ce32309cfa3a7a9525575d"),
+                (".poiyomi/Poiyomi Toon", false,
+                    "e9f30272e2d12c945851329f504df73d",
+                    "6cb47305113f23266127aae7dc84b1c19a8eff625f0b8d0caf2e74242f47d542"),
+                (".poiyomi/Poiyomi Toon Two Pass", true,
+                    "997f84ffc30f9ca439a796739ced421c",
+                    "14be21bc7370127592d7c15b65f24a795c5e0404d90fe07aefc44b7b1d94d5bb"),
             };
             for (var i = 0; i < tenZero.Length; i++)
             {
