@@ -155,6 +155,65 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         }
 
 
+        // --- Falsifier 1: the protected level is correct but partial blocks
+        // in the generated mip chain shift rows into the neighboring region. ---
+        [TestCase(248, 144)]
+        [TestCase(256, 128)]
+        public void DistantCompressedRegionsKeepTheirOwnColors(int width, int height)
+        {
+            Texture2D Solid(string name, Color32 color)
+            {
+                var pixels = new Color32[128 * 128];
+                Array.Fill(pixels, color);
+                return TestTextureImport.WritePng(TempFolder + "/" + name + ".png",
+                    128, 128, pixels, importer =>
+                    {
+                        importer.mipmapEnabled = true;
+                        importer.isReadable = false;
+                        importer.textureCompression = TextureImporterCompression.Compressed;
+                        importer.streamingMipmaps = true;
+                        importer.sRGBTexture = true;
+                    }, false);
+            }
+
+            var white = Solid("white", Color.white);
+            var red = Solid("red", Color.red);
+            Assert.That(white.format, Is.EqualTo(TextureFormat.DXT1));
+            var sources = SourcesOf(white, Acquire(white, 1));
+            sources.Add(red.GetInstanceID(), Acquire(red, 1));
+            int split = width / 2;
+            var plan = new AtlasPagePlanEntry(width, height, white.graphicsFormat,
+                FullMipCount(width, height), new[]
+                {
+                    PlacementOf(white, RepeatSampler, 0, 0, split, height, 0, 0),
+                    PlacementOf(red, RepeatSampler, 0, 0, split, height, split, 0),
+                });
+            var page = AtlasPageBuilder.Build(plan, RepeatSampler, sources, 1,
+                new AtlasByteLedger(long.MaxValue), streaming: false);
+            try
+            {
+                AtlasPageCheck.Verify(page, plan, sources, 1);
+                Assert.That(page.mipmapCount, Is.EqualTo(plan.MipCount));
+                // Stay well inside each solid region, away from the seam.
+                for (int mip = 1; (width >> mip) >= 16; mip++)
+                {
+                    int w = width >> mip, h = height >> mip;
+                    var pixels = page.GetPixels32(mip);
+                    for (int y = 0; y < h; y++)
+                    {
+                        Assert.That(pixels[y * w + w / 4], Is.EqualTo((Color32)Color.white),
+                            $"white region at mip {mip}, row {y}");
+                        Assert.That(pixels[y * w + 3 * w / 4], Is.EqualTo((Color32)Color.red),
+                            $"red region at mip {mip}, row {y}");
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(page);
+            }
+        }
+
         /// <summary>The full mip chain length of a page of this size.</summary>
         private static int FullMipCount(int width, int height)
         {

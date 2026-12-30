@@ -89,23 +89,38 @@ namespace Alrauna.Amuse.Editor.Build
                 TextureFormat.RGBA32,
                 page.MipCount,
                 !srgb);
-            var buffer = new Color32[page.Width * page.Height];
             try
             {
                 // The adds sit inside the try, so a ledger that
                 // throws cannot leak the texture this method created.
                 ledger.Add(composeBytes);
                 ledger.Add(bufferBytes);
-                ComposeLevel0(page, sources, buffer);
-                pageTexture.SetPixels32(buffer, 0);
+                Compose(pageTexture, page, sources);
+                ledger.Release(bufferBytes);
                 pageTexture.Apply(true, false);
 
-                // The in place encode keeps the mip chain and the color
-                // space flag of the texture.
-                EditorUtility.CompressTexture(
-                    pageTexture,
-                    GraphicsFormatUtility.GetTextureFormat(page.Format),
-                    TextureCompressionQuality.Normal);
+                var format = GraphicsFormatUtility.GetTextureFormat(page.Format);
+                if (GraphicsFormatUtility.IsCompressedFormat(page.Format) &&
+                    (!Mathf.IsPowerOfTwo(page.Width) || !Mathf.IsPowerOfTwo(page.Height)))
+                {
+                    var rgba = pageTexture;
+                    pageTexture = new Texture2D(page.Width, page.Height, format, page.MipCount, !srgb);
+                    try
+                    {
+                        ledger.Add(pageBytes);
+                        EncodeMipTail(rgba, pageTexture, protectedMipLevelCount, srgb, ledger);
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(rgba);
+                    }
+                }
+                else
+                {
+                    EditorUtility.CompressTexture(pageTexture, format, TextureCompressionQuality.Normal);
+                    ledger.Add(pageBytes);
+                }
+                ledger.Release(composeBytes);
                 if (pageTexture.graphicsFormat != page.Format)
                 {
                     throw new InvalidOperationException(
@@ -128,11 +143,7 @@ namespace Alrauna.Amuse.Editor.Build
                         " levels. The encoder and the plan disagree.");
                 }
 
-                // The encode replaced the RGBA32 chain with the page
-                // format, so the ledger follows the change.
-                ledger.Release(composeBytes);
-                ledger.Add(pageBytes);
-
+                // Protected levels always come from the original source blocks.
                 OverwriteProtectedLevels(
                     pageTexture, page, sources, protectedMipLevelCount);
                 if (islandTail.HasValue)
@@ -156,7 +167,6 @@ namespace Alrauna.Amuse.Editor.Build
                     serialized.ApplyModifiedPropertiesWithoutUndo();
                 }
 
-                ledger.Release(bufferBytes);
                 return pageTexture;
             }
             catch
@@ -166,6 +176,47 @@ namespace Alrauna.Amuse.Editor.Build
                 // this method created must still go away.
                 UnityEngine.Object.DestroyImmediate(pageTexture);
                 throw;
+            }
+        }
+
+        // Unity's whole-chain encoder can shift rows at partial BC blocks on
+        // non-power-of-two pages. Encode each generated level in isolation.
+        // Only the scratch texture is padded. Its blocks fit the real mip exactly.
+        private static void EncodeMipTail(Texture2D rgba, Texture2D page, int firstMip,
+            bool srgb, AtlasByteLedger ledger)
+        {
+            for (int mip = firstMip; mip < page.mipmapCount; mip++)
+            {
+                int width = Math.Max(1, page.width >> mip);
+                int height = Math.Max(1, page.height >> mip);
+                int stride = (width + 3) & ~3;
+                int rows = (height + 3) & ~3;
+                // One scratch level fits the released level-zero buffer allowance.
+                long bytes = 4L * stride * rows;
+                ledger.Add(bytes);
+                var scratch = new Texture2D(stride, rows, TextureFormat.RGBA32, false, !srgb);
+                try
+                {
+                    var source = rgba.GetPixelData<Color32>(mip).AsSpan();
+                    var target = scratch.GetPixelData<Color32>(0).AsSpan();
+                    for (int y = 0; y < rows; y++)
+                    {
+                        var row = source.Slice(Math.Min(y, height - 1) * width, width);
+                        var destination = target.Slice(y * stride, stride);
+                        row.CopyTo(destination);
+                        destination.Slice(width).Fill(row[width - 1]);
+                    }
+                    scratch.Apply(false);
+                    EditorUtility.CompressTexture(scratch, page.format, TextureCompressionQuality.Normal);
+                    if (scratch.graphicsFormat != page.graphicsFormat)
+                        throw new InvalidOperationException("The atlas mip encoder changed the page format.");
+                    scratch.GetPixelData<byte>(0).CopyTo(page.GetPixelData<byte>(mip));
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(scratch);
+                    ledger.Release(bytes);
+                }
             }
         }
 
@@ -222,12 +273,11 @@ namespace Alrauna.Amuse.Editor.Build
         /// rule of its sampler. Everything outside a placement stays
         /// black.
         /// </summary>
-        private static void ComposeLevel0(
+        private static void Compose(Texture2D target,
             AtlasPagePlanEntry page,
-            IReadOnlyDictionary<int, AtlasSourceImage> sources,
-            Color32[] buffer)
+            IReadOnlyDictionary<int, AtlasSourceImage> sources)
         {
-            Array.Clear(buffer, 0, buffer.Length);
+            var buffer = new Color32[page.Width * page.Height];
             foreach (AtlasPlacement placement in page.Placements)
             {
                 AtlasSourceImage source = SourceOf(sources, placement);
@@ -251,6 +301,7 @@ namespace Alrauna.Amuse.Editor.Build
                         placement.Width);
                 }
             }
+            target.SetPixels32(buffer, 0);
         }
 
         /// <summary>

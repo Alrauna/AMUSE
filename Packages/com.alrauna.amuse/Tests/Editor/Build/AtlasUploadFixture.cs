@@ -9,7 +9,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
     /// <summary>
     /// Creates the Milestone 2 upload fixture avatar under a scratch
     /// folder that git already ignores. The owner then builds and
-    /// uploads the avatar as public through the VRChat SDK, and records
+    /// uploads the avatar as private through the VRChat SDK, and records
     /// whether the page streams in the built bundle and whether VRChat
     /// accepts the page. The fixture holds one renderer with two slots
     /// of the installed Poiyomi main shader. Each slot material binds
@@ -132,10 +132,11 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     importer.maxTextureSize = SourceSize;
                     importer.mipmapEnabled = true;
+                    importer.streamingMipmaps = true;
                     importer.textureCompression =
                         TextureImporterCompression.Uncompressed;
                     importer.anisoLevel = BorderTexels;
-                });
+                }, alpha: false);
         }
 
         /// <summary>
@@ -239,6 +240,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
 
             alphaSwitch.boolValue = false;
+            // The RGB24 page and its mip chain plus the mesh exceed 128 MiB.
+            serialized.FindProperty("_extraMemoryMegabytes").intValue = 129;
             serialized.ApplyModifiedPropertiesWithoutUndo();
             FixtureProofScope.EnableAtlasing(root);
 #if AMUSE_VRCSDK3_AVATARS

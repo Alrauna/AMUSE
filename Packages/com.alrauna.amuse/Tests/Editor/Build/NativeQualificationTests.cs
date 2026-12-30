@@ -120,6 +120,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 m.EnableKeyword("_LIGHTINGMODE_MULTILAYER_MATH");
                 m.SetFloat("_Matcap2Enable", 1);
                 m.SetColor("_Matcap2Color", Color.red);
+                // Leave headroom for the additive red Matcap on both Editor versions.
+                m.SetColor("_Color", Color.gray);
                 m.SetFloat("_Matcap2Mixed", 1);
                 m.EnableKeyword("COLOR_GRADING_HDR_3D");
                 m.SetFloat("_Matcap2MaskChannel", 1);

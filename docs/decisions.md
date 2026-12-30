@@ -74,6 +74,12 @@ Design specs, plans, investigations, and audits up to 2026-12-13 live in the tag
 
 ## Release qualifications
 
+- 2026-12-30. AMUSE 0.3.0 release candidate based on `fd97a18`. Windows D3D11 qualification:
+  - Unity 2022.3.22f1 with VRChat SDK 3.10.6 and NDMF 1.15.1. Unity 6000.0.67f1 with VRChat SDK 3.11.0-beta.3 and NDMF 1.15.4. Both used Poiyomi Toon 10.0.33, lilToon 2.4.1 and d4rkAvatarOptimizer 4.7.6.
+  - On each host, 7260 of 7310 product tests passed. The 50 skips were disabled opt-ins. All 161 research tests passed. The separate integration runs passed 90 of 90 on each host, including AAO, d4rk, Modular Avatar, VRCFury, Avatar Compressor and Thry. The measurement gate stayed off. Unity 2022 logged an Android device scanner exception between AAO tests. No AAO test failed.
+  - The focused visual and atlas run passed 933 of 933 on each host. Coverage included outlines, animation, independent visibility, fallback permissions, texture seams and Windows shader bundles. These checks do not measure runtime performance.
+  - The Unity 2022 manual bake produced one 8192 by 4096 page with 14 mip levels and streaming enabled. VRChat acceptance of the private atlas fixture is pending. The private Normal preset upload with atlasing off, its AMUSE summary and footprint, and the in-game appearance check are also pending.
+
 - 2026-12-11. 0.2.0 on Unity 2022.3.22f1 with VRChat SDK 3.10.6, NDMF 1.15.1, Poiyomi Toon 10.0.29, Thry Editor 2.74.4, lilToon 2.4.1, Modular Avatar 1.19.0, and AAO 1.9.22. Product assembly: 4849 tests, 4819 passed, 5 failed, 25 skipped. The 5 failures are `PresetParserTests` cases that fail on a CRLF checkout, not product defects. The 25 skips are the unset opt-in gates. Research assembly: 151 of 151 passed. VRChat accepted the upload of the atlas fixture with its 8192 by 4096 page, and the page had streaming mip maps on. The alpha separation upload with a creator avatar moved to the first owner upload after the release.
 
 ## Merging
