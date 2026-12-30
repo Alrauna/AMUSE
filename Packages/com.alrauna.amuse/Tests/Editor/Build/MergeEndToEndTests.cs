@@ -476,6 +476,13 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             }
         }
 
+        private void LightStockQuad()
+        {
+            // A new 2022 test scene can have no ambient light.
+            var key = Track(new GameObject("Stock quad key")).AddComponent<Light>();
+            key.type = LightType.Directional;
+        }
+
         private Material NewStockPoiyomi(string guid, Texture2D main)
         {
             var shader = AssetDatabase.LoadAssetAtPath<Shader>(AssetDatabase.GUIDToAssetPath(guid));
@@ -493,6 +500,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
             // Atlas pages and private mesh copies count against Extra Memory; stock-only joins remain free.
+            LightStockQuad();
             var root = NewMergeOnlyRoot("AMUSE stock merge", extraMemoryMegabytes: atlas ? 1 : 0);
             AmusePlatformFinishState state = null;
             try
@@ -1768,6 +1776,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
         public void MergeAlonePreservesDistinctMainTexturesWithoutCreatingAssets(bool poiyomi, bool hiddenFallback)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
+            if (poiyomi) LightStockQuad();
             var root = NewMergeOnlyRoot("AMUSE merge only", extraMemoryMegabytes: 500);
             AmusePlatformFinishState state = null;
             try
@@ -4009,6 +4018,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             [Values(false, true)] bool poiyomi)
         {
             using var assets = new OverrideTemporaryDirectoryScope(null);
+            if (poiyomi) LightStockQuad();
             var root = NewMergeOnlyRoot("AMUSE merge canonical swap", extraMemoryMegabytes: 1);
             AmusePlatformFinishState state = null;
             AnimatorController controller = null;

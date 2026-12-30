@@ -16,12 +16,11 @@ namespace Alrauna.Amuse.Editor.Host
     /// Measured in this project: a GPU blit-Load over a streaming texture's
     /// chain returned plausible but wrong alpha while
     /// <c>loadedMipmapLevel</c> was 0 before and after the capture, so no
-    /// residency observation makes the GPU read sound. The importer, by
-    /// contrast, is deterministic: the same source file under the same
-    /// importer settings produces the same texels. The
-    /// <c>isReadable</c> and <c>streamingMipmaps</c> flags do not change
-    /// texel content. The clone uses the source importer settings without
-    /// copying the source metadata file.
+    /// residency observation makes the GPU read sound. The clone uses
+    /// the source importer settings without copying its metadata file.
+    /// A fresh import can differ from the already loaded texture, even
+    /// with the same settings. Atlas capture checks the imported content
+    /// before using the clone's blocks.
     /// </para>
     /// <para>
     /// The route is fail-closed: any step that does not hold - a texture
@@ -685,6 +684,14 @@ namespace Alrauna.Amuse.Editor.Host
                         clone.graphicsFormat + " while the source holds " +
                         source.graphicsFormat + ". The atlas route cannot " +
                         "copy between the two.");
+                }
+
+                // Dimensions and format alone cannot establish that the protected
+                // levels match. Streaming may hide them from direct readback.
+                var content = source.imageContentsHash;
+                if (!content.isValid || clone.imageContentsHash != content)
+                {
+                    return false;
                 }
 
                 if (protectedMipLevelCount < 1 ||

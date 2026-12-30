@@ -911,6 +911,49 @@ namespace Alrauna.Amuse.Tests.Editor.Host
             Assert.That(EditorUtility.IsDirty(material), Is.True);
         }
 
+        // --- Falsifier 3: same dimensions and format do not prove that a
+        // fresh import contains the normals drawn by the original material. ---
+        [Test]
+        public void AtlasAcquisitionRejectsACloneWithDifferentImportedNormals()
+        {
+            const int size = 32;
+            var path = TempFolder + "/normals.png";
+            var pixels = new Color32[size * size];
+            System.Array.Fill(pixels, new Color32(128, 128, 255, 255));
+            var source = TestTextureImport.WritePng(path, size, size, pixels, importer =>
+            {
+                importer.textureType = TextureImporterType.NormalMap;
+                importer.mipmapEnabled = true;
+                importer.streamingMipmaps = true;
+                importer.isReadable = false;
+                var platform = importer.GetPlatformTextureSettings("Standalone");
+                platform.overridden = true;
+                platform.format = TextureImporterFormat.BC5;
+                importer.SetPlatformTextureSettings(platform);
+            }, false);
+            Assert.That(source.format, Is.EqualTo(TextureFormat.BC5));
+            var original = source.imageContentsHash;
+            Assert.That(UnityStreamingTextureEvidence.TryAcquireAtlasSource(
+                source, 1, out _, out var initial), Is.True, initial.ToString());
+
+            // Leave the original loaded while the clone sees a different input.
+            System.Array.Fill(pixels, new Color32(224, 128, 211, 255));
+            var replacement = new Texture2D(size, size, TextureFormat.RGB24, false);
+            try
+            {
+                replacement.SetPixels32(pixels);
+                File.WriteAllBytes(path, replacement.EncodeToPNG());
+            }
+            finally { Object.DestroyImmediate(replacement); }
+
+            var ok = UnityStreamingTextureEvidence.TryAcquireAtlasSource(
+                source, 1, out var image, out var refusal);
+            Assert.That(source.imageContentsHash, Is.EqualTo(original), "The original must stay loaded.");
+            Assert.That(ok, Is.False, "A new import must not silently replace protected texels.");
+            Assert.That(image, Is.Null);
+            Assert.That(refusal, Is.EqualTo(TextureCaptureRefusalReason.UnavailableCapture));
+        }
+
         [Test]
         public void AcquisitionRefusesAnUnsavedSourceImporter()
         {

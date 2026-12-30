@@ -38,13 +38,12 @@ Add the **AMUSE Avatar Optimizer** component to the avatar root and build as usu
 - **Disable AMUSE** on the component makes the build treat it as absent: nothing runs, nothing is reported.
 - **Alpha Separator** is on by default. Turn it off to skip alpha separation for that avatar.
 - **Atlasing** is experimental and off by default. It moves the main color textures of supported materials onto shared atlas pages. Turn it on to atlas that avatar. See **Atlasing (experimental)** below.
-- **Material Merging** is experimental and off by default. It draws supported material slots with fewer materials, so the avatar needs fewer draw calls. Turn it on to merge that avatar. See **Material merging (experimental)** below.
-- Alpha separation and atlasing together with d4rkAvatarOptimizer are not validated, as of 2026-12-17. Opt-in gated tests of this repository observe the combined sequence in a disposable project. They are observation, not validation.
-- As of 2026-12-17, AMUSE merging passes the automated tests of this repository with d4rkAvatarOptimizer 4.7.5 and with AAO 1.9.22. The d4rk tests are opt-in. A manual upload with each of them is still pending. See **Material merging (experimental)** below.
+- **Material Merging** is experimental and off by default. It can remove compatible slots or share materials. Sharing alone does not remove a draw.
+- A new component uses Safe quality for native changes. Choose Normal or Aggressive to allow more combinations. You still need to enable the features you want.
 
 ## Requirements
 
-These versions run without a consent dialog, as of 0.2.0:
+As of 2026-12-30, these versions run without a consent dialog:
 
 - Unity 2022.3.22f1. A newer 2022.3 release asks for consent.
 - Unity 6000.0.67f1, for the VRChat SDK 3.11 beta. A newer 6000.0 release asks for consent.
@@ -55,7 +54,7 @@ These versions run without a consent dialog, as of 0.2.0:
 
 Triangles of an AlphaTest or AlphaBlend material that are proven visually opaque move to an appended submesh with a generated canonical opaque material. Triangles that cannot be proven stay on the original material. One exception exists. The **Minimum Opaque Coverage to Preserve** setting moves a nearly opaque material in full, without proof. Its default is 5 percent, the Normal preset. Safe sets it to 0, so every unproven triangle keeps its material. Tessellation, fur, and gem variants are not admitted. Unsupported means a named refusal with the renderer or material untouched - never a silent guess.
 
-Supported shaders as of 2026-12-19:
+Supported shaders as of 2026-12-30:
 
 - Poiyomi Toon 9.3.64 and the 9.3 shader that Poiyomi 10.x packages bundle, each including Two Pass.
 - Poiyomi Toon 10.0.29, 10.0.32 and 10.0.33. On all three versions, AMUSE checks alpha on Main and Two Pass and can atlas both shaders. It can convert cutout and transparent materials to opaque on Main only. Main keeps the original premultiplication setting. When conversion changes how Transparent mode handles extra lights, Max blending needs an alpha boost of 1 or higher. AMUSE checks each pass of Two Pass separately. It cannot convert Two Pass, but it can keep that material unchanged when a swap uses another material that can convert. A new slot can lose overrides or expose animation. AMUSE skips the split if it cannot prove that each material keeps its appearance. Both shaders support reconstruction of locks from Thry 2.74.4 and 2.74.5. The manual upload check is still pending.
@@ -69,7 +68,9 @@ Atlasing is experimental and off by default. It runs after alpha separation. A u
 
 Atlasing alone does not reduce material slots. Enable **Material Merging** to combine compatible slots after atlas creation. AMUSE checks the final materials and animations again. Atlas pages can add memory because other objects can still hold the original textures.
 
-AMUSE tries rectangles first. For separated UV islands it can pack the pieces more tightly on one page, with the same layout on companion pages. Ordinary rectangles copy the selected **Protected Mip Levels** exactly. When islands compete, both the compact layout and its rectangular alternative also need an exact common lower mip chain. If either fails, AMUSE can use a safe alternative or leave the affected slots alone. Increasing the page size does not relax these checks.
+AMUSE tries rectangles first. For separated UV islands it can pack the pieces more tightly on one page. The companion pages use the same layout. When islands compete, both layouts need an exact common lower mip chain. Increasing the page size does not relax these checks.
+
+**Protected Mip Levels** starts at 1. This protects the most detailed level. If AMUSE needs a readable copy, it checks the imported content against the loaded texture. A missing or different content hash stops that group. AMUSE does not reimport your original texture. It can regenerate and compress less detailed levels outside the protected range. Check fine patterns and shading at a distance. Protecting more levels can make a page too large.
 
 Two slots share one page set when every value that their shader can read is equal. The values are compared by name, not by list position. The saved render queue counts only through the queue that stays in effect. A saved queue that equals the shader queue matches the shader default. A keyword that the shader does not declare does not count. A saved property of an unknown shape stops the key walk with an error.
 
@@ -137,7 +138,7 @@ AMUSE can also merge identical unlocked materials on the supported Poiyomi Toon 
 
 As of 2026-12-26, AMUSE tries the original shader first. Only **Atlasing** can create pages. Turn it off to keep the original texture coordinates. **Map Shader Settings** can still add a row number to a spare UV0 component on a mesh copy.
 
-Normal and Aggressive can combine different opaque materials on lilToon 2.4.1 or unlocked Poiyomi Toon 10.0.32 and 10.0.33 Main. Turn on **Material Merging** and **Allow Draw Order Change**. Turn on **Atlasing** for different texture bindings or tint baking. Each group must use the same shader and compatible render settings. AMUSE keeps animated materials, swapped slots and renderer overrides out of these groups. Safe keeps the previous behavior.
+Normal and Aggressive can combine different opaque materials on lilToon 2.4.1 or unlocked Poiyomi Toon 10.0.32 and 10.0.33 Main. Turn on **Material Merging** and **Allow Draw Order Change**. Turn on **Atlasing** for different texture bindings or tint baking. Each group needs the same shader and compatible render settings. Static groups exclude animated inputs, swaps and renderer overrides.
 
 - **Base and Fallback RGB** starts at zero. Set a limit from 1 to 255 and turn on **Bake Native Textures** to let AMUSE bake static tints into the main texture. Normal uses half the limit and Aggressive uses the full limit in steps of 1/255. AMUSE checks sampled base and fallback colors in OKLab across protected mip levels. Alpha must stay the same. This is not a final screen pixel limit. Distant mip levels and lighting can still look different. Block compression also needs **Allow Recompression**.
 - **Generate Merge Shaders** starts off. It also needs **Allow Added Shader Work**. When a stock page cannot fit a shadow strength mask or backlight texture, a build-only shader can keep the two regions and their texture coordinates separate. Each routed input adds one sample at its sampling site. This can increase build time and shader cost. This setting does not allow tint baking.
@@ -153,17 +154,17 @@ Transparent uses and uses that write no depth merge only in one case. Their rend
 
 As of 2026-12-27, Normal and Aggressive can share materials across separate renderers with **Allow Draw Order Change**. AMUSE can spend the memory and shader work you allow to reduce the number of distinct assigned materials. It favors direct slot savings first unless your rank or memory settings take priority. Sharing alone saves no slots or draws. Safe keeps the previous rules.
 
-Clothing and accessories keep their own switches. **Consolidate Texture Inputs** can share resident textures across these parts. Streaming textures keep separate lifetimes. Sharing does not require d4rk.
+Clothing and accessories keep their own switches. **Consolidate Texture Inputs** needs **Atlasing**. It can share resident textures across these parts. Streaming textures keep separate lifetimes. **Allow Simpler Fallback Images** lets a blocked shader omit a routed normal or emission image. It needs generated shaders and added shader work. Sharing does not require d4rk.
 
 On Windows Editors 2022.3.22f1 and 6000.0.67f1, AMUSE can reuse identical static opaque **Unity Standard** materials in the Built-in Render Pipeline. It keeps the original shader and textures. Animated, swapped and overridden inputs stay separate.
 
 AMUSE reports these slot savings separately:
 
 - Within one renderer. AMUSE joins the uses of one renderer into one part of a cloned mesh. This mode always runs. It also covers renderers that AAO merged before AMUSE runs.
-- **Join Compatible Renderers** can combine compatible parts on the build copy. Parts that switch separately keep their renderers.
+- **Join Compatible Renderers** can combine compatible parts on the build copy when this removes a draw. It needs **Allow Draw Order Change** and enough **Extra Memory**. Parts that switch separately keep their renderers.
 - Shared material for d4rk. AMUSE predicts which renderers d4rkAvatarOptimizer will merge. Their uses get one shared material, and d4rk then merges the meshes and the slots. Each use renders as before on its own renderer, even when d4rk does not merge it. A wrong prediction only loses the saving. The report counts the merged uses whose saving needs d4rk.
 
-A merge keeps every animation. Every use shows the value it showed before, in every admitted state. While the animator runs, Unity writes one value of an animated property to every slot of a renderer. While it does not run, each slot shows its own material value. So inside one renderer, an animated property must have the same value on each merged slot. Material swaps merge inside one renderer. Each set of swap targets becomes one material, and the swap clips switch the merged slot between them. A clip that swaps some slots of a group must swap all of them. Swapped slots on different renderers do not merge.
+AMUSE can merge synchronized material swaps within one renderer. A clip must swap all slots in the group together. **Merge Animated Inputs** can redirect supported animation curves on the build copy. Independent controls need generated shader work. Unsupported controls and swaps stay separate.
 
 ### Native transformations (experimental)
 
@@ -212,7 +213,7 @@ AMUSE predicts d4rkAvatarOptimizer 4.7.5 and 4.7.6 with standard settings. It ru
 
 AAO Trace and Optimize runs before AMUSE. AMUSE merges inside the renderers that AAO merged. AAO does not merge a renderer whose material an animation swaps, so swapped slots merge only inside their own renderer.
 
-As of 2026-12-17, the automated tests of this repository pass with d4rk 4.7.5 and AAO 1.9.22. The d4rk tests are opt-in. d4rk 4.7.6 has the same merge rule as 4.7.5. A manual upload with each of them is still pending.
+As of 2026-12-30, automated Windows tests covered d4rk 4.7.6 with AAO 1.9.22 on Unity 2022.3.22f1 and AAO 1.9.26 on Unity 6000.0.67f1. These local builds do not establish upload compatibility.
 
 AMUSE changes only the build copy of the avatar and AMUSE-owned clones. Source meshes, materials, textures, import settings, animations, and prefabs stay unchanged.
 
@@ -281,9 +282,9 @@ When a slot's refusal comes from a texture the route could not read, the slot's 
 
 Every refusal line names its cause. A conversion refusal names the material that refused. A locked-material refusal says why AMUSE did not rebuild the locked material. The cause can be a property block on a renderer or an animation that the locked shader reads differently. A closure refusal names the renderer and the way the closure failed. A format refusal names the storage format and the texture. A Poiyomi alpha mask refusal names the alpha mask.
 
-The atlas pass prints one line per page set. The line names the shader row. It states that the set is a merge-ready candidate, the bytes the pages add, and the bytes of the sources that can stay in the avatar. It also states that atlasing in 0.2.0 does not reduce draw calls or material slots.
+The atlas pass lists the pages it created, the bytes they add and the source textures that may stay in the avatar. Making a page does not remove a slot.
 
-The merge summary separates direct slot reductions from additional reductions conditional on d4rkAvatarOptimizer. Cross-renderer participation is not a guaranteed draw saving. Each group lists its stock shader, mode, memory cost and slots.
+The merge summary separates direct slot reductions from savings that depend on d4rkAvatarOptimizer. Some slots may already share a material without AMUSE. Do not add conditional savings to the final slot reduction. The number of distinct materials can fall even when the slot count stays the same. These counts do not measure rendering speed.
 
 Native results identify affected slots, normalized values, disabled effects, generated or reused maps, added storage and fallback handling. **Review** calls out accepted differences, additional samples, effect changes and streaming loss. Rejected alternatives can appear beside a successful choice.
 

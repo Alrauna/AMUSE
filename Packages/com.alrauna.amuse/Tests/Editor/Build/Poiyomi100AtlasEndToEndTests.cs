@@ -446,6 +446,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                     root, caseName + " second", secondMesh, second);
 
                 using var harness = new PoiyomiRenderHarness(EndToEndFrameSize);
+                if (companions.Contains("_RimEnviroMask")) harness.AddReflectionProbe();
                 RenderSettings.ambientLight = new Color(0.35f, 0.35f, 0.35f);
                 // The first render of each row compiles the variants.
                 harness.Render(first, firstMesh);
@@ -1267,8 +1268,8 @@ namespace Alrauna.Amuse.Tests.Editor.Build
 
         /// <summary>
         /// Q2 environment rim (P10-AT-221, H19): the mask moves at selector
-        /// 0. The harness reflection is dim, so the intensity sits far
-        /// above its slider range, which makes the mask change the frame.
+        /// 0. Use a known reflection instead of the open scene skybox.
+        /// Keep the rim below saturation so the mask changes the frame.
         /// </summary>
         [Test]
         public void EnvironmentRimSharesOnePageSet(
@@ -1280,7 +1281,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 material =>
                 {
                     Toggle(material, "_EnableEnvironmentalRim", "POI_ENVIRORIM");
-                    material.SetFloat("_RimEnviroIntensity", 50f);
+                    material.SetFloat("_RimEnviroWidth", 1f);
                 },
                 "_RimEnviroMask");
         }

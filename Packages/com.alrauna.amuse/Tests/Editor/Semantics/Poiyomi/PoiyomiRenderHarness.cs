@@ -135,6 +135,20 @@ namespace Alrauna.Amuse.Tests.Editor.Semantics.Poiyomi
             }
         }
 
+        internal void AddReflectionProbe()
+        {
+            var cube = _scope.Track(new Cubemap(16, TextureFormat.RGBA32, true));
+            var pixels = new Color[16 * 16];
+            Array.Fill(pixels, Color.white);
+            for (int face = 0; face < 6; face++) cube.SetPixels(pixels, (CubemapFace)face);
+            cube.Apply();
+            var block = new MaterialPropertyBlock();
+            block.SetTexture("unity_SpecCube0", cube);
+            block.SetVector("unity_SpecCube0_HDR", new Vector4(1, 1, 0, 0));
+            block.SetVector("unity_SpecCube0_BoxMin", new Vector4(0, 0, 0, 1));
+            sphereRenderer.SetPropertyBlock(block);
+        }
+
         public void Dispose()
         {
             foreach (var sceneLight in disabledForeignLights)
