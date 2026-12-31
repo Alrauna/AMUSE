@@ -88,6 +88,22 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
+        private const string CompilerBypass = "AMUSE.Compiler.Bypass";
+
+        internal static void PlayWithoutCompiler(string key)
+        {
+            if (string.IsNullOrEmpty(key) || EditorApplication.isPlayingOrWillChangePlaymode)
+                throw new InvalidOperationException("Save the avatar and exit Play Mode first.");
+            SessionState.SetString(CompilerBypass, key);
+            EditorApplication.EnterPlaymode();
+        }
+
+        internal static bool BypassCompiler(Transform avatar)
+        {
+            var key = SessionState.GetString(CompilerBypass, "");
+            return key.Length != 0 && key == ComputeAvatarKey(avatar);
+        }
+
         private static void OnPlayModeStateChanged(PlayModeStateChange change)
         {
             if (change == PlayModeStateChange.ExitingEditMode)
@@ -102,6 +118,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
             else if (change == PlayModeStateChange.EnteredEditMode)
             {
+                SessionState.EraseString(CompilerBypass);
                 // canceled entry or normal exit: recover and destroy now,
                 // but only while the editor is idle, so an immediate new
                 // entry keeps its fresh capture
@@ -214,6 +231,15 @@ namespace Alrauna.Amuse.Editor.Build
                         roots.Add(optimizer.transform.gameObject);
                         keys.Add(key);
                         policies.Add(AuthoredPolicy(optimizer));
+                    }
+                    foreach (var compiler in sceneRoot.GetComponentsInChildren<AmuseAvatarCompiler>(true))
+                    {
+                        if (compiler.GetComponent<AmuseAvatarOptimizer>()) continue;
+                        var key = AuthoredKey(compiler.gameObject);
+                        if (key == null) continue;
+                        roots.Add(compiler.gameObject);
+                        keys.Add(key);
+                        policies.Add(string.Empty);
                     }
                 }
             }

@@ -43,6 +43,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             internal string RendererName;
             internal List<string> TriangleKeys = new List<string>();
             internal List<string> SlotShaderNames = new List<string>();
+            internal readonly List<Texture> MainImages = new List<Texture>();
         }
 
         internal sealed class PhaseSnapshot
@@ -55,6 +56,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             /// contract promises it survives Avatar Optimizer until the
             /// AMUSE passes read it at platform finish.</summary>
             internal bool RootHasAmuseComponent;
+            internal Alrauna.Amuse.Editor.Build.CompilerTargetCheck.Receipt Receipt;
         }
 
         /// <summary>One real Avatar Optimizer atlas observed on a slot at
@@ -136,6 +138,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
             var root = context.AvatarRootTransform;
             var snapshot = new PhaseSnapshot
             {
+                Receipt = Alrauna.Amuse.Editor.Build.CompilerTargetCheck.For(root.gameObject),
                 RootHasAmuseComponent = root.GetComponent<
                     AmuseAvatarOptimizer>() != null,
             };
@@ -153,6 +156,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                 {
                     foreach (var material in materials)
                     {
+                        entry.MainImages.Add(material && material.HasProperty("_MainTex") ? material.GetTexture("_MainTex") : null);
                         entry.SlotShaderNames.Add(
                             material != null && material.shader != null
                                 ? material.shader.name

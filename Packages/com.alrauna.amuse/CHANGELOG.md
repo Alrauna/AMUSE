@@ -4,6 +4,11 @@ All notable changes to AMUSE are documented in this file.
 
 ## [Unreleased]
 
+### Experimental Avatar Compiler — 2026-12-31
+- **Find layouts** compares savings after your usual optimizers finish. It reuses captured inputs while checking mip levels and explains which part of a benchmark replay changed.
+- The mesh estimate counts sparse blend shape changes. The report separates saved texture properties from changing bindings and base rendering from conditional passes.
+- Compatible opaque lilToon surfaces can share a draw while keeping separate 2D textures. Extra shader work needs a local benchmark before recommendation. A simpler visible fallback needs its own preview and approval.
+
 ## [0.3.0] - 2026-12-30
 
 ### Added

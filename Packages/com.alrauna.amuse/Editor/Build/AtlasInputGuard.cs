@@ -136,7 +136,7 @@ namespace Alrauna.Amuse.Editor.Build
                         a.Use?.LiveValueKey != b.Use?.LiveValueKey || a.Use?.MeshInstanceId != b.Use?.MeshInstanceId)
                         throw new InvalidOperationException(changed);
                 }
-                var optimizer = root.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+                var optimizer = SurfaceOptions.For(root);
                 foreach (var offer in mapped.Where(o => o.Animation == null))
                 for (int k = 0; k < offer.Orders.Count; k++)
                 {

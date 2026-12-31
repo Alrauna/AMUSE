@@ -22,18 +22,9 @@ namespace Alrauna.Amuse.Editor.Semantics
         UnityEngine.Object source);
 
     /// <summary>
-    /// Selects the shader frontend for one base material. Each frontend attests
-    /// its own source identity, and no material can be attested by both, so
-    /// selection is an exclusive trial rather than a dispatch table: a second
-    /// place deciding "is this a Poiyomi material" could only disagree with the
-    /// first. This is deliberately not an adapter interface, a registry, or a
-    /// provider framework. The transparent normal family that joined
-    /// cutout is not a third frontend: it is a second identity inside
-    /// the existing lilToon frontend, and the fourth exact-name branch
-    /// is still one map with two consumers — nothing dispatches
-    /// polymorphically over the frontends
-    /// (docs/architecture/shader-frontend-comparison.md, last row of
-    /// the promotion table).
+    /// The legacy optimizer selects a frontend for one base material.
+    /// Poiyomi and lilToon each check their own source identity. The
+    /// lilToon cutout and transparent variants share that family check.
     /// </summary>
     internal static class UnityMaterialSemantics
     {

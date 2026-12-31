@@ -43,8 +43,15 @@ namespace Alrauna.Amuse.Editor.Core.Merge
                 Vector("_AmuseInverse" + i);
                 for (int column = 0; column * 4 < program.Routes.Count; column++) Vector($"_AmusePart{i}_{column}");
                 foreach (var role in program.Routes)
-                    if (i < program.Samples[role].Count)
+                {
+                    if (role == SurfaceImageRole.Main && i == 0) continue;
+                    if (program.ArrayRole == role)
+                    {
+                        if (i == 0) b.AppendLine($"[HideInInspector] {Input(role, 0)} (\"\", 2DArray) = \"\" {{}}");
+                    }
+                    else if (i < program.Samples[role].Count)
                         b.AppendLine($"[HideInInspector] {Input(role, i)} (\"\", 2D) = \"white\" {{}}");
+                }
             }
             return b.ToString();
             void Vector(string name) => b.Append("[HideInInspector] ").Append(name).Append(" (\"\", Vector) = (0,0,0,0)\n");
@@ -70,9 +77,10 @@ namespace Alrauna.Amuse.Editor.Core.Merge
                     b.AppendLine($"float4 _AmusePart{i}_{column};");
                 foreach (var role in program.Routes)
                 {
-                    if (i >= program.Samples[role].Count) continue;
+                    if (role == SurfaceImageRole.Main && i == 0) continue;
+                    if (i >= program.Samples[role].Count || program.ArrayRole == role && i != 0) continue;
                     string name = Input(role, i);
-                    b.AppendLine($"Texture2D {name}; float4 {name}_ST;");
+                    b.AppendLine($"{(program.ArrayRole == role ? "Texture2DArray" : "Texture2D")} {name}; float4 {name}_ST;");
                     if (!poi && role == SurfaceImageRole.Emission) b.AppendLine($"SamplerState sampler{name};");
                 }
             }
@@ -113,11 +121,16 @@ namespace Alrauna.Amuse.Editor.Core.Merge
             return b.ToString();
         }
 
-        internal static string Sample(SurfaceProgramLayout program, SurfaceImageRole role, string uv, string sampler)
+        internal static string Sample(SurfaceProgramLayout program, SurfaceImageRole role, string uv, string sampler, bool mainGradients = false)
         {
             string SampleAt(int i)
             {
                 string texture = Input(role, i), inv = "_AmuseInverse" + program.Samples[role][i];
+                // Keep the original texture live: Unity resolves sampler_MainTex from this binding.
+                if (role == SurfaceImageRole.Main && i == 0) texture = "_MainTex";
+                if (role == SurfaceImageRole.Main) return mainGradients ?
+                    $"LIL_SAMPLE_2D_POM({texture}, sampler_MainTex, fd.uvMain, fd.ddxMain, fd.ddyMain)" :
+                    $"LIL_SAMPLE_2D({texture}, sampler_MainTex, fd.uvMain)";
                 string st = texture + "_ST";
                 return $"{texture}.Sample({sampler ?? "sampler" + texture}, (({uv}) * {inv}.xy + {inv}.zw) * {st}.xy + {st}.zw)";
             }
@@ -127,6 +140,12 @@ namespace Alrauna.Amuse.Editor.Core.Merge
             string property = "_" + (lane / 4) + "." + "xyzw"[lane % 4];
             string selected = "_AmusePart0" + property;
             for (int n = 1; n < program.Parts; n++) selected = $"(amusePart == {n} ? _AmusePart{n}{property} : {selected})";
+            if (program.ArrayRole == role)
+            {
+                string image = Input(role,0);
+                string xy = $"(({uv}) * _AmuseInverse0.xy + _AmuseInverse0.zw) * {image}_ST.xy + {image}_ST.zw";
+                return $"{image}.Sample({sampler ?? "sampler" + image}, float3({xy}, {selected}))";
+            }
             string value = SampleAt(0);
             for (int i = 1; i < program.Samples[role].Count; i++)
                 value = $"lerp({value}, {SampleAt(i)}, (float)({selected} == {i}))";

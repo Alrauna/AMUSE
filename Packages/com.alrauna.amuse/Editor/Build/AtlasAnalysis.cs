@@ -25,6 +25,39 @@ namespace Alrauna.Amuse.Editor.Build
             int maximumPageSize, int protectedMipLevelCount, AtlasBudgetLimits limits) =>
             Capture(avatarRoot, graph, bindings, maximumPageSize, protectedMipLevelCount, limits)(null);
 
+        internal static SurfaceObservation Observe(GameObject avatarRoot, CommittedControllerGraphResult graph,
+            IPlatformAnimatorBindings bindings, MaterialPolicies policies, AmuseBuildPath path, SurfaceOptions optimizer)
+        {
+            var observation = new SurfaceObservation(avatarRoot, graph, bindings, policies, path, optimizer);
+            if ((SurfaceOffers.JoinEnabled(optimizer) || SurfaceOffers.AnimationEnabled(optimizer)) && graph != null &&
+                graph.Refusal == AvatarAnimationRefusal.None && bindings != null)
+            {
+                if (SurfaceOffers.AnimationEnabled(optimizer))
+                    observation.Animation = SurfaceAnimationCapture.Capture(avatarRoot, graph, bindings, observation.Slots);
+                var facts = RendererJoinCapture.Capture(avatarRoot, graph, bindings, observation.Slots, policies,
+                    observation.D4rk, observation.Animation);
+                bool Active(RendererJoinFacts f) => observation.Animation?.Active(f.Path) == true;
+                if (SurfaceOffers.JoinEnabled(optimizer))
+                    observation.Joins = RendererJoinPlan.Plan(facts.Where(f => !Active(f)).ToArray(), policies, optimizer._searchEffort == 1);
+                if (observation.Animation != null)
+                {
+                    var animated = facts.Where(f => Active(f) && f.Refusal == RendererJoinRefusal.None && f.Orders.Count >= 2)
+                        .Select(f => new RendererJoinPlan(new[] { f })).ToList();
+                    if (SurfaceOffers.JoinEnabled(optimizer))
+                        animated.AddRange(RendererJoinPlan.Plan(facts, policies, optimizer._searchEffort == 1).Where(j => j.Members.Any(Active)));
+                    observation.AnimatedCohorts = animated;
+                    foreach (var f in facts)
+                    {
+                        var why = observation.Animation.Refusal(f.Path);
+                        if (why == SurfaceAnimationRefusal.None || f.Orders.All(i => observation.Slots[i].Use == null ||
+                            !observation.Slots[i].Use.Swapped && observation.Slots[i].Use.AnimatedPropertyNames.Count == 0)) continue;
+                        foreach (int i in f.Orders) observation.AnimationRefusals.TryAdd(i, why);
+                    }
+                }
+            }
+            return observation;
+        }
+
         // Freeze the observed inputs and layout proofs. A failed acquisition can
         // remove offers, but must not recapture changed inputs as a new baseline.
         internal static Func<ISet<int>, AtlasAnalysisResult> Capture(
@@ -33,14 +66,15 @@ namespace Alrauna.Amuse.Editor.Build
             IPlatformAnimatorBindings bindings,
             int maximumPageSize,
             int protectedMipLevelCount,
-            AtlasBudgetLimits limits, AmuseBuildPath path = AmuseBuildPath.NonPlayNdmfBuild, bool pagesEnabled = true)
+            AtlasBudgetLimits limits, AmuseBuildPath path = AmuseBuildPath.NonPlayNdmfBuild, bool pagesEnabled = true, SurfaceOptions? options = null,
+            SurfaceObservation frozen = null)
         {
-            var policies = new ArtistPolicyCapture().Capture(avatarRoot, graph);
+            var policies = frozen?.Policies ?? new ArtistPolicyCapture().Capture(avatarRoot, graph);
             var outcomes = pagesEnabled ? AtlasUseCapture.Capture(
                 avatarRoot,
                 graph,
                 bindings,
-                protectedMipLevelCount) : Array.Empty<AtlasUseOutcome>();
+                protectedMipLevelCount,frozen?.Snapshot) : Array.Empty<AtlasUseOutcome>();
 
             var refusals = new List<AtlasUseRefusalRecord>();
             var admittedOutcomes = new List<AtlasUseOutcome>();
@@ -74,7 +108,7 @@ namespace Alrauna.Amuse.Editor.Build
                 uses.Add(outcome.Use);
             }
 
-            var optimizer = avatarRoot.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>();
+            var optimizer = options ?? new SurfaceOptions(avatarRoot.GetComponent<Alrauna.Amuse.Runtime.AmuseAvatarOptimizer>());
             if (uses.Count == 0 && !SurfaceOffers.Enabled(optimizer) && !SurfaceOffers.Standalone(optimizer))
             {
                 return _ => new AtlasAnalysisResult(
@@ -101,33 +135,9 @@ namespace Alrauna.Amuse.Editor.Build
                 alternatives.Add(g, plans.Count);
                 plans.Add(alternative);
             }
-            var observation = new SurfaceObservation(avatarRoot, graph, bindings, policies, path);
-            if ((SurfaceOffers.JoinEnabled(optimizer) || SurfaceOffers.AnimationEnabled(optimizer)) && graph != null &&
-                graph.Refusal == AvatarAnimationRefusal.None && bindings != null)
-            {
-                if (SurfaceOffers.AnimationEnabled(optimizer))
-                    observation.Animation = SurfaceAnimationCapture.Capture(avatarRoot, graph, bindings, observation.Slots);
-                var facts = RendererJoinCapture.Capture(avatarRoot, graph, bindings, observation.Slots, policies,
-                    observation.D4rk, observation.Animation);
-                bool Active(RendererJoinFacts f) => observation.Animation?.Active(f.Path) == true;
-                if (SurfaceOffers.JoinEnabled(optimizer))
-                    observation.Joins = RendererJoinPlan.Plan(facts.Where(f => !Active(f)).ToArray(), policies, optimizer._searchEffort == 1);
-                if (observation.Animation != null)
-                {
-                    var animated = facts.Where(f => Active(f) && f.Refusal == RendererJoinRefusal.None && f.Orders.Count >= 2)
-                        .Select(f => new RendererJoinPlan(new[] { f })).ToList();
-                    if (SurfaceOffers.JoinEnabled(optimizer))
-                        animated.AddRange(RendererJoinPlan.Plan(facts, policies, optimizer._searchEffort == 1).Where(j => j.Members.Any(Active)));
-                    observation.AnimatedCohorts = animated;
-                    foreach (var f in facts)
-                    {
-                        var why = observation.Animation.Refusal(f.Path);
-                        if (why == SurfaceAnimationRefusal.None || f.Orders.All(i => observation.Slots[i].Use == null ||
-                            !observation.Slots[i].Use.Swapped && observation.Slots[i].Use.AnimatedPropertyNames.Count == 0)) continue;
-                        foreach (int i in f.Orders) observation.AnimationRefusals.TryAdd(i, why);
-                    }
-                }
-            }
+            var observation = frozen?.ForLevel(optimizer) ?? Observe(avatarRoot,graph,bindings,policies,path,optimizer);
+            observation.Plans = plans;
+            observation.Uses = uses;
             if (pagesEnabled) SurfaceOffers.Append(observation, plans, uses, admittedOutcomes, outcomes, maximumPageSize, protectedMipLevelCount);
             var parameters = ParameterOffers.Append(observation, pagesEnabled, maximumPageSize, protectedMipLevelCount,
                 plans, uses, admittedOutcomes, out var parameterRefusals);

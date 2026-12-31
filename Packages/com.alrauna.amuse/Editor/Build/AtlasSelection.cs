@@ -40,7 +40,7 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyDictionary<int, ParameterOffer> parameterOffers,
             IReadOnlyDictionary<int, ParameterRefusal> parameterRefusals, ISet<int> withdrawn)
         {
-            var optimizer = root.GetComponent<AmuseAvatarOptimizer>();
+            var optimizer = observation.Settings.Legacy;
             var parameterSlots = parameterOffers.Count == 0 && parameterRefusals.Count == 0 && observation.Batches.Count == 0 && observation.AnimationRefusals.Count == 0
                 ? Array.Empty<MergeUseOutcome>() : observation.Slots;
             var allowance = optimizer == null ? limits.AvatarRetainedBytes : MergePass.SettingsOf(optimizer).ExtraMemoryBytes;
@@ -237,7 +237,8 @@ namespace Alrauna.Amuse.Editor.Build
             while (true)
             {
                 if (offers.Count == 0) return (0, 0, Result());
-                choice = optimizer != null && MergePass.NativeEnabled(optimizer)
+                choice = observation.Settings.Pick != null ? observation.Settings.Pick(offers, indices, observation) :
+                    optimizer != null && MergePass.NativeEnabled(optimizer)
                     ? MergePass.NativeOf(optimizer, graph, bindings, artist, atlas: offers, pageLimit: limits.AvatarRetainedBytes, batches: observation.Batches).Selection
                     : MaterialSelection.Choose(optimizer, graph, bindings, artist,
                         MaterialSelection.Budget(optimizer, graph, allowance, limits.AvatarRetainedBytes), null, offers, policies, batches: observation.Batches);
@@ -315,7 +316,7 @@ namespace Alrauna.Amuse.Editor.Build
                 }
                 if (!overlap && parameterOffers.TryGetValue(group, out var rejected))
                 {
-                    long limit = optimizer._parameterMemoryMegabytes * 1048576L;
+                    long limit = observation.Settings._parameterMemoryMegabytes * 1048576L;
                     if (maps > limit) Reject(rejected, ParameterRefusal.ParameterBudget, "Parameter Maps", maps, limit);
                     else if (total > allowance) Reject(rejected, ParameterRefusal.ParameterBudget, "Extra Memory", total, allowance);
                 }

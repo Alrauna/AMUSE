@@ -81,7 +81,8 @@ namespace Alrauna.Amuse.Editor.Host
             internal Settings(ParameterLayout layout)
             {
                 Image = (layout.Width, layout.Height, 1, layout.Encoding == ParameterEncoding.Unorm8
-                    ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.R16G16B16A16_SFloat, false);
+                    ? GraphicsFormat.R8G8B8A8_UNorm : layout.Encoding == ParameterEncoding.Float
+                        ? GraphicsFormat.R32G32B32A32_SFloat : GraphicsFormat.R16G16B16A16_SFloat, false);
                 Limit = (true, string.Empty);
                 Sampler = new AtlasSamplerFacts(FilterMode.Point, UnityEngine.TextureWrapMode.Clamp,
                     UnityEngine.TextureWrapMode.Clamp, 0, 0);
@@ -232,7 +233,7 @@ namespace Alrauna.Amuse.Editor.Host
 
         internal static bool ParameterStorage(GraphicsFormat format) => SystemInfo.supportsAsyncGPUReadback &&
             SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D11 &&
-            (format == GraphicsFormat.R8G8B8A8_UNorm || format == GraphicsFormat.R16G16B16A16_SFloat) &&
+            (format == GraphicsFormat.R8G8B8A8_UNorm || format == GraphicsFormat.R16G16B16A16_SFloat || format == GraphicsFormat.R32G32B32A32_SFloat) &&
 #if UNITY_6000_0_OR_NEWER
             SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.ReadPixels) &&
             SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Sample);

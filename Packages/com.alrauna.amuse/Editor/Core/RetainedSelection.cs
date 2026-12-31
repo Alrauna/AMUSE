@@ -292,6 +292,30 @@ namespace Alrauna.Amuse.Editor.Core
             }
         }
 
+        // A compiler recipe has already chosen a complete group. Preserve the same storage ledger.
+        internal static RetainedSelection SelectOne(IReadOnlyList<SelectionCandidate> offers, int index)
+        {
+            var empty = new RetainedSelection();
+            if (index < 0) return empty;
+            var offer = offers[index];
+            long added = 0, maps = 0, pages = 0, mesh = 0;
+            var seen = new HashSet<(ResourceKind,int)>();
+            checked
+            {
+                foreach (var item in offer.Costs)
+                {
+                    if (!seen.Add((item.Kind,item.Id))) continue;
+                    added += item.Bytes;
+                    if (item.Kind == ResourceKind.Parameter) maps += item.Bytes;
+                    if (item.Kind == ResourceKind.Page) pages += item.Bytes;
+                    if (item.Kind is ResourceKind.Mesh or ResourceKind.JoinedMesh or ResourceKind.VertexRows) mesh += item.Bytes;
+                }
+            }
+            var result = new RetainedSelection(empty,index,offer,added,maps,pages,mesh,0);
+            result.TotalBytes = added;
+            return result;
+        }
+
         private static bool ChangesUvs(SelectionCandidate rewrite, SelectionCandidate other)
         {
             if (other.OriginalUvRenderers == null) return false;
@@ -302,13 +326,15 @@ namespace Alrauna.Amuse.Editor.Core
 
         // Windows SDK StatsLevels/{Excellent,Good,Medium,Poor}_Windows.asset.
         // Only compare the limiting tracked category, never predict overall rank.
+        internal static int TextureTier(long textures) => textures <= 40L << 20 ? 0 : textures <= 75L << 20 ? 1 : textures <= 110L << 20 ? 2 :
+                textures <= 150L << 20 ? 3 : 4;
+
         private int LimitingCategory(SelectionBudget budget)
         {
             var slots = budget.Slots - DirectSlots;
             var textures = checked(budget.TextureBytes.Value + (Bytes - MeshBytes));
             return Math.Max(slots <= 4 ? 0 : slots <= 8 ? 1 : slots <= 16 ? 2 : slots <= 32 ? 3 : 4,
-                textures <= 40L << 20 ? 0 : textures <= 75L << 20 ? 1 : textures <= 110L << 20 ? 2 :
-                textures <= 150L << 20 ? 3 : 4);
+                TextureTier(textures));
         }
 
         private bool BetterThan(RetainedSelection other, SelectionBudget budget, bool prioritizeDraws)

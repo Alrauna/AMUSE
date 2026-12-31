@@ -131,7 +131,7 @@ namespace Alrauna.Amuse.Editor.Build
             if (offer.Animation != null) detail += offer.Animation.Summary;
             if (layout == null) return detail + (verified ? string.Empty : " Pending build verification.");
             var properties = layout.Lanes.Select(l => l.Field.Name).Distinct().ToArray();
-            string encoding = layout.Encoding == ParameterEncoding.Unorm8 ? "UNorm8" : "Half";
+            string encoding = layout.Encoding == ParameterEncoding.Unorm8 ? "UNorm8" : layout.Encoding.ToString();
             string address = offer.Widen ? "UV0.z adds up to " + offer.RowBytes + " bytes" : "Atlas regions";
             string summary = "Mapped shader settings: " + string.Join(", ", properties) + ". " +
                 layout.Height + " rows. " + layout.Width + " x " + layout.Height + " " + encoding + ", " +
@@ -201,6 +201,24 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
+        internal static ParameterOffer IndependentPair(int[] orders, ParameterCapture[] captures, SurfaceImages images,
+            IReadOnlyList<MergeUseOutcome> slots, bool shared)
+        {
+            var first = captures[0];
+            ParameterLayout layout = null;
+            if (!first.Values.SequenceEqual(captures[1].Values))
+            {
+                if (!ParameterPacking.TryPack(new[] { first.Values,captures[1].Values },1,false,out var packed,out _,true) ||
+                    packed.Error != 0 || packed.Lanes.Any(l => MaterialKeyWalker.FallbackPropertyNames.Contains(l.Field.Name))) return null;
+                layout = packed.WithAddress(ParameterAddress.Uv0Z,orders,Array.Empty<int>(),first.Features);
+            }
+            var identity = new Vector4(1,1,0,0);
+            var program = new SurfaceProgramLayout(layout,ParameterAddress.Uv0Z,1,first.Features,orders,images,
+                Array.Empty<int>(),new[] { identity,identity });
+            return new ParameterOffer(-1,-1,orders,captures,layout,Array.Empty<Vector4>(),SurfaceChanges.None,
+                shared ? 0 : 1,shared ? 1 : 0,0,layout?.Payload.Count ?? 0,slots,program,images);
+        }
+
         internal static bool SamePrediction(D4rkCapture capture, IReadOnlyList<Renderer> renderers, ISet<Renderer> widened)
         {
             if (capture.Presence == D4rkPresence.Absent || widened.Count == 0) return true;
@@ -246,7 +264,7 @@ namespace Alrauna.Amuse.Editor.Build
             var unsafeMesh = new HashSet<Renderer>();
             var cannotWiden = new HashSet<Renderer>();
             var inspected = new HashSet<Renderer>();
-            var cache = new Dictionary<(Material, Exclusion, ParameterGain), ParameterCapture>();
+            var cache = observation.Captures;
             var eligible = new List<int>();
             int light = 0, shade = 0, masks = 0, lights = 0;
             for (int i = 0; i < slots.Count; i++)
@@ -311,11 +329,11 @@ namespace Alrauna.Amuse.Editor.Build
                         var requests = projections.ToDictionary(p => p.Key, p => new SurfaceImageProjection(
                             p.Value, changes, slots[p.Key].Material, p.Key));
                         Propose(captures, AtlasUseCapture.CaptureImages(observation.Root, observation.Graph,
-                            observation.Bindings, levels, requests, independentVisibility: true), changes, true);
+                            observation.Bindings, levels, requests, independentVisibility: true,snapshot:observation.Snapshot), changes, true);
                     }
                     if (!mapping && !outlines) continue;
                     var atlas = AtlasUseCapture.CaptureSurfaces(observation.Root, observation.Graph, observation.Bindings,
-                        levels, changes, projections, independentVisibility: true);
+                        levels, changes, projections, independentVisibility: true,snapshot:observation.Snapshot);
                     Propose(captures, atlas, changes);
                 }
             }
@@ -456,7 +474,7 @@ namespace Alrauna.Amuse.Editor.Build
                     bool uniform = rows.All(row => row.SequenceEqual(rows[0]));
                     ParameterLayout packed = null;
                     if (!uniform && !ParameterPacking.TryPack(rows, Math.Min(policy.Quality, settings.NormalizationQuality),
-                        policy.Allows(Exclusion.Approximate), out packed, out var refusal))
+                        !settings.Compiler && policy.Allows(Exclusion.Approximate), out packed, out var refusal, settings.Compiler))
                     {
                         if (publish) Refuse(orders, refusal);
                         return false;
@@ -507,7 +525,7 @@ namespace Alrauna.Amuse.Editor.Build
                             images = new SurfaceImages(option.Bindings.Select(b => observation.Variant(b)), option.ExtraReads);
                             var projections = orders.ToDictionary(i => i, i => new SurfaceImageProjection(captures[i].ForPage(tint),
                                 changes, slots[i].Material, i, images));
-                            selected = AtlasUseCapture.CaptureImages(observation.Root, observation.Graph, observation.Bindings, levels, projections, independentVisibility: true);
+                            selected = AtlasUseCapture.CaptureImages(observation.Root, observation.Graph, observation.Bindings, levels, projections, independentVisibility: true,snapshot:observation.Snapshot);
                             if (orders.Any(i => !MergeUseCapture.SurfaceAdmitted(slots[i], selected[i]) ||
                                 !SurfaceInputs.Capture(selected[i], changes, recipes[i].RgbLimit, settings._allowRecompression, out _, images, slots[i].Outline) ||
                                 selected[first].Cohort != selected[i].Cohort ||
@@ -595,7 +613,7 @@ namespace Alrauna.Amuse.Editor.Build
                         }
                         var program = !mixed && layout == null && !(images?.ExtraReads > 0) ? null : new SurfaceProgramLayout(layout,
                             address, Math.Min(policy.Quality, settings.NormalizationQuality), source[0].Features, orders, images,
-                            address == ParameterAddress.AtlasRegion ? parts : Array.Empty<int>(), inverses, outline);
+                            address == ParameterAddress.AtlasRegion ? parts : Array.Empty<int>(), inverses, outline, arrayRole: settings.ArrayRole);
                         string identity = string.Join(",", orders) + ":" + changes + ":" + program?.ProgramKey + ":" +
                             (images == null ? "" : string.Join(",", images.Bindings.Select(b => b.PreparedId)));
                         if (seen.TryGetValue(identity, out bool fit)) return fit;

@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using Alrauna.Amuse.Editor.Core.Evidence;
 using Alrauna.Amuse.Editor.Core.Merge;
+using Alrauna.Amuse.Editor.Core.Semantics;
+using Alrauna.Amuse.Editor.ShaderSupport;
+using UnityEngine.Rendering;
 using UnityEditor;
 using UnityEngine;
 
@@ -44,6 +47,63 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                    m.GetFloat("_SrcBlend") == 1 && m.GetFloat("_DstBlend") == 0 && m.GetFloat("_BlendOp") == 0 &&
                    m.GetFloat("_StencilPass") == 0 && m.GetFloat("_StencilFail") == 0 &&
                    m.GetFloat("_StencilZFail") == 0;
+        }
+
+        // Forward and shadow paths form uvMain from UV0 and _MainTex_ST.
+        // Exclude independent readers, including absent channels supplied as UV0.
+        internal static bool TryMainMapping(Material material, out UvMapping mapping, out string detail)
+        {
+            mapping = default;
+            detail = "Requires stock opaque lilToon 2.4.1 with hidden fallback.";
+            if (!Admits(material) || material.GetTag("VRCFallback", false) != "Hidden") return false;
+            detail = "An assigned 2D main image and static UV0 are required.";
+            if (!(material.GetTexture("_MainTex") is Texture2D image) ||
+                material.shaderKeywords.Length != 0 ||
+                !material.GetVector("_MainTex_ScrollRotate").Equals(Vector4.zero)) return false;
+            var reads = new AtlasMeshChannelReads();
+            detail = LilToonAtlasTables.MainColor.UnheldRequiredValue(material, reads);
+            if (detail != null) return false;
+            detail = "Another effect reads mesh coordinates.";
+            if (reads.Reads.Count != 0) return false;
+            var shader = material.shader;
+            for (int i = 0; i < shader.GetPropertyCount(); i++)
+            {
+                string name = shader.GetPropertyName(i);
+                if (shader.GetPropertyType(i) == ShaderPropertyType.Texture)
+                {
+                    if (name == "_MainTex") continue;
+                    var other = material.GetTexture(name);
+                    if (!other || (name == "_BaseMap" || name == "_BaseColorMap") && other == image) continue;
+                }
+                else if (!name.StartsWith("_Use", StringComparison.Ordinal) || material.GetFloat(name) == 0) continue;
+                detail = name + " has an independent input.";
+                return false;
+            }
+            detail = "The main transform is not a finite static saved value.";
+            var scale = material.GetTextureScale("_MainTex");
+            var offset = material.GetTextureOffset("_MainTex");
+            if (!float.IsFinite(scale.x) || !float.IsFinite(scale.y) ||
+                !float.IsFinite(offset.x) || !float.IsFinite(offset.y)) return false;
+            using var so = new SerializedObject(material);
+            var pairs = so.FindProperty("m_SavedProperties.m_TexEnvs");
+            var colors = so.FindProperty("m_SavedProperties.m_Colors");
+            if (pairs == null || colors == null) return false;
+            for (int i = 0; i < colors.arraySize; i++)
+                if (colors.GetArrayElementAtIndex(i).FindPropertyRelative("first").stringValue == "_MainTex_ST") return false;
+            int found = 0;
+            for (int i = 0; i < pairs.arraySize; i++)
+            {
+                var pair = pairs.GetArrayElementAtIndex(i);
+                if (pair.FindPropertyRelative("first").stringValue != "_MainTex") continue;
+                var value = pair.FindPropertyRelative("second");
+                if (++found > 1 || !value.FindPropertyRelative("m_Scale").vector2Value.Equals(scale) ||
+                    !value.FindPropertyRelative("m_Offset").vector2Value.Equals(offset) ||
+                    value.FindPropertyRelative("m_Texture").objectReferenceValue != image) return false;
+            }
+            if (found != 1) return false;
+            mapping = new UvMapping(0, scale, offset);
+            detail = null;
+            return true;
         }
 
         // lilGetShading reads the strength mask with trilinear-repeat at

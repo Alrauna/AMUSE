@@ -107,7 +107,7 @@ namespace Alrauna.Amuse.Editor.Host
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings, Dictionary<int, string> nativeOnly = null,
             GeneratedPageBindings generatedPages = null, ISet<int> outlineOrders = null,
-            MaterialPolicies? standardPolicies = null)
+            MaterialPolicies? standardPolicies = null, List<LiveClipObservation> observed = null)
         {
             if (avatarRoot == null)
             {
@@ -125,7 +125,7 @@ namespace Alrauna.Amuse.Editor.Host
                 graph.Refusal == AvatarAnimationRefusal.None;
             var observations =
                 graphReady
-                    ? RendererAnimationFacts.ObserveGraph(graph, bindings)
+                    ? observed ?? RendererAnimationFacts.ObserveGraph(graph, bindings)
                     : null;
             var particleTargets = ParticleShapeTargetsOf(avatarRoot);
             var clips = graphReady ? ClipsOf(graph) : null;
@@ -672,6 +672,9 @@ namespace Alrauna.Amuse.Editor.Host
 
         internal static bool AdmitsOutline(Material material) => PoiyomiOutline.Admits(material);
 
+        internal static bool SingleOpaquePass(MergeUseOutcome slot) => StaticSurface(slot) &&
+            (slot.Use.DrawsOneColorPass || LilToonNative.Admits(slot.Material) && !slot.Material.GetShaderPassEnabled("ForwardAdd"));
+
         internal static bool StaticSurface(MergeUseOutcome slot) => SurfaceIngredient(slot, false);
 
         internal static bool SurfaceIngredient(MergeUseOutcome slot, bool animation)
@@ -700,6 +703,10 @@ namespace Alrauna.Amuse.Editor.Host
             return new MaterialKeyWalker(NoSkippedTextures, NoDeadProperties, null,
                 skipStaleSavedNames: false, keepInvalidKeywords: true).Walk(material);
         }
+
+        internal static string IdentityMainKey(Material material) =>
+            new MaterialKeyWalker(NoSkippedTextures, NoDeadProperties, null,
+                skipStaleSavedNames: false, keepInvalidKeywords: true).WalkWithIdentityMainTransform(material);
 
         // Refresh once before revalidating the selected uses, not once per slot.
         internal static void RefreshAttestation()

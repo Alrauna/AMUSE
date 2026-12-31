@@ -39,11 +39,11 @@ namespace Alrauna.Amuse.Editor.Build
         private bool published;
 
         internal PreparedRendererBatches(AmusePlatformFinishState state, AtlasAnalysisResult analysis,
-            Dictionary<Renderer, AtlasRendererOutput> sources, List<Object> pending, AmuseAvatarOptimizer settings,
+            Dictionary<Renderer, AtlasRendererOutput> sources, List<Object> pending, SurfaceOptions settings,
             D4rkCapture downstream)
         {
             policies = analysis.Policies;
-            consent = MaterialSelection.Inputs(settings);
+            consent = settings.Inputs;
             predictions = D4rkMergeRule.Predict(downstream);
             downstreamSettings = SurfaceOffers.D4rkInputs(settings.gameObject, downstream.Presence);
             Orders = analysis.Parameters.BatchOrders;
@@ -90,8 +90,8 @@ namespace Alrauna.Amuse.Editor.Build
 
         internal void Validate(GameObject root, AmusePlatformFinishState state)
         {
-            var settings = root.GetComponent<AmuseAvatarOptimizer>();
-            if (!SurfaceOffers.Standalone(settings) || consent != MaterialSelection.Inputs(settings)) throw Changed();
+            var settings = SurfaceOptions.For(root);
+            if (!SurfaceOffers.Standalone(settings) || consent != settings.Inputs) throw Changed();
             var bindings = state.AnimatorBindings;
             var graph = CommittedControllerGraph.Enumerate(root, bindings);
             if (graph.Refusal != AvatarAnimationRefusal.None) throw Changed();
@@ -164,6 +164,28 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         private static InvalidOperationException Changed() => new InvalidOperationException("The prepared renderer join changed before publication.");
+
+        internal Bounds? BoundsOf(Renderer renderer)
+        {
+            foreach (var o in outputs)
+                if (o.Batch.Survivor == renderer) return renderer is SkinnedMeshRenderer ? o.Bounds : o.Mesh.bounds;
+            return null;
+        }
+
+        internal void PreviewParts(IEnumerable<CompilerDetail> rows,Action<CompilerDetail,Mesh,Material,int> preview)
+        {
+            foreach (var output in outputs)
+            foreach (var row in rows)
+            for (int i = 0; i < output.Batch.Groups.Count; ++i)
+                if (output.Batch.Groups[i].Contains(row.Order)) preview(row,output.Mesh,output.Materials[i],i);
+        }
+
+        internal void Project(Dictionary<Renderer,(Mesh Mesh,Material[] Slots)> staged)
+        {
+            foreach (var output in outputs)
+                foreach (var renderer in output.Batch.Renderers)
+                    staged.Add(renderer, renderer == output.Batch.Survivor ? (output.Mesh,output.Materials) : default);
+        }
 
         internal void CollectTransfers(List<CurveTransfer> transfers)
         {

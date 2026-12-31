@@ -129,6 +129,8 @@ namespace Alrauna.Amuse.Editor.Build
         internal MaterialPolicies Capture(GameObject root, CommittedControllerGraphResult graph)
         {
             var settings = root.GetComponent<AmuseAvatarOptimizer>();
+            if (settings == null && root.TryGetComponent<AmuseAvatarCompiler>(out var compiler))
+                return CaptureCompiler(compiler, graph);
             if (settings == null) return default;
             var baseline = new MaterialPolicy(Exclusion.None, settings.NormalizationQuality);
             var branches = root.GetComponentsInChildren<AmuseMaterialPolicy>(true);
@@ -198,6 +200,51 @@ namespace Alrauna.Amuse.Editor.Build
                 }
             }
             return new MaterialPolicies(baseline, result);
+        }
+
+        private MaterialPolicies CaptureCompiler(AmuseAvatarCompiler compiler, CommittedControllerGraphResult graph)
+        {
+            var root = compiler.gameObject;
+            var inputs = new MaterialPolicyInputs();
+            var protectedSet = new HashSet<Object>();
+            var paths = System.Linq.Enumerable.ToLookup(root.GetComponentsInChildren<Transform>(true),
+                t => AnimationUtility.CalculateTransformPath(t,root.transform));
+            bool missing = compiler._protectedInputs.Length > 0 && (graph == null || graph.Refusal != AvatarAnimationRefusal.None ||
+                !SurfaceLayoutCapture.ResolveProtection(root,graph,paths,compiler._protectedInputs,protectedSet));
+            inputs.ObserveCurves(graph);
+            var baseline = new MaterialPolicy(Exclusion.None, 1);
+            var result = new List<MaterialPolicy>();
+            foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+            {
+                var policy = baseline;
+                bool lil = false, poi = false;
+                if (missing || protectedSet.Contains(MaterialPolicyInputs.Original(renderer)) ||
+                    !inputs.TrySourceBranch(renderer,root.transform,out var source)) policy = policy.Restrict(Exclusion.Protected);
+                else if (source && source != renderer.transform) Visit(source);
+                Visit(renderer.transform);
+                inputs.AddRenderer(root,renderer,policy,lil,poi,false,result);
+                void Visit(Transform branch)
+                {
+                    for (var t = branch; t; t = t.parent)
+                    {
+                        if (t.TryGetComponent<AmuseMaterialPolicy>(out var rule) && rule.enabled)
+                        {
+                            lil |= rule._excludeLilToon;
+                            poi |= rule._excludePoiyomi;
+                            var denied = rule._protect ? Exclusion.Protected : Exclusion.None;
+                            if (rule._excludeMerging) denied |= Exclusion.Merge;
+                            if (rule._excludeAtlasing) denied |= Exclusion.Atlas;
+                            if (rule._excludeBaking) denied |= Exclusion.Bake;
+                            if (rule._excludeApproximation) denied |= Exclusion.Approximate;
+                            if (rule._excludeExactNormalization) denied |= Exclusion.Exact;
+                            policy = policy.Restrict(denied,rule._preferredGroup,rule._isolatedGroup,
+                                rule._quality == AmuseMaterialPolicy.LocalQuality.Safe ? 0 : 1);
+                        }
+                        if (t == root.transform) break;
+                    }
+                }
+            }
+            return new MaterialPolicies(baseline,result);
         }
 
         private static bool Configured(AmuseAvatarOptimizer settings) => settings._protectFacialBindings ||

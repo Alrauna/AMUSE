@@ -159,7 +159,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
         }
 
-        private static long FullChainBytes(Texture texture)
+        internal static long FullChainBytes(Texture texture)
         {
             var layers = texture is Texture2DArray array ? array.depth :
                 texture is Texture2D ? 1 : 0;

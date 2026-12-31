@@ -298,6 +298,18 @@ NDMF may print "changed outside of NDMF animator services; cloning a second time
 
 The last build status shows in every AMUSE Avatar Optimizer inspector in the editor session. It describes the session's most recent AMUSE build, and the text names the build path.
 
+## Separate experiment: AMUSE Avatar Compiler
+
+As of 2026-12-30 this experiment is not release qualified. Use a copy of your project for evaluation. Add **AMUSE Avatar Compiler (Experimental)** to the avatar root instead of **AMUSE Avatar Optimizer**. It does not read the old settings. Clear the component checkbox to bypass it.
+
+**Performance** looks for adjacent opaque lilToon 2.4.1 slots that can share a material. It can move static tiling and offset into mesh coordinates for a single main image with Hidden fallback. It does not add textures or rewrite controls. Fewer slots do not guarantee faster rendering.
+
+Turn on **Material slot target** and set **Maximum slots** to limit the PC SDK Material Slots count. The scene estimate is not the SDK result. Save the scene and choose **Find layouts** to compare temporary local builds with your current tools. They may change caches or generated files. Cancel stops after the current build. Nothing is uploaded.
+
+**Protect** keeps a part and its linked inputs out of this optimization. **Compare with AMUSE off** bypasses the compiler for one Play session. Check movement, appearance and toggles yourself. The last five comparisons stay in the local project. Old results cannot approve a build.
+
+If the SDK check misses the goal, review the closest result found. **Use once** accepts that measured miss for one matching build without changing your goal. If the SDK cannot identify the source, confirm the actual count at build time. Check the SDK panel before uploading. A later callback can still change the result.
+
 ## Development
 
 See [docs/development-setup.md](https://github.com/Alrauna/AMUSE/blob/main/docs/development-setup.md) for the path from a fresh clone to Unity, and [docs/architecture/vision.md](https://github.com/Alrauna/AMUSE/blob/main/docs/architecture/vision.md) for the design direction. Tests run through the Unity Test Runner, EditMode mode.

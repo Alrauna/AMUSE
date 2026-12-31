@@ -223,6 +223,12 @@ namespace Alrauna.Amuse.Editor.Build
             state.Lifecycle = lifecycle;
             state.HasExecuted = true;
             AmuseSessionCaches.Clear();
+            if (context.AvatarRootObject.TryGetComponent<Runtime.AmuseAvatarCompiler>(out _))
+            {
+                if (context.AvatarRootObject.GetComponent<Runtime.AmuseAvatarOptimizer>())
+                    throw new InvalidOperationException("Use either AMUSE Avatar Optimizer or AMUSE Avatar Compiler on this root, not both.");
+                return;
+            }
             if (!lifecycle.MayUsePositiveMutation)
             {
                 // V7: a lifecycle refusal is never silent. One plain

@@ -27,6 +27,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal IReadOnlyList<string> ParameterLines { get; set; } = Array.Empty<string>();
         internal GeneratedPageBindings GeneratedPages { get; set; }
         internal PreparedRendererBatches PreparedBatches { get; set; }
+        internal CompilerPortfolio CompilerPortfolio { get; set; }
         internal long NativeAddedBytes { get; set; }
         internal long AtlasTemporaryPeak { get; set; }
         internal HashSet<int> AtlasedSlots { get; set; }
@@ -438,6 +439,13 @@ namespace Alrauna.Amuse.Editor.Build
             "AMUSE structural graph check";
         internal const string BarrierPassName = "AMUSE semantic barrier";
 
+        internal static void ExecuteFinalPass(BuildContext context)
+        {
+            if (context.AvatarRootObject.TryGetComponent<Runtime.AmuseAvatarCompiler>(out var compiler))
+                SurfaceLayoutBuild.Execute(context, compiler);
+            else MergePass.Execute(context);
+        }
+
         public override string QualifiedName => PluginQualifiedName;
         public override string DisplayName => "AMUSE";
 
@@ -522,7 +530,7 @@ namespace Alrauna.Amuse.Editor.Build
             // the footprint of the whole AMUSE run.
             sequence.Run(MergePass.PassName, ctx =>
             {
-                MergePass.Execute(ctx);
+                ExecuteFinalPass(ctx);
                 ctx.GetState<AmusePlatformFinishState>().Observe?.Invoke(
                     AmusePlatformFinishState.Boundary.AfterMerge);
             });

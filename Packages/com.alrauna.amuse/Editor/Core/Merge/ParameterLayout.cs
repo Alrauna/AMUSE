@@ -7,7 +7,7 @@ using UnityEngine;
 namespace Alrauna.Amuse.Editor.Core.Merge
 {
     internal enum ParameterAddress { AtlasRegion, Uv0Z }
-    internal enum ParameterEncoding { Unorm8, Half }
+    internal enum ParameterEncoding { Unorm8, Half, Float }
     internal enum ParameterKind { Scalar, Color, Gain }
     internal enum ParameterRefusal
     {

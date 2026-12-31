@@ -123,26 +123,70 @@ namespace Alrauna.Amuse.Editor.Host
                 TextureFormat.BC7,
             };
 
+        // Lives only during one compiler discovery. No selected plans or prepared objects are cached.
+        internal sealed class Snapshot
+        {
+            internal readonly Renderer[] Renderers;
+            internal readonly (Material[] slots, Mesh mesh, bool nested, RendererAnimationFacts animation)[] Rows;
+            internal readonly Dictionary<Shader, HashSet<string>> Keywords = new();
+            internal readonly Dictionary<(int, SurfaceChanges?, ParameterProjection, bool, bool, Material, bool, SurfaceImages),
+                (AtlasUseOutcome outcome, List<(Texture2D texture,string property)> tests)> Captures = new();
+            internal int Evaluations;
+
+            internal Snapshot(GameObject root, CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings)
+            {
+                var ready = bindings != null && graph?.Refusal == AvatarAnimationRefusal.None;
+                var observations = ready ? RendererAnimationFacts.ObserveGraph(graph,bindings) : null;
+                Renderers = root.GetComponentsInChildren<Renderer>(true);
+                Rows = new (Material[], Mesh, bool, RendererAnimationFacts)[Renderers.Length];
+                for (int i = 0; i < Renderers.Length; ++i)
+                {
+                    var r = Renderers[i];
+                    Rows[i] = (r.sharedMaterials,UnityRendererGeometryExtractor.SharedMeshOf(r),
+                        ready && RendererAnimationFacts.HasNestedController(r.transform,root.transform),
+                        RendererAnimationFacts.Of(root,r,observations,atlas:true));
+                }
+            }
+        }
+
+        private static AtlasUseOutcome AtLevel(AtlasUseOutcome value, List<(Texture2D texture,string property)> tests, int level)
+        {
+            // Checkpoints are recorded in capture order, before any later, level-independent refusal.
+            foreach (var test in tests)
+            {
+                var t = test.texture;
+                bool shortChain = t.mipmapCount < level;
+                if (!shortChain && SourceIsBlockAligned(t,level)) continue;
+                var detail = shortChain ? AtlasRefusalDetail.SourceMipChainTooShort(t,level) :
+                    AtlasRefusalDetail.SourceNotAligned(t,level,BlockSizeOf(t.format));
+                return new AtlasUseOutcome(value.Renderer,value.SlotIndex,null,
+                    shortChain ? AtlasUseRefusal.SourceMipChainTooShort : AtlasUseRefusal.SourceNotAligned,
+                    value.Material,value.MemberTexture,test.property == null ? detail : AtlasRefusalDetail.RouteTexture(test.property,detail),
+                    targetOverride:value.TargetOverride);
+            }
+            return value;
+        }
+
         internal static IReadOnlyList<AtlasUseOutcome> Capture(
             GameObject avatarRoot,
             CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings,
-            int protectedMipLevelCount) => CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, null);
+            int protectedMipLevelCount, Snapshot snapshot = null) => CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, null, snapshot:snapshot);
 
         internal static IReadOnlyList<AtlasUseOutcome> CaptureSurfaces(GameObject avatarRoot,
             CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, int protectedMipLevelCount,
-            SurfaceChanges changes, IReadOnlyDictionary<int, ParameterProjection> projections = null, bool independentVisibility = false) =>
-            CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, changes, projections, independentVisibility: independentVisibility);
+            SurfaceChanges changes, IReadOnlyDictionary<int, ParameterProjection> projections = null, bool independentVisibility = false, Snapshot snapshot = null) =>
+            CaptureAll(avatarRoot, graph, bindings, protectedMipLevelCount, changes, projections, independentVisibility: independentVisibility,snapshot:snapshot);
 
         internal static IReadOnlyList<AtlasUseOutcome> CaptureImages(GameObject root, CommittedControllerGraphResult graph,
             IPlatformAnimatorBindings bindings, int levels, IReadOnlyDictionary<int, SurfaceImageProjection> projections,
-            bool independentVisibility = false) =>
-            CaptureAll(root, graph, bindings, levels, SurfaceChanges.None, images: projections, independentVisibility: independentVisibility);
+            bool independentVisibility = false, Snapshot snapshot = null) =>
+            CaptureAll(root, graph, bindings, levels, SurfaceChanges.None, images: projections, independentVisibility: independentVisibility,snapshot:snapshot);
 
         private static IReadOnlyList<AtlasUseOutcome> CaptureAll(GameObject avatarRoot,
             CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings, int protectedMipLevelCount,
             SurfaceChanges? surface, IReadOnlyDictionary<int, ParameterProjection> projections = null,
-            IReadOnlyDictionary<int, SurfaceImageProjection> images = null, bool independentVisibility = false)
+            IReadOnlyDictionary<int, SurfaceImageProjection> images = null, bool independentVisibility = false, Snapshot snapshot = null)
         {
             if (avatarRoot == null)
             {
@@ -157,26 +201,14 @@ namespace Alrauna.Amuse.Editor.Host
                 graph != null &&
                 graph.Refusal == AvatarAnimationRefusal.None;
 
-            var observations =
-                graphReady
-                    ? RendererAnimationFacts.ObserveGraph(graph, bindings)
-                    : null;
-            var declaredKeywords = new Dictionary<Shader, HashSet<string>>();
-
+            var inputs = snapshot ?? new Snapshot(avatarRoot,graph,bindings);
+            var declaredKeywords = inputs.Keywords;
             var outcomes = new List<AtlasUseOutcome>();
-            var renderers = avatarRoot
-                .GetComponentsInChildren<Renderer>(true);
             var captureOrder = 0;
-            for (var rendererIndex = 0;
-                rendererIndex < renderers.Length;
-                rendererIndex++)
+            for (var rendererIndex = 0; rendererIndex < inputs.Renderers.Length; rendererIndex++)
             {
-                var renderer = renderers[rendererIndex];
-                var slots = renderer.sharedMaterials;
-                var mesh = UnityRendererGeometryExtractor.SharedMeshOf(renderer);
-                var nested = graphReady && RendererAnimationFacts.HasNestedController(renderer.transform, avatarRoot.transform);
-                var animation = RendererAnimationFacts.Of(
-                    avatarRoot, renderer, observations, atlas: true);
+                var renderer = inputs.Renderers[rendererIndex];
+                var (slots,mesh,nested,animation) = inputs.Rows[rendererIndex];
                 for (var slotIndex = 0;
                     slotIndex < slots.Length;
                     slotIndex++)
@@ -187,6 +219,17 @@ namespace Alrauna.Amuse.Editor.Host
                     var detail = string.Empty;
                     SurfaceImageProjection image = null;
                     images?.TryGetValue(captureOrder, out image);
+                    var parameters = image?.Original ?? (projections != null && projections.TryGetValue(captureOrder,out var projection) ? projection : null);
+                    var cacheKey = (captureOrder, image?.Changes ?? surface, parameters, image != null, independentVisibility,
+                        image?.Target, image?.Animation != null, image?.Images);
+                    if (snapshot != null && snapshot.Captures.TryGetValue(cacheKey,out var previous))
+                    {
+                        outcomes.Add(AtLevel(previous.outcome,previous.tests,protectedMipLevelCount));
+                        ++captureOrder;
+                        continue;
+                    }
+                    var tests = snapshot == null ? null : new List<(Texture2D,string)>();
+                    if (snapshot != null) ++snapshot.Evaluations;
                     if (!graphReady)
                     {
                         refusal =
@@ -208,8 +251,7 @@ namespace Alrauna.Amuse.Editor.Host
                             animation,
                             protectedMipLevelCount,
                             declaredKeywords,
-                            captureOrder, image?.Changes ?? surface, image?.Parameters ??
-                                (projections != null && projections.TryGetValue(captureOrder, out var projection) ? projection : null), image,
+                            captureOrder, image?.Changes ?? surface, image?.Parameters ?? parameters, image, tests,
                             out use,
                             out refusal,
                             out memberTexture,
@@ -252,6 +294,8 @@ namespace Alrauna.Amuse.Editor.Host
                             outcome = new AtlasUseOutcome(renderer, slotIndex, null, AtlasUseRefusal.Layout,
                                 outcome.Material, memberTexture, "Unverified fallback UV binding: " + unmapped + ".");
                     }
+                    if (snapshot != null && refusal is not (AtlasUseRefusal.SourceMipChainTooShort or AtlasUseRefusal.SourceNotAligned))
+                        snapshot.Captures.Add(cacheKey,(outcome,tests));
                     outcomes.Add(outcome);
                     captureOrder++;
                 }
@@ -288,7 +332,7 @@ namespace Alrauna.Amuse.Editor.Host
             int protectedMipLevelCount,
             Dictionary<Shader, HashSet<string>> declaredKeywords,
             int captureOrder, SurfaceChanges? surface, ParameterProjection projection, SurfaceImageProjection image,
-            out CapturedAtlasUse use,
+            List<(Texture2D,string)> tests, out CapturedAtlasUse use,
             out AtlasUseRefusal refusal,
             out Texture memberTexture,
             out string detail)
@@ -522,6 +566,7 @@ namespace Alrauna.Amuse.Editor.Host
                 return;
             }
 
+            tests?.Add((texture2D,null));
             if (texture2D.mipmapCount < protectedMipLevelCount)
             {
                 refusal = AtlasUseRefusal.SourceMipChainTooShort;
@@ -604,7 +649,7 @@ namespace Alrauna.Amuse.Editor.Host
                 texture2D,
                 sampler,
                 protectedMipLevelCount,
-                companions, image, captureOrder,
+                companions, image, captureOrder, tests,
                 out detail);
             if (refusal != AtlasUseRefusal.None)
             {
@@ -694,7 +739,7 @@ namespace Alrauna.Amuse.Editor.Host
             Texture2D main,
             AtlasSamplerFacts mainSampler,
             int protectedMipLevelCount,
-            List<CapturedAtlasCompanion> companions, SurfaceImageProjection image, int captureOrder,
+            List<CapturedAtlasCompanion> companions, SurfaceImageProjection image, int captureOrder, List<(Texture2D,string)> tests,
             out string detail)
         {
             detail = string.Empty;
@@ -797,6 +842,7 @@ namespace Alrauna.Amuse.Editor.Host
                     return AtlasUseRefusal.UnsupportedFormat;
                 }
 
+                tests?.Add((texture2D,route.Property));
                 if (texture2D.mipmapCount < protectedMipLevelCount)
                 {
                     detail = AtlasRefusalDetail.RouteTexture(

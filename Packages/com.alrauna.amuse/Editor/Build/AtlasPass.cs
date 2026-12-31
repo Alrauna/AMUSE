@@ -220,7 +220,7 @@ namespace Alrauna.Amuse.Editor.Build
         // Interactive inspection supplies a read-only acquisition path and
         // consumes only one selected page set. Only Run may commit outputs.
         internal static List<AtlasRendererOutput> Prepare(GameObject avatarRoot, AmusePlatformFinishState state,
-            Alrauna.Amuse.Runtime.AmuseAvatarOptimizer optimizer, List<UnityEngine.Object> pending,
+            SurfaceOptions optimizer, List<UnityEngine.Object> pending,
             AtlasSourceAcquisition acquire, out CommittedControllerGraphResult liveGraph, int onlyGroup = -1, BuildContext context = null)
         {
             liveGraph = null;
@@ -234,18 +234,17 @@ namespace Alrauna.Amuse.Editor.Build
                 ? null
                 : CommittedControllerGraph.Enumerate(avatarRoot, bindings);
 
-            var inputs = MaterialSelection.Inputs(optimizer);
+            var inputs = optimizer.Inputs;
             var pageSize = optimizer.MaximumAtlasPageSize;
             var mipCount = optimizer.ProtectedMipLevelCount;
-            bool pagesEnabled = optimizer.AtlasingEnabled && AvatarGate(optimizer,
-                AmusePlatformFinishPlugin.ActiveBuildTarget()) == AtlasUseRefusal.None;
+            bool pagesEnabled = optimizer.AtlasingEnabled && optimizer.PagesAllowed;
             var select = AtlasAnalysis.Capture(
                 avatarRoot,
                 graph,
                 bindings,
                 pageSize,
                 mipCount,
-                AtlasBudgetLimits.Provider(), state.Lifecycle?.BuildPath ?? AmuseBuildPath.NonPlayNdmfBuild, pagesEnabled);
+                AtlasBudgetLimits.Provider(), state.Lifecycle?.BuildPath ?? AmuseBuildPath.NonPlayNdmfBuild, pagesEnabled, optimizer);
             var analysis = select(null);
             var path = state.Lifecycle?.BuildPath ?? AmuseBuildPath.NonPlayNdmfBuild;
             var d4rk = analysis.Recipes.Count == 0 && analysis.ParameterOffers.Count == 0 && analysis.Parameters.SelectedBatches.Count == 0 ? null : SurfaceOffers.D4rkInputs(avatarRoot, bindings, path);
@@ -383,7 +382,7 @@ namespace Alrauna.Amuse.Editor.Build
                     pending.Add(table);
                 }
                 if (!retry) break;
-                if (inputs != MaterialSelection.Inputs(optimizer))
+                if (inputs != optimizer.Inputs)
                     throw new InvalidOperationException("Atlas permissions changed during preparation.");
                 analysis = select(withdrawn);
                 foreach (int group in programs.Keys.Where(g => g >= plans.Count && !analysis.Parameters.Selected.Contains(g)).ToArray())
@@ -446,7 +445,7 @@ namespace Alrauna.Amuse.Editor.Build
                     else output = pageMaterialByUse[plans[group].AdmittedUseIndices[0]];
                     SurfacePage.BindParameters(output, representative, shader, pair.Value, item,
                         item.HasTable ? tables[analysis.Parameters.Resources[group]] : null);
-                    SurfacePage.BindInputs(output, item, analysis.Parameters.Slots);
+                    SurfacePage.BindInputs(output, item, analysis.Parameters.Slots, optimizer.ArrayTexture);
                     if (item.Images?.Simplified.Contains("_BumpMap") == true) output.SetTexture("_BumpMap", null);
                     if (item.Images?.Simplified.Contains("_EmissionMap") == true)
                     {
@@ -504,9 +503,9 @@ namespace Alrauna.Amuse.Editor.Build
 
             bool needsPage = pageMaterialByUse.Count != 0;
             bool needsMapping = tables.Count != 0;
-            if (optimizer == null || optimizer.AmuseDisabled || needsPage && (!optimizer.AtlasingEnabled || !pagesEnabled) ||
+            if (!optimizer.Present || optimizer.AmuseDisabled || needsPage && (!optimizer.AtlasingEnabled || !pagesEnabled) ||
                 needsMapping && !SurfaceOffers.MappingEnabled(optimizer) ||
-                inputs != MaterialSelection.Inputs(optimizer))
+                inputs != optimizer.Inputs)
                 throw new InvalidOperationException("Atlas permissions changed during preparation.");
             liveGraph = CommittedControllerGraph.Enumerate(avatarRoot, bindings);
             if (liveGraph.Refusal != AvatarAnimationRefusal.None)
@@ -585,7 +584,7 @@ namespace Alrauna.Amuse.Editor.Build
             foreach (var output in outputs)
                 if (output.NewMesh != null) retained = checked(retained + MeshStorage.Bytes(output.NewMesh));
             long committed = checked(retained + (state.PreparedBatches?.ReservedMeshBytes ?? 0));
-            if (committed > analysis.AddedBytes || committed > MergePass.SettingsOf(optimizer).ExtraMemoryBytes)
+            if (committed > analysis.AddedBytes || committed > optimizer.Capacity)
                 throw new InvalidOperationException("Prepared atlas storage exceeded the selected budget.");
             if (programs.Count != 0 && context != null)
             {
@@ -593,7 +592,7 @@ namespace Alrauna.Amuse.Editor.Build
                 var files = new Dictionary<Shader, MergeShaderSource>();
                 var registered = new GeneratedPageBindings(() =>
                 {
-                    if (inputs != MaterialSelection.Inputs(optimizer) || needsPage && !SurfaceOffers.Enabled(optimizer) ||
+                    if (inputs != optimizer.Inputs || needsPage && !SurfaceOffers.Enabled(optimizer) ||
                         needsMapping && !SurfaceOffers.MappingEnabled(optimizer) ||
                         d4rk != SurfaceOffers.D4rkInputs(avatarRoot, bindings, path))
                         throw new InvalidOperationException("Generated page permissions or downstream settings changed.");
@@ -634,7 +633,7 @@ namespace Alrauna.Amuse.Editor.Build
                     expectedPolicies.Add(order, analysis.Policies[order]);
                     var material = assigned[order].Material;
                     files[material.shader] = source;
-                    if (analysis.Parameters.BatchOrders.Contains(order)) registered.RegisterStaged(material, original, source, table);
+                    if (optimizer.Compiler || analysis.Parameters.BatchOrders.Contains(order)) registered.RegisterStaged(material, original, source, table);
                     else registered.Register(renderer, slot, outputsByRenderer[renderer].NewMesh, material, original, source, table);
                 }
                 foreach (var pair in files) MergeShaderStore.VerifyFiles(pair.Key, pair.Value);
@@ -1013,7 +1012,8 @@ namespace Alrauna.Amuse.Editor.Build
                         preserveCommonTail = false;
                         tail = null;
                     }
-                    if (page.ExactTail && !AtlasIslandLayout.ReadTail(source, protectedMipLevelCount, ref tail, pair.Value))
+                    bool verifyTail = page.ExactTail || state.CompilerPortfolio != null && page.MipCount > protectedMipLevelCount;
+                    if (verifyTail && (state.CompilerPortfolio != null && source.streamingMipmaps || !AtlasIslandLayout.ReadTail(source, protectedMipLevelCount, ref tail, pair.Value)))
                     {
                         invalidMip = true;
                         failedTexture = source;

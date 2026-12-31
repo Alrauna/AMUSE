@@ -159,7 +159,7 @@ namespace Alrauna.Amuse.Editor.Build
             if (!offer.Pixels.MatchesParameters(table)) throw new InvalidOperationException("The settings table changed.");
         }
 
-        internal static void BindInputs(Material output, ParameterOffer offer, IReadOnlyList<MergeUseOutcome> slots)
+        internal static void BindInputs(Material output, ParameterOffer offer, IReadOnlyList<MergeUseOutcome> slots, Texture2DArray array = null)
         {
             var program = offer.Program;
             if (program.MixedOutline) output.SetFloat("_EnableOutlines", 1);
@@ -185,7 +185,15 @@ namespace Alrauna.Amuse.Editor.Build
                     if (texture == null || texture.GetInstanceID() != b.SourceId) throw new InvalidOperationException("A routed image changed.");
                     int index = program.SampleByPart[role][i];
                     if (program.Samples[role][index] != i) continue;
+                    if (role == SurfaceImageRole.Main && index == 0) continue;
                     var name = ParameterProgram.Input(role, index);
+                    if (program.ArrayRole == role)
+                    {
+                        if (index != 0) continue;
+                        if (!array || array.depth != program.Samples[role].Count) throw new InvalidOperationException("Missing texture array.");
+                        texture = array;
+                        output.SetTexture(b.Property, null);
+                    }
                     output.SetTexture(name, texture);
                     output.SetTextureScale(name, source.GetTextureScale(b.Property));
                     output.SetTextureOffset(name, source.GetTextureOffset(b.Property));

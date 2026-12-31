@@ -113,51 +113,93 @@ namespace Alrauna.Amuse.Editor.DryRun
                 }
             }
 
-            string Render(Mesh resultMesh, Material resultMaterial, int destination = -1)
-            {
-                var bounds = mesh.GetSubMesh(use.Slot).bounds;
-                if (bounds.size == Vector3.zero) bounds = mesh.bounds;
-                var radius = bounds.extents.magnitude;
-                if (!(radius > 0) || float.IsInfinity(radius)) return "Appearance unavailable: invalid submesh bounds.";
-                var block = new MaterialPropertyBlock();
-                use.Renderer.GetPropertyBlock(block, use.Slot);
-                if (block.isEmpty) use.Renderer.GetPropertyBlock(block);
-                var utility = new PreviewRenderUtility();
-                var previous = RenderTexture.active;
-                try
-                {
-                    var camera = utility.camera;
-                    camera.orthographic = true;
-                    camera.orthographicSize = radius * 1.05f;
-                    camera.nearClipPlane = radius * .1f;
-                    camera.farClipPlane = radius * 6;
-                    camera.transform.rotation = reverse ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
-                    camera.transform.position = bounds.center - camera.transform.forward * (radius * 3);
-                    camera.clearFlags = CameraClearFlags.SolidColor;
-                    camera.backgroundColor = new Color(.18f, .18f, .18f, 1);
-                    utility.lights[0].intensity = 1.1f;
-                    utility.lights[0].transform.rotation = camera.transform.rotation * Quaternion.Euler(25, -35, 0);
-                    utility.lights[1].intensity = .5f;
-                    utility.lights[1].transform.rotation = camera.transform.rotation * Quaternion.Euler(-30, 130, 0);
-                    Before = Still(mesh, use.Material);
-                    After = Still(resultMesh, resultMaterial, destination);
-                    return null;
-                }
-                finally
-                {
-                    try { utility.Cleanup(); }
-                    finally { RenderTexture.active = previous; }
-                }
+            string Render(Mesh resultMesh, Material resultMaterial, int destination = -1) =>
+                RenderPair(use,mesh,resultMesh,resultMaterial,destination,reverse,1.05f);
+        }
 
-                Texture2D Still(Mesh drawMesh, Material drawMaterial, int index = -1)
+        internal static MaterialAppearance Pair(Renderer renderer, int slot, Mesh mesh, Mesh output, Material material,
+            int destination, bool reverse, float scale, bool fallback = false)
+        {
+            var pair = new MaterialAppearance();
+            try
+            {
+                var original = renderer.sharedMaterials[slot];
+                if (!fallback) pair.Refusal = pair.RenderPair((renderer,slot,original),mesh,output,material,destination,reverse,scale);
+                else
                 {
-                    utility.BeginStaticPreview(new Rect(0, 0, 256, 256));
-                    utility.DrawMesh(drawMesh, Matrix4x4.identity, drawMaterial, index < 0 ? use.Slot : index, block);
-                    utility.Render();
-                    var image = utility.EndStaticPreview();
-                    image.hideFlags = HideFlags.HideAndDontSave;
-                    return image;
+                    var standard = Shader.Find("Standard");
+                    if (!standard || original.GetTag("VRCFallback",false) != "Standard" || material.GetTag("VRCFallback",false) != "Standard")
+                    { pair.Refusal = "No verified visible fallback preview."; return pair; }
+                    Material left = null, right = null;
+                    try
+                    {
+                        left = Simulate(original);
+                        right = Simulate(material);
+                        // Compare just this source part, not the whole merged draw.
+                        pair.Refusal = pair.RenderPair((renderer,slot,left),mesh,mesh,right,slot,reverse,scale);
+                    }
+                    finally { if (left) Object.DestroyImmediate(left); if (right) Object.DestroyImmediate(right); }
+                    Material Simulate(Material source)
+                    {
+                        var result = new Material(standard) { hideFlags = HideFlags.HideAndDontSave };
+                        result.CopyPropertiesFromMaterial(source);
+                        result.shaderKeywords = Array.Empty<string>();
+                        if (result.GetTexture("_BumpMap")) result.EnableKeyword("_NORMALMAP");
+                        result.SetFloat("_Mode",0);
+                        result.SetInt("_SrcBlend",1); result.SetInt("_DstBlend",0); result.SetInt("_ZWrite",1);
+                        return result;
+                    }
                 }
+                return pair;
+            }
+            catch { pair.Dispose(); throw; }
+        }
+
+        private string RenderPair((Renderer Renderer,int Slot,Material Material) use, Mesh mesh, Mesh resultMesh,
+            Material resultMaterial, int destination, bool reverse, float scale)
+        {
+            var bounds = mesh.GetSubMesh(use.Slot).bounds;
+            if (bounds.size == Vector3.zero) bounds = mesh.bounds;
+            var radius = bounds.extents.magnitude;
+            if (!(radius > 0) || float.IsInfinity(radius)) return "Appearance unavailable: invalid submesh bounds.";
+            var block = new MaterialPropertyBlock();
+            use.Renderer.GetPropertyBlock(block, use.Slot);
+            if (block.isEmpty) use.Renderer.GetPropertyBlock(block);
+            var utility = new PreviewRenderUtility();
+            var previous = RenderTexture.active;
+            try
+            {
+                var camera = utility.camera;
+                camera.orthographic = true;
+                camera.orthographicSize = radius * scale;
+                camera.nearClipPlane = radius * .1f;
+                camera.farClipPlane = radius * 6;
+                camera.transform.rotation = reverse ? Quaternion.Euler(0, 180, 0) : Quaternion.identity;
+                camera.transform.position = bounds.center - camera.transform.forward * (radius * 3);
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.18f, .18f, .18f, 1);
+                utility.lights[0].intensity = 1.1f;
+                utility.lights[0].transform.rotation = camera.transform.rotation * Quaternion.Euler(25, -35, 0);
+                utility.lights[1].intensity = .5f;
+                utility.lights[1].transform.rotation = camera.transform.rotation * Quaternion.Euler(-30, 130, 0);
+                Before = Still(mesh, use.Material);
+                After = Still(resultMesh, resultMaterial, destination);
+                return null;
+            }
+            finally
+            {
+                try { utility.Cleanup(); }
+                finally { RenderTexture.active = previous; }
+            }
+
+            Texture2D Still(Mesh drawMesh, Material drawMaterial, int index = -1)
+            {
+                utility.BeginStaticPreview(new Rect(0, 0, 256, 256));
+                utility.DrawMesh(drawMesh, Matrix4x4.identity, drawMaterial, index < 0 ? use.Slot : index, block);
+                utility.Render();
+                var image = utility.EndStaticPreview();
+                image.hideFlags = HideFlags.HideAndDontSave;
+                return image;
             }
         }
 

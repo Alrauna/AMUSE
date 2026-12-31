@@ -3329,5 +3329,27 @@ Shader ""Hidden/Alrauna/AmuseTests/AtlasUseCaptureFooUndeclared""
                 Is.GreaterThanOrEqualTo(0),
                 "fixture guard: the stale texture entry must persist");
         }
+        [Test]
+        public void ReusedSurfaceFactsStillRejectASecondMipOnASingleLevelTexture()
+        {
+            var root = Track(new GameObject("mip search"));
+            var material = Track(new Material(LoadInstalledPoiyomiShader()));
+            material.SetTexture("_MainTex", ImportMainTexture("single level",configure: importer => importer.mipmapEnabled = false));
+            AddSkinnedRenderer(root,"Body",Track(NewQuadMesh()),new[] { material });
+            var observation = new Alrauna.Amuse.Editor.Build.SurfaceObservation(root,EmptyGraph(root),new StubBindings(),default,
+                Alrauna.Amuse.Editor.Build.AmuseBuildPath.NonPlayNdmfBuild);
+            observation.Snapshot = new AtlasUseCapture.Snapshot(root,observation.Graph,observation.Bindings);
+            Assert.That(SingleOutcome(observation.Surfaces(SurfaceChanges.None,1)).Use, Is.Not.Null);
+            for (int level = 1; level <= 6; ++level)
+            {
+                var exhaustive = SingleOutcome(AtlasUseCapture.CaptureSurfaces(root,observation.Graph,observation.Bindings,
+                    level,SurfaceChanges.None,independentVisibility:true));
+                var cached = SingleOutcome(observation.Surfaces(SurfaceChanges.None,level));
+                Assert.That(cached.Refusal, Is.EqualTo(exhaustive.Refusal));
+                Assert.That(cached.Detail, Is.EqualTo(exhaustive.Detail));
+            }
+            Assert.That(observation.Snapshot.Evaluations, Is.EqualTo(1));
+            AssertRefused(SingleOutcome(observation.Surfaces(SurfaceChanges.None,2)),AtlasUseRefusal.SourceMipChainTooShort);
+        }
     }
 }

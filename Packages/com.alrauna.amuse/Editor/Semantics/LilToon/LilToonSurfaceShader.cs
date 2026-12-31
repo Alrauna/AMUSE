@@ -142,6 +142,13 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
             {
                 switch (role)
                 {
+                    case SurfaceImageRole.Main:
+                        // The opaque shadow caster has no color lookup. Forward and Meta own these two sites.
+                        lines[311] = SurfaceProgram.Replace(lines[311],
+                            "LIL_SAMPLE_2D_POM(_MainTex, sampler_MainTex, fd.uvMain, fd.ddxMain, fd.ddyMain)",
+                            ParameterProgram.Sample(program,role,"fd.uvMain","sampler_MainTex",mainGradients:true),1);
+                        Replace(349,"LIL_SAMPLE_2D(_MainTex, sampler_MainTex, fd.uvMain)","sampler_MainTex");
+                        break;
                     case SurfaceImageRole.Normal:
                         Replace(569, "LIL_SAMPLE_2D_ST(_BumpMap, sampler_MainTex, fd.uvMain)", "sampler_MainTex");
                         break;
@@ -159,7 +166,7 @@ namespace Alrauna.Amuse.Editor.Semantics.LilToon
                     default: throw new InvalidOperationException("Unknown lilToon image site.");
                 }
                 void Replace(int site, string expression, string sampler) => lines[site - 1] = SurfaceProgram.Replace(
-                    lines[site - 1], expression, ParameterProgram.Sample(program, role, "fd.uv0", sampler), 1);
+                    lines[site - 1], expression, ParameterProgram.Sample(program, role, program.Routes.Contains(SurfaceImageRole.Main) ? "fd.uvMain" : "fd.uv0", sampler), 1);
             }
         }
 

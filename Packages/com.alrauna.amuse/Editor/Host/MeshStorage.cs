@@ -19,7 +19,7 @@ namespace Alrauna.Amuse.Editor.Host
             {
                 long stride = 0, indices = 0, largest = 0;
                 for (var i = 0; i < mesh.vertexBufferCount; i++) stride += mesh.GetVertexBufferStride(i);
-                for (var i = 0; i < mesh.blendShapeCount; i++) stride += 36L * mesh.GetBlendShapeFrameCount(i);
+                stride += DenseStride(mesh);
                 for (var i = 0; i < mesh.subMeshCount; i++)
                 {
                     var count = mesh.GetIndexCount(i);
@@ -47,6 +47,76 @@ namespace Alrauna.Amuse.Editor.Host
                 return vertices * stride + indices * (wide ? 4 : 2) + mesh.bindposeCount * 64L;
             }
         }
+
+        internal static long DenseStride(Mesh mesh)
+        {
+            long stride = 0;
+            for (int i = 0; i < mesh.blendShapeCount; ++i) stride = checked(stride + 36L * mesh.GetBlendShapeFrameCount(i));
+            return stride;
+        }
+
+        internal static bool TryRetained(Mesh mesh, out long baseBytes, out long shapeBytes, out long changedEntries)
+        {
+            baseBytes = checked(Bytes(mesh) - mesh.vertexCount * DenseStride(mesh));
+            shapeBytes = changedEntries = 0;
+            if (mesh.blendShapeCount == 0) return true;
+            if (!mesh.isReadable) return false;
+            var unused = default(Hash128);
+            changedEntries = Shapes(mesh,ref unused,false);
+            shapeBytes = checked(40L * changedEntries);
+            return true;
+        }
+
+        // The estimate counts a 32-bit vertex index and three float3 values per changed entry.
+        // Replay also includes zero entries and frame metadata to distinguish deformations.
+        internal static long Shapes(Mesh mesh, ref Hash128 stamp, bool fingerprint)
+        {
+            long entries = 0;
+            var p = new Vector3[mesh.vertexCount];
+            var n = new Vector3[p.Length];
+            var t = new Vector3[p.Length];
+            for (int i = 0; i < mesh.blendShapeCount; i++)
+            {
+                int frames = mesh.GetBlendShapeFrameCount(i);
+                if (fingerprint)
+                {
+                    string name = mesh.GetBlendShapeName(i);
+                    stamp.Append(name.Length); stamp.Append(name); stamp.Append(frames);
+                }
+                for (int j = 0; j < frames; j++)
+                {
+                    mesh.GetBlendShapeFrameVertices(i,j,p,n,t);
+                    if (fingerprint)
+                    {
+                        stamp.Append(mesh.GetBlendShapeFrameWeight(i,j));
+                        stamp.Append(p); stamp.Append(n); stamp.Append(t);
+                    }
+                    else for (int v = 0; v < p.Length; v++)
+                        if (!p[v].Equals(Vector3.zero) || !n[v].Equals(Vector3.zero) || !t[v].Equals(Vector3.zero)) ++entries;
+                }
+            }
+            return entries;
+        }
+
+        internal readonly struct Payload
+        {
+            internal readonly long Base, Shapes, Entries, Dense;
+            internal readonly bool Known;
+            internal long Bytes => checked(Base + Shapes);
+            internal Payload(Mesh mesh)
+            {
+                Known = TryRetained(mesh,out Base,out Shapes,out Entries);
+                Dense = checked(mesh.vertexCount * DenseStride(mesh));
+            }
+        }
+
+        private readonly Dictionary<Mesh,Payload> payloads = new();
+        internal Payload Retained(Mesh mesh)
+        {
+            if (!payloads.TryGetValue(mesh,out var size)) payloads.Add(mesh,size = new Payload(mesh));
+            return size;
+        }
+        internal IEnumerable<Mesh> Held => held;
 
         private static long UpperBound(Mesh mesh, long indices, long largest) => checked(mesh.vertexCount + indices - largest);
 

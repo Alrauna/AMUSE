@@ -58,6 +58,24 @@ namespace Alrauna.Amuse.Editor.Build
             internal HashSet<int> TupleFirstSlots { get; } = new HashSet<int>();
         }
 
+        internal static void PrepareCompiler(GameObject root, MergeAnalysisResult analysis,
+            Action<Renderer,Mesh,Material[]> stage, List<CurveTransfer> transfers)
+        {
+            Revalidate(root, analysis);
+            var writes = CollectWrites(analysis);
+            var prepared = new Dictionary<Mesh,RendererWrite>();
+            foreach (var write in writes)
+            {
+                PlanSlots(analysis,write);
+                PrepareMesh(write,prepared);
+                stage(write.Renderer,write.Clone,write.NewSlots);
+            }
+            analysis.Selection.Revalidate(root,analysis.Graph,new HashSet<Renderer>(writes.Select(w => w.Renderer)),
+                prepared.Values.Select(w => (w.Source,w.Clone)));
+            CollectTupleCurves(analysis,writes,transfers);
+            RemapSlotCurves(root,analysis.Graph,writes,transfers);
+        }
+
         internal static void Apply(
             AmusePlatformFinishState state,
             MergeAnalysisResult analysis,

@@ -4,6 +4,7 @@ using System.Linq;
 using Alrauna.Amuse.Editor.Core.Merge;
 using Alrauna.Amuse.Editor.Core.Atlas;
 using Alrauna.Amuse.Editor.ShaderSupport;
+using Alrauna.Amuse.Editor.Semantics;
 using UnityEditor;
 using UnityEngine;
 
@@ -11,7 +12,7 @@ namespace Alrauna.Amuse.Editor.Host
 {
     internal sealed class SurfaceImageProjection
     {
-        internal readonly ParameterProjection Parameters;
+        internal readonly ParameterProjection Parameters, Original;
         internal readonly SurfaceChanges Changes;
 
         internal readonly SurfaceImages Images;
@@ -25,6 +26,7 @@ namespace Alrauna.Amuse.Editor.Host
         internal SurfaceImageProjection(ParameterProjection parameters, SurfaceChanges changes, Material material,
             int order, SurfaceImages images = null, SurfaceAnimationPlan animation = null)
         {
+            Original = parameters;
             Animation = animation;
             if (animation != null)
             {
@@ -65,6 +67,44 @@ namespace Alrauna.Amuse.Editor.Host
             "_MatcapMask" => SurfaceImageRole.MatcapMask,
             _ => SurfaceImageRole.Other
         };
+
+        internal static string PairKey(Material material,ParameterProjection projection) =>
+            new MaterialKeyWalker(PairMaps,new HashSet<string>(),null,false,true,parameters:projection).Walk(material);
+
+        private static readonly HashSet<string> PairMaps = new(StringComparer.Ordinal)
+            { "_MainTex", "_BumpMap", "_MatCapBlendMask" };
+
+        // Original 2D inputs use the source main sampler. No atlas rectangle, format conversion or page alignment.
+        internal static bool PairInputs(int[] orders, IReadOnlyList<MergeUseOutcome> slots, out SurfaceImages images)
+        {
+            images = null;
+            var a = slots[orders[0]].Material;
+            var b = slots[orders[1]].Material;
+            if (!UnityTextureEvidence.TryGetAtlasSampler(a.mainTexture,out var first) ||
+                !UnityTextureEvidence.TryGetAtlasSampler(b.mainTexture,out var second) || !first.Equals(second)) return false;
+            var bindings = new List<SurfaceImageBinding>();
+            foreach (string property in PairMaps)
+            {
+                if (a.GetTexture(property) == b.GetTexture(property)) continue;
+                if (property == "_BumpMap" && a.GetFloat("_UseBumpMap") != 1 ||
+                    property == "_MatCapBlendMask" && a.GetFloat("_UseMatCap") != 1) return false;
+                foreach (int order in orders)
+                {
+                    var m = slots[order].Material;
+                    if (m.GetTexture(property) is not Texture2D t || !UnityTextureEvidence.TryGetAtlasSampler(t,out var sampler)) return false;
+                    var scale = m.GetTextureScale(property);
+                    var offset = m.GetTextureOffset(property);
+                    if (!float.IsFinite(scale.x) || !float.IsFinite(scale.y) || !float.IsFinite(offset.x) || !float.IsFinite(offset.y)) return false;
+                    var captured = new CapturedAtlasCompanion(property,t.GetInstanceID(),t.graphicsFormat,t.width,t.height,t.mipmapCount,sampler,0);
+                    var image = new SurfaceImageBinding(order,m.mainTexture.width,m.mainTexture.height,captured,Role(property),SurfaceSampler.Main,
+                        new Vector4(scale.x,scale.y,offset.x,offset.y),t.streamingMipmaps,property == "_BumpMap",m.GetFloat("_BumpScale"),true,default);
+                    bindings.Add(image.Destination(SurfaceImageMode.Routed,t.GetInstanceID(),0,t.graphicsFormat));
+                }
+            }
+            if (bindings.Count == 0) return false;
+            images = new SurfaceImages(bindings,bindings.Count / 2);
+            return true;
+        }
 
         internal static IEnumerable<SurfaceImages> Alternatives(List<SurfaceImageBinding> inputs, int[] orders,
             bool standalone, bool generated, bool simpler, int levels, int size, int quality, int existingReads)

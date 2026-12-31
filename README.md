@@ -298,6 +298,24 @@ NDMF may print "changed outside of NDMF animator services; cloning a second time
 
 The last build status shows in every AMUSE Avatar Optimizer inspector in the editor session. It describes the session's most recent AMUSE build, and the text names the build path.
 
+## Separate experiment: AMUSE Avatar Compiler
+
+As of 2026-12-31 this experiment is not release qualified. Use a copy of your project for evaluation. Add **AMUSE Avatar Compiler (Experimental)** to the avatar root instead of **AMUSE Avatar Optimizer**. It does not read the old settings. Clear the component checkbox to bypass it.
+
+**Find layouts** compares your usual build with temporary builds that also use AMUSE. It counts savings after your other tools finish. If AMUSE removes a slot but your usual build ends at the same count, that slot earns no credit. A layout can still save memory or rendering work. Fewer slots alone do not guarantee faster rendering or a better overall SDK rank.
+
+Choose **Balanced**, **CPU**, **GPU**, **Memory** or **Custom** under **Priority**. **Allowed increases** limits what you will spend to improve another resource. Start at zero. The mesh estimate counts changed vertices in each blend shape frame. The dense preparation bound is separate. Texture sizes cover retained images, including saved assignments. They do not measure video memory in use. A missing reference does not mean a texture changed during the build.
+
+To set a goal, turn on **Material slot target** and enter **Maximum slots**. The scene estimate is not the SDK result. Save the scene and choose **Find layouts**. The comparison can run up to eight alternatives. Tools may change caches or generated files. Cancel stops after the current build. Nothing is uploaded.
+
+**Independent texture sets** can combine two compatible opaque lilToon 2.4.1 surfaces with different main images, normal maps and MatCap blend masks. The shader keeps the original 2D textures. It needs a free third component in UV0. It can add mesh data, skinned vertices and texture reads. Open the result to see the costs. For extra shader work, choose **Benchmark this layout**. AMUSE needs a complete local comparison without a repeated slowdown before it recommends that layout. The timing describes the Editor test, not a VRChat session.
+
+**Explore simpler fallback** shows a local simulation for supported opaque Standard fallbacks. When custom shaders are blocked, both parts would use the first texture set. Approve each part only if that looks right. Compare again after approval. **Explore lower texture detail** and **Explore streaming tradeoffs** are separate choices. Sharing a renderer can change which mip levels Unity needs. An array can lose streaming. Exploring a change does not approve it. You can revoke approvals in the Inspector.
+
+**Protect** keeps a part and its linked inputs out of this optimization. **Compare with AMUSE off** bypasses the compiler for one Play session. Check movement, appearance and toggles yourself. The last five comparisons stay in the local project. Old results cannot approve a build.
+
+If the SDK check misses the goal, review the closest result found. **Use once** accepts that measured miss for one matching build without changing your goal. If the SDK cannot identify the source, confirm the actual count at build time. Check the SDK panel before uploading. A later callback can still change the result.
+
 ## Development
 
 See [docs/development-setup.md](docs/development-setup.md) for the path from a fresh clone to Unity, and [docs/architecture/vision.md](docs/architecture/vision.md) for the design direction. Tests run through the Unity Test Runner, EditMode mode.

@@ -70,7 +70,10 @@ namespace Alrauna.Amuse.Editor.Host
             this.keepInvalidKeywords = keepInvalidKeywords;
         }
 
-        internal string Walk(Material material)
+        internal string Walk(Material material) => Walk(material, false);
+        internal string WalkWithIdentityMainTransform(Material material) => Walk(material, true);
+
+        private string Walk(Material material, bool identityMain)
         {
             // The names feed the stale rule only, so a walk
             // without that rule skips the shader query.
@@ -88,7 +91,7 @@ namespace Alrauna.Amuse.Editor.Host
             }
 
             AppendEffectiveQueue(material);
-            AppendSavedProperties(serialized);
+            AppendSavedProperties(serialized, identityMain);
             if (parameters != null) builder.Append(parameters.Canonical);
             return builder.ToString();
         }
@@ -285,7 +288,7 @@ namespace Alrauna.Amuse.Editor.Host
         /// an unknown shape may hold a live value.
         /// </summary>
         private void AppendSavedProperties(
-            SerializedObject serialized)
+            SerializedObject serialized, bool identityMain)
         {
             var saved = serialized.FindProperty(SavedPropertiesPath);
             if (saved == null)
@@ -337,7 +340,7 @@ namespace Alrauna.Amuse.Editor.Host
                 }
             }
 
-            AppendNamedSection(texEnvs, "t:", TexEnvValueOf, true);
+            AppendNamedSection(texEnvs, "t:", (name, value) => TexEnvValueOf(name, value, identityMain), true);
             AppendNamedSection(ints, "i:", IntValueOf, false);
             AppendNamedSection(floats, "f:", FloatValueOf, false);
             AppendNamedSection(colors, "c:", ColorValueOf, false);
@@ -417,7 +420,7 @@ namespace Alrauna.Amuse.Editor.Host
         }
 
         private string TexEnvValueOf(
-            string name, SerializedProperty second)
+            string name, SerializedProperty second, bool identityMain)
         {
             if (parameters?.Images?.Projects(name) == true || SurfaceRecipe.Routed(surface, name)) return "routed";
             var texture = second
@@ -427,6 +430,11 @@ namespace Alrauna.Amuse.Editor.Host
                 .FindPropertyRelative("m_Scale").vector2Value;
             var offset = second
                 .FindPropertyRelative("m_Offset").vector2Value;
+            if (identityMain && name == "_MainTex")
+            {
+                scale = Vector2.one;
+                offset = Vector2.zero;
+            }
             return TextureIdentityOf(name, texture) +
                    "," + Bits(scale.x) + "," + Bits(scale.y) +
                    "," + Bits(offset.x) + "," + Bits(offset.y);

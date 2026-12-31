@@ -15,7 +15,7 @@ namespace Alrauna.Amuse.Editor.Build
     internal sealed class SurfaceObservation
     {
         internal readonly GameObject Root;
-        internal readonly AmuseAvatarOptimizer Settings;
+        internal readonly SurfaceOptions Settings;
         internal readonly CommittedControllerGraphResult Graph;
         internal readonly IPlatformAnimatorBindings Bindings;
         internal readonly MaterialPolicies Policies;
@@ -48,7 +48,11 @@ namespace Alrauna.Amuse.Editor.Build
             return set.Select(o => Slots[o].Renderer).Distinct().Skip(1).Any() && Joins.Any(j => set.All(j.Orders.Contains));
         }
 
-        private readonly Dictionary<SurfaceChanges, IReadOnlyList<AtlasUseOutcome>> surfaces = new();
+        internal AtlasUseCapture.Snapshot Snapshot;
+        internal IReadOnlyList<AtlasGroupPlan> Plans;
+        internal IReadOnlyList<CapturedAtlasUse> Uses;
+        internal Dictionary<(Material, Exclusion, ParameterGain), ParameterCapture> Captures = new();
+        private readonly Dictionary<(SurfaceChanges,int), IReadOnlyList<AtlasUseOutcome>> surfaces = new();
         private readonly Dictionary<(int, Color, int, Vector4, int, Vector4, int), int> variants = new();
         private readonly Dictionary<(int, string, int, int, UnityEngine.Experimental.Rendering.GraphicsFormat, int, int), int> imageVariants = new();
         private readonly ArtistPolicyCapture artist = new();
@@ -89,26 +93,37 @@ namespace Alrauna.Amuse.Editor.Build
         }
 
         internal SurfaceObservation(GameObject root, CommittedControllerGraphResult graph, IPlatformAnimatorBindings bindings,
-            MaterialPolicies policies, AmuseBuildPath path)
+            MaterialPolicies policies, AmuseBuildPath path, SurfaceOptions? options = null)
         {
             Root = root;
-            Settings = root.GetComponent<AmuseAvatarOptimizer>();
+            Settings = options ?? new SurfaceOptions(root.GetComponent<AmuseAvatarOptimizer>());
             Graph = graph;
             Bindings = bindings;
             Policies = policies;
             Path = path;
         }
 
+        internal SurfaceObservation ForLevel(SurfaceOptions settings)
+        {
+            var next = new SurfaceObservation(Root,Graph,Bindings,Policies,Path,settings)
+            {
+                slots = Slots, d4rk = D4rk, Snapshot = Snapshot, Captures = Captures,
+                Animation = Animation, Joins = Joins, AnimatedCohorts = AnimatedCohorts
+            };
+            foreach (var pair in AnimationRefusals) next.AnimationRefusals.Add(pair.Key,pair.Value);
+            return next;
+        }
+
         internal IReadOnlyList<MergeUseOutcome> Slots => slots ??= MergeAnalysis.CaptureForMerge(Root, Graph, Bindings, Policies);
         internal D4rkCapture D4rk => d4rk ??= MergePass.CaptureD4rk(Root, Bindings, Path);
         internal MaterialSelection.Projection Projection => projection ??= new MaterialSelection.Projection(Root, Policies,
-            MaterialSelection.Budget(Settings, Graph, MergePass.SettingsOf(Settings).ExtraMemoryBytes));
+            Settings.Budget(Graph));
         internal MergeD4rkSharing Sharing => sharing ??= MergeAnalysis.SharingOf(Root, D4rk, Projection.Renderers);
 
         internal IReadOnlyList<AtlasUseOutcome> Surfaces(SurfaceChanges changes, int levels)
         {
-            if (!surfaces.TryGetValue(changes, out var result))
-                surfaces.Add(changes, result = AtlasUseCapture.CaptureSurfaces(Root, Graph, Bindings, levels, changes, independentVisibility: true));
+            if (!surfaces.TryGetValue((changes,levels), out var result))
+                surfaces.Add((changes,levels), result = AtlasUseCapture.CaptureSurfaces(Root, Graph, Bindings, levels, changes, independentVisibility: true,snapshot:Snapshot));
             return result;
         }
 
@@ -195,53 +210,53 @@ namespace Alrauna.Amuse.Editor.Build
 
     internal static class SurfaceOffers
     {
-        internal static bool Enabled(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
-            settings.AtlasingEnabled && MergePass.Consolidate(settings) &&
-            AtlasPass.AvatarGate(settings, AmusePlatformFinishPlugin.ActiveBuildTarget()) == AtlasUseRefusal.None;
+        internal static bool Enabled(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
+            settings.AtlasingEnabled && settings.Consolidate &&
+            settings.PagesAllowed;
 
-        internal static bool Generated(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
-            settings._generateMergeShaders && settings._allowNativeShaderWork && MaterialSelection.Valid(settings) &&
-            MergePass.Consolidate(settings) && settings.ExtraMemoryMegabytes > 0 &&
+        internal static bool Generated(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
+            settings._generateMergeShaders && settings._allowNativeShaderWork && settings.Valid &&
+            settings.Consolidate && settings.ExtraMemoryMegabytes > 0 &&
             AmusePlatformFinishPlugin.ActiveBuildTarget() == PlatformAlphaSamplingPolicy.DesktopTarget &&
             QualitySettings.activeColorSpace == ColorSpace.Linear &&
             SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
 
-        internal static bool AnimationEnabled(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
-            settings._mergeAnimatedInputs && MergePass.Consolidate(settings) && MaterialSelection.Valid(settings) &&
+        internal static bool AnimationEnabled(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
+            settings._mergeAnimatedInputs && settings.Consolidate && settings.Valid &&
             settings.ExtraMemoryMegabytes > 0 && AmusePlatformFinishPlugin.ActiveBuildTarget() == PlatformAlphaSamplingPolicy.DesktopTarget;
 
-        internal static bool JoinEnabled(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
-            settings._joinCompatibleRenderers && MergePass.Consolidate(settings) && MaterialSelection.Valid(settings) &&
+        internal static bool JoinEnabled(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
+            settings._joinCompatibleRenderers && settings.Consolidate && settings.Valid &&
             settings.ExtraMemoryMegabytes > 0 && AmusePlatformFinishPlugin.ActiveBuildTarget() == PlatformAlphaSamplingPolicy.DesktopTarget;
 
-        internal static bool OutlinesEnabled(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
-            settings._mergePoiyomiOutlines && MergePass.Consolidate(settings) && MaterialSelection.Valid(settings) &&
+        internal static bool OutlinesEnabled(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
+            settings._mergePoiyomiOutlines && settings.Consolidate && settings.Valid &&
             AmusePlatformFinishPlugin.ActiveBuildTarget() == PlatformAlphaSamplingPolicy.DesktopTarget;
 
-        internal static bool Standalone(AmuseAvatarOptimizer settings) => AnimationEnabled(settings) || JoinEnabled(settings) || MappingEnabled(settings) ||
+        internal static bool Standalone(SurfaceOptions settings) => AnimationEnabled(settings) || JoinEnabled(settings) || MappingEnabled(settings) ||
             OutlinesEnabled(settings) && Generated(settings);
 
-        internal static bool ImagesEnabled(AmuseAvatarOptimizer settings) => Enabled(settings) &&
-            settings._consolidateTextureInputs && MaterialSelection.Valid(settings) && settings.ExtraMemoryMegabytes > 0 &&
+        internal static bool ImagesEnabled(SurfaceOptions settings) => Enabled(settings) &&
+            settings._consolidateTextureInputs && settings.Valid && settings.ExtraMemoryMegabytes > 0 &&
             settings.NormalizationQuality > 0 && settings.NormalizationQuality <= 2 &&
             QualitySettings.activeColorSpace == ColorSpace.Linear &&
             SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Direct3D11;
 
-        internal static bool MappingEnabled(AmuseAvatarOptimizer settings) => settings != null && !settings.AmuseDisabled &&
+        internal static bool MappingEnabled(SurfaceOptions settings) => settings.Present && !settings.AmuseDisabled &&
             settings._mapShaderSettings && settings._generateMergeShaders && settings._allowNativeShaderWork &&
-            MergePass.Consolidate(settings) && MaterialSelection.Valid(settings) &&
+            settings.Consolidate && settings.Valid &&
             settings._parameterMemoryMegabytes > 0 && settings.ExtraMemoryMegabytes > 0 &&
             AmusePlatformFinishPlugin.ActiveBuildTarget() == PlatformAlphaSamplingPolicy.DesktopTarget &&
             QualitySettings.activeColorSpace == ColorSpace.Linear;
 
-        internal static bool AllowsMapping(AmuseAvatarOptimizer settings, MaterialPolicy policy, bool atlas, out int quality)
+        internal static bool AllowsMapping(SurfaceOptions settings, MaterialPolicy policy, bool atlas, out int quality)
         {
-            quality = settings == null ? 0 : Math.Min(policy.Quality, settings.NormalizationQuality);
+            quality = !settings.Present ? 0 : Math.Min(policy.Quality, settings.NormalizationQuality);
             return quality > 0 && MappingEnabled(settings) && policy.Allows(Exclusion.Merge | Exclusion.Bake) &&
                 (!atlas || policy.Allows(Exclusion.Atlas) && Enabled(settings));
         }
 
-        internal static bool Allows(AmuseAvatarOptimizer settings, MaterialPolicy policy, SurfaceChanges changes,
+        internal static bool Allows(SurfaceOptions settings, MaterialPolicy policy, SurfaceChanges changes,
             out float limit)
         {
             policy = policy.Restrict(Exclusion.None, quality: settings.NormalizationQuality);

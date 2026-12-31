@@ -7,7 +7,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
     internal static class ParameterPacking
     {
         internal static bool TryPack(IReadOnlyList<IReadOnlyList<ParameterValue>> inputs, int quality,
-            bool allowRounding, out ParameterLayout layout, out ParameterRefusal refusal)
+            bool allowRounding, out ParameterLayout layout, out ParameterRefusal refusal, bool exactFloatFallback = false)
         {
             layout = null;
             refusal = ParameterRefusal.UnsupportedInput;
@@ -70,14 +70,16 @@ namespace Alrauna.Amuse.Editor.Core.Merge
 
             double limit = !allowRounding ? 0 : quality == 1 ? 1d / 1024 : 1d / 255;
             double colorLimit = !allowRounding ? 0 : (quality == 1 ? 1d : 2d) / 255;
-            layout = Encode(ParameterEncoding.Unorm8) ?? Encode(ParameterEncoding.Half);
+            layout = Encode(ParameterEncoding.Unorm8) ?? Encode(ParameterEncoding.Half) ??
+                (exactFloatFallback && !allowRounding ? Encode(ParameterEncoding.Float) : null);
             refusal = layout == null ? ParameterRefusal.Precision : ParameterRefusal.None;
             return layout != null;
 
             ParameterLayout Encode(ParameterEncoding encoding)
             {
                 bool half = encoding == ParameterEncoding.Half;
-                int stride = ((lanes.Count + 3) / 4) * (half ? 8 : 4);
+                bool full = encoding == ParameterEncoding.Float;
+                int stride = ((lanes.Count + 3) / 4) * (full ? 16 : half ? 8 : 4);
                 var bytes = new byte[stride * unique.Count];
                 var decoded = new Vector4[first.Count];
                 var bounds = new Vector4[first.Count];
@@ -95,7 +97,12 @@ namespace Alrauna.Amuse.Editor.Core.Merge
                         int offset = r * stride + (half ? i * 2 : i);
                         float result;
                         double uncertainty = 0;
-                        if (half)
+                        if (full)
+                        {
+                            BitConverter.TryWriteBytes(bytes.AsSpan(r * stride + i * 4,4),v);
+                            result = v;
+                        }
+                        else if (half)
                         {
                             ushort bits = Mathf.FloatToHalf(v);
                             if ((bits & 0x7c00) == 0 && (bits & 1023) != 0) return null;

@@ -10,6 +10,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
     // Geometry addresses a part, not a settings row. Different image tuples can read the same row.
     internal sealed class SurfaceProgramLayout
     {
+        internal readonly SurfaceImageRole? ArrayRole;
         internal readonly ParameterLayout Table;
         internal readonly ParameterAddress Address;
         internal readonly int Quality;
@@ -34,8 +35,9 @@ namespace Alrauna.Amuse.Editor.Core.Merge
 
         internal SurfaceProgramLayout(ParameterLayout table, ParameterAddress address, int quality, string features,
             IReadOnlyList<int> orders, SurfaceImages images, IReadOnlyList<int> regions, Vector4[] inverses, bool[] outlines = null,
-            SurfaceAnimationPlan animation = null, int tuple = 0)
+            SurfaceAnimationPlan animation = null, int tuple = 0, SurfaceImageRole? arrayRole = null)
         {
+            ArrayRole = arrayRole;
             Animation = animation;
             Table = table;
             Address = address;
@@ -75,7 +77,7 @@ namespace Alrauna.Amuse.Editor.Core.Merge
             }
             Samples = new ReadOnlyDictionary<SurfaceImageRole, IReadOnlyList<int>>(samples);
             SampleByPart = new ReadOnlyDictionary<SurfaceImageRole, IReadOnlyList<int>>(assignments);
-            ProgramKey = (table?.ProgramKey ?? features) + ":" + address + ":" + RegionParts.Count + ":" +
+            ProgramKey = (arrayRole.HasValue ? "array:" + arrayRole + ":" : "") + (table?.ProgramKey ?? features) + ":" + address + ":" + RegionParts.Count + ":" +
                 animation?.Shape + ":" + MixedOutline + ":" + (separate ? Parts : 0) + ":" + string.Join(",", Routes.Select(r => r + ":" + string.Join("-", Samples[r])));
         }
     }

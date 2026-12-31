@@ -92,6 +92,11 @@ namespace Alrauna.Amuse.Editor.Build
             return patch;
         }
 
+        internal void VerifyResult()
+        {
+            foreach (var edit in edits) Check(edit.Clip, edit.After);
+        }
+
         internal void Apply()
         {
             foreach (var edit in edits) Check(edit.Clip, edit.Before);
@@ -107,7 +112,7 @@ namespace Alrauna.Amuse.Editor.Build
             }
         }
 
-        private static Dictionary<EditorCurveBinding, string> Snapshot(AnimationClip clip)
+        internal static Dictionary<EditorCurveBinding, string> Snapshot(AnimationClip clip)
         {
             var result = new Dictionary<EditorCurveBinding, string>();
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
@@ -117,7 +122,7 @@ namespace Alrauna.Amuse.Editor.Build
             return result;
         }
 
-        private static void Check(AnimationClip clip, Dictionary<EditorCurveBinding, string> expected)
+        internal static void Check(AnimationClip clip, Dictionary<EditorCurveBinding, string> expected)
         {
             var actual = Snapshot(clip);
             if (actual.Count != expected.Count || expected.Any(p => !actual.TryGetValue(p.Key, out var value) || p.Value != value))

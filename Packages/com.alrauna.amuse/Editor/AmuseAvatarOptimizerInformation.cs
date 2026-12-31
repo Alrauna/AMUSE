@@ -41,6 +41,15 @@ namespace Alrauna.Amuse.Editor
         }
     }
 
+    [ComponentInformation(typeof(AmuseAvatarCompiler))]
+    internal sealed class AmuseAvatarCompilerInformation : ComponentInformation<AmuseAvatarCompiler>
+    {
+        protected override void CollectDependency(AmuseAvatarCompiler component, ComponentDependencyCollector collector)
+        {
+            collector.AddDependency(component.transform.root, component).EvenIfDependantDisabled();
+        }
+    }
+
     [ComponentInformation(typeof(AmuseMaterialPolicy))]
     internal sealed class AmuseMaterialPolicyInformation : ComponentInformation<AmuseMaterialPolicy>
     {

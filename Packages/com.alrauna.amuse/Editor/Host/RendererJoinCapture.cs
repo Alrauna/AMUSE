@@ -227,7 +227,7 @@ namespace Alrauna.Amuse.Editor.Host
             return true;
         }
 
-        private static HashSet<Object> References(GameObject root, CommittedControllerGraphResult graph, out bool missing)
+        internal static HashSet<Object> References(GameObject root, CommittedControllerGraphResult graph, out bool missing)
         {
             missing = false;
             var held = new HashSet<Object>();

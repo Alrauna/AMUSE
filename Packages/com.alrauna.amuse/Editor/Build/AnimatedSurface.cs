@@ -192,7 +192,7 @@ namespace Alrauna.Amuse.Editor.Build
             if (!rows.All(r => r.SequenceEqual(rows[0])))
             {
                 if (!SurfaceOffers.AllowsMapping(settings, policy, paged, out _) ||
-                    !ParameterPacking.TryPack(rows, quality, policy.Allows(Exclusion.Approximate), out table, out _))
+                    !ParameterPacking.TryPack(rows, quality, !settings.Compiler && policy.Allows(Exclusion.Approximate), out table, out _, settings.Compiler))
                     return SurfaceAnimationRefusal.ResourceLimit;
             }
             bool generated = table != null || plan.Independent || gate;
@@ -215,7 +215,7 @@ namespace Alrauna.Amuse.Editor.Build
                 {
                     var requests = orders.Select((order, k) => (order, k)).ToDictionary(p => p.order, p =>
                         new SurfaceImageProjection(inputs[t][p.k].Projection, SurfaceChanges.None, sources[t][p.k].Material, p.order, animation: plan));
-                    var observed = AtlasUseCapture.CaptureImages(o.Root, o.Graph, o.Bindings, levels, requests);
+                    var observed = AtlasUseCapture.CaptureImages(o.Root, o.Graph, o.Bindings, levels, requests,snapshot:o.Snapshot);
                     var indices = new List<int>();
                     var map = new Dictionary<int, SurfaceRecipe>();
                     for (int k = 0; k < orders.Length; ++k)

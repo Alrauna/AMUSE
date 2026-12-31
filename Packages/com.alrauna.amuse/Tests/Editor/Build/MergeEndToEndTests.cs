@@ -147,7 +147,7 @@ namespace Alrauna.Amuse.Tests.Editor.Build
                         context));
                 sequence.Run(AtlasPass.PassName, AtlasPass.Execute);
                 sequence.Run("AMUSE test pre merge probe", ProbeBeforeMerge);
-                sequence.Run(MergePass.PassName, MergePass.Execute);
+                sequence.Run(MergePass.PassName, AmusePlatformFinishPlugin.ExecuteFinalPass);
             }
 
             private static void ProbeBeforeMerge(BuildContext context)

@@ -105,7 +105,8 @@ namespace Alrauna.Amuse.Editor.Build
                     var keys = option.SelectMany(g => children[g]).ToDictionary(p => p.Key, p => p.Value);
                     var groups = Collapse(join, slots, observation.Policies, keys);
                     if (contraction && groups.Count != 1) continue;
-                    if (!groups.Any(group => group.Select(o => slots[o].Renderer).Distinct().Skip(1).Any())) continue;
+                    if (!groups.Any(group => group.Select(o => slots[o].Renderer).Distinct().Skip(1).Any()) &&
+                        (!observation.Settings.Compiler || contraction || option.Length != 0)) continue;
                     if (option.Any(id => !groups.Any(group => children[id].Keys.All(group.Contains)))) continue;
                     bool wide = option.Any(g => observation.Parameters.TryGetValue(g, out var p) && p.Widen);
                     var batch = new RendererBatch(next++, join, slots, groups, option, wide);

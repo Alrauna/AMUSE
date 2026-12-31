@@ -67,7 +67,8 @@ namespace Alrauna.Amuse.Editor.Build
             IReadOnlyList<MergeUseOutcome> captured = null,
             ArtistPolicyCapture artist = null, ISet<Renderer> pageCopies = null,
             MaterialSelection.Projection projection = null, GeneratedPageBindings generatedPages = null,
-            ISet<int> reservedOrders = null)
+            ISet<int> reservedOrders = null,
+            Func<IReadOnlyList<CapturedMergeUse>, MergePlan, MergePlan> selectGroups = null)
         {
             if (avatarRoot == null)
             {
@@ -129,6 +130,7 @@ namespace Alrauna.Amuse.Editor.Build
             var plan = KeepWritableGroups(
                 avatarRoot, renderers, uses, MergeGroupPlanner.Plan(uses, sharing, settings, policies),
                 graph, bindings, pageCopies);
+            if (selectGroups != null) plan = selectGroups(uses, plan);
             var selection = new StockSelection(avatarRoot, renderers, uses, graph, settings, policies, ref plan, pageCopies, projection);
             foreach (var refusal in plan.Refusals)
             {

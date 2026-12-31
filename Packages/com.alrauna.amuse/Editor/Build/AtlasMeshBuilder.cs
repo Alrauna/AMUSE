@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Alrauna.Amuse.Editor.Core.Analysis;
+using Alrauna.Amuse.Editor.Core.Semantics;
 using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -20,6 +21,7 @@ namespace Alrauna.Amuse.Editor.Build
 
         /// <summary>True when the submesh carries a map.</summary>
         internal bool HasRemap { get; }
+        internal UvMapping? Mapping { get; }
         internal int ParameterRow { get; } = -1;
 
         internal int SourceWidth { get; }
@@ -37,6 +39,14 @@ namespace Alrauna.Amuse.Editor.Build
         internal AtlasSubmeshRemap(int submeshIndex)
         {
             SubmeshIndex = submeshIndex;
+        }
+
+        internal AtlasSubmeshRemap(int submeshIndex, UvMapping mapping) : this(submeshIndex)
+        {
+            if (mapping.Channel != 0) throw new ArgumentOutOfRangeException(nameof(mapping));
+            if (mapping.IsIdentity) return;
+            Mapping = mapping;
+            HasRemap = true;
         }
 
         internal AtlasSubmeshRemap(int submeshIndex, int parameterRow) : this(submeshIndex)
@@ -84,6 +94,7 @@ namespace Alrauna.Amuse.Editor.Build
         internal bool SameMap(AtlasSubmeshRemap other)
         {
             if (islands != null || other.islands != null) return ReferenceEquals(this, other);
+            if (Mapping.HasValue || other.Mapping.HasValue) return Mapping.Equals(other.Mapping);
             return ParameterRow == other.ParameterRow && HasRemap == other.HasRemap && SourceWidth == other.SourceWidth
                 && SourceHeight == other.SourceHeight
                 && SourceX == other.SourceX
@@ -177,6 +188,30 @@ namespace Alrauna.Amuse.Editor.Build
                     SetOutputLayout(output, attributes, outputVertexCount, rows);
                     CopyVertexStreams(
                         source, output, attributes, vertexOrigin, vertexMap);
+
+                    // SetBoneWeights can repack skinned vertex streams. An affine
+                    // layout never splits vertices, so retain the original storage
+                    // and replace only the stream carrying the mapped coordinates.
+                    if (Array.Exists(remapBySubmesh, m => m?.Mapping != null))
+                    {
+                        if (rows || outputVertexCount != sourceVertexCount || !keepOriginalIndices)
+                            throw new InvalidOperationException("Affine UV0 cannot change vertex storage.");
+                        var stream = source.GetVertexAttributeStream(VertexAttribute.TexCoord0);
+                        var data = output.GetVertexData<byte>(stream);
+                        if (data.Length != source.GetVertexData<byte>(stream).Length)
+                            throw new InvalidOperationException("UV0 stream stride changed.");
+                        var copy = UnityEngine.Object.Instantiate(current);
+                        try
+                        {
+                            copy.SetVertexBufferData(data, 0, 0, data.Length, stream, MeshUpdateFlags.DontRecalculateBounds);
+                            return copy;
+                        }
+                        catch
+                        {
+                            UnityEngine.Object.DestroyImmediate(copy);
+                            throw;
+                        }
+                    }
 
                     var indices = RemappedIndices(
                         source, remapBySubmesh, remapsPerVertex, slots);
@@ -317,7 +352,7 @@ namespace Alrauna.Amuse.Editor.Build
                         "Two remaps name submesh " + remap.SubmeshIndex + ".");
                 }
 
-                if (remap.HasRemap &&
+                if (remap.HasRemap && !remap.Mapping.HasValue &&
                     (remap.SourceWidth < 1 || remap.SourceHeight < 1 ||
                         remap.PageWidth < 1 || remap.PageHeight < 1))
                 {
@@ -352,6 +387,10 @@ namespace Alrauna.Amuse.Editor.Build
                     "The mesh carries no route channel, so the atlas " +
                     "remap has nothing to map.");
             }
+            if (Array.Exists(remapBySubmesh, m => m?.Mapping != null) &&
+                (source.GetVertexAttributeFormat(VertexAttribute.TexCoord0) != VertexAttributeFormat.Float32 ||
+                 source.GetVertexAttributeDimension(VertexAttribute.TexCoord0) < 2))
+                throw new InvalidOperationException("Affine remapping requires float32 UV0.xy.");
         }
 
         /// <summary>
@@ -585,7 +624,12 @@ namespace Alrauna.Amuse.Editor.Build
                 {
                     var value = ReadComponent(
                         from, fromBase + c * componentSize, descriptor.format);
-                    if (map?.HasRemap == true && c == 0)
+                    if (map?.Mapping is UvMapping affine && c < 2)
+                    {
+                        value = value * affine.Scale[c] + affine.Offset[c];
+                        if (!float.IsFinite(value)) throw new InvalidOperationException("Nonfinite UV0 result.");
+                    }
+                    else if (map?.HasRemap == true && c == 0)
                     {
                         value = (float)((value * (double)map.SourceWidth - map.SourceX + map.PageX)
                             / map.PageWidth);
